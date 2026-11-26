@@ -1,0 +1,6 @@
+[tools]
+cargo-deny = "0.22.0"
+"github:facebookincubator/scrut" = "0.4.3"
+
+[tasks.loqui]
+file = "git::https://github.com/srnnkls/loqui.git//bin/loqui?ref=9fb7a325a18dece6ddc1dec66f00b021233749b6"

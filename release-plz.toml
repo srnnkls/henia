@@ -1,0 +1,16 @@
+[workspace]
+changelog_config = ".loqui/rust-release/cliff.toml"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+git_release_enable = false
+release_always = false
+changelog_update = false
+# satz and meros are git dependencies, which crates.io rejects.
+git_only = true
+
+[[package]]
+name = "henia-cli"
+git_tag_enable = true
+changelog_update = true
+changelog_path = "./CHANGELOG.md"
+changelog_include = ["henia"]

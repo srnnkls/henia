@@ -1,0 +1,19 @@
+[package]
+name = "henia-cli"
+description = "Command-line interface for henia"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "henia"
+path = "src/main.rs"
+
+[dependencies]
+henia = { path = "../henia", version = "0.1.0" }
+
+[lints]
+workspace = true
