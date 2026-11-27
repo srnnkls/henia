@@ -1,0 +1,604 @@
+# Go test disposition
+
+Every Go test of henia-go v0.1.0-alpha.37 (114a348), as `go test -list '.*' ./...` reports it: 463 `Test` functions in 22 packages. The scope's 465 also counts the two `TestMain` harnesses in `internal/cli` and `internal/preload`, which are not tests.
+
+A row is `ported` to a named Rust test in the module of the crate layout (design.md) that ports its package, or `retired` with the decision that removes the behaviour it checks. A ported row's reason names the decision that changes its expectation. Status is `open` until the port task owning the module writes the Rust test or confirms the retirement, then `done`; HRS-023 checks that no row is `open` (TR-1).
+
+| Package | Tests | Ported | Retired |
+|---|---|---|---|
+| internal/artifact | 16 | 16 | 0 |
+| internal/build | 22 | 22 | 0 |
+| internal/caller | 1 | 1 | 0 |
+| internal/canonical | 2 | 2 | 0 |
+| internal/cli | 50 | 50 | 0 |
+| internal/components | 23 | 22 | 1 |
+| internal/config | 30 | 30 | 0 |
+| internal/deps | 14 | 14 | 0 |
+| internal/library | 28 | 28 | 0 |
+| internal/lint | 58 | 54 | 4 |
+| internal/markup | 40 | 0 | 40 |
+| internal/pattern | 39 | 0 | 39 |
+| internal/pipeline | 1 | 1 | 0 |
+| internal/preload | 16 | 16 | 0 |
+| internal/profile | 23 | 23 | 0 |
+| internal/reference | 26 | 25 | 1 |
+| internal/similarity | 4 | 4 | 0 |
+| internal/slots | 17 | 17 | 0 |
+| internal/target | 10 | 10 | 0 |
+| internal/templating | 1 | 1 | 0 |
+| internal/transform | 28 | 26 | 2 |
+| internal/units | 14 | 14 | 0 |
+| total | 463 | 376 | 87 |
+
+## internal/artifact
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/artifact | TestArtifactFullName | ported | `artifact` | `artifact::tests::artifact_full_name` |  | open |
+| internal/artifact | TestArtifactNamespaceField | ported | `artifact` | `artifact::tests::artifact_namespace_field` |  | open |
+| internal/artifact | TestArtifactRender | ported | `artifact` | `artifact::tests::artifact_render` |  | open |
+| internal/artifact | TestArtifactRenderEmptyFrontmatter | ported | `artifact` | `artifact::tests::artifact_render_empty_frontmatter` |  | open |
+| internal/artifact | TestDiscoverArtifacts | ported | `artifact` | `artifact::tests::discover_artifacts` |  | open |
+| internal/artifact | TestDiscoverLinkedArtifactDirectory | ported | `artifact` | `artifact::tests::discover_linked_artifact_directory` |  | open |
+| internal/artifact | TestFilesAppliesFiltersToRoot | ported | `host` | `host::tests::files_applies_filters_to_root` |  | open |
+| internal/artifact | TestFilesSkipsDotAndToolingDirsBelowRoot | ported | `host` | `host::tests::files_skips_dot_and_tooling_dirs_below_root` |  | open |
+| internal/artifact | TestFilesSkipsGitIgnoredBelowRoot | ported | `host` | `host::tests::files_skips_git_ignored_below_root` |  | open |
+| internal/artifact | TestFrontmatterBoundaries | ported | `artifact` | `artifact::tests::frontmatter_boundaries` |  | open |
+| internal/artifact | TestMainFileName | ported | `artifact` | `artifact::tests::main_file_name` |  | open |
+| internal/artifact | TestPackageResources | ported | `artifact` | `artifact::tests::package_resources` |  | open |
+| internal/artifact | TestParseFrontmatter | ported | `artifact` | `artifact::tests::parse_frontmatter` |  | open |
+| internal/artifact | TestParseNoFrontmatter | ported | `artifact` | `artifact::tests::parse_no_frontmatter` |  | open |
+| internal/artifact | TestTypeFromPath | ported | `artifact` | `artifact::tests::type_from_path` |  | open |
+| internal/artifact | TestWalkRejectsSymlinkCycle | ported | `artifact` | `artifact::tests::walk_rejects_symlink_cycle` |  | open |
+
+## internal/build
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/build | TestBuildConfigArtifact | ported | `build` | `build::tests::build_config_artifact` |  | open |
+| internal/build | TestBuildFiltersByHarnessArtifacts | ported | `build` | `build::tests::build_filters_by_harness_artifacts` |  | open |
+| internal/build | TestBuildLocalSource | ported | `build` | `build::tests::build_local_source` |  | open |
+| internal/build | TestBuildMultipleLocalSourcesAndHarnesses | ported | `build` | `build::tests::build_multiple_local_sources_and_harnesses` |  | open |
+| internal/build | TestBuildRejectsInvalidHarnessAndCancellation | ported | `build` | `build::tests::build_rejects_invalid_harness_and_cancellation` |  | open |
+| internal/build | TestBuildTransformApplied | ported | `build` | `build::tests::build_transform_applied` |  | open |
+| internal/build | TestCatalog | ported | `build` | `build::tests::catalog` |  | open |
+| internal/build | TestCleanBuildCannotReplaceCanonicalSource | ported | `build` | `build::tests::clean_build_cannot_replace_canonical_source` |  | open |
+| internal/build | TestCleanBuildPrunesAndKeepsPreviousOutputOnFailure | ported | `build` | `build::tests::clean_build_prunes_and_keeps_previous_output_on_failure` |  | open |
+| internal/build | TestDependencyComponents | ported | `build` | `build::tests::dependency_components` |  | open |
+| internal/build | TestDependencyHarnessDefaults | ported | `build` | `build::tests::dependency_harness_defaults` |  | open |
+| internal/build | TestLinkedSourceTreeBuildsLikeRealTree | ported | `build` | `build::tests::linked_source_tree_builds_like_real_tree` |  | open |
+| internal/build | TestNativeAgentsAndSupportingDocuments | ported | `build` | `build::tests::native_agents_and_supporting_documents` |  | open |
+| internal/build | TestOutputAliasCannotOverwriteSource | ported | `build` | `build::tests::output_alias_cannot_overwrite_source` |  | open |
+| internal/build | TestOutputCollision | ported | `build` | `build::tests::output_collision` |  | open |
+| internal/build | TestOutputInsideSource | ported | `build` | `build::tests::output_inside_source` |  | open |
+| internal/build | TestSupportFileLinkedOutsideSourceBuilds | ported | `build` | `build::tests::support_file_linked_outside_source_builds` |  | open |
+| internal/build | TestSupportFileReadsFromItsRoot | ported | `build` | `build::tests::support_file_reads_from_its_root` |  | open |
+| internal/build | TestSupportFileSourceCannotLeaveSource | ported | `build` | `build::tests::support_file_source_cannot_leave_source` |  | open |
+| internal/build | TestSupportingDocumentsRenderReferences | ported | `build` | `build::tests::supporting_documents_render_references` |  | open |
+| internal/build | TestSupportingDocumentsResolveDirectives | ported | `build` | `build::tests::supporting_documents_resolve_directives` |  | open |
+| internal/build | TestSupportingFilesParticipateInPreflight | ported | `build` | `build::tests::supporting_files_participate_in_preflight` |  | open |
+
+## internal/caller
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/caller | TestHarness | ported | `host` | `host::tests::harness` |  | open |
+
+## internal/canonical
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/canonical | TestCanonicalRejectsIncorrectTypes | ported | `artifact` | `artifact::tests::canonical_rejects_incorrect_types` |  | open |
+| internal/canonical | TestRoundTripKeepsFalseEmptyAndExtra | ported | `artifact` | `artifact::tests::round_trip_keeps_false_empty_and_extra` |  | open |
+
+## internal/cli
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/cli | TestApplyOwnsOnlyWhatItInstalled | ported | `install` | `install::tests::apply_owns_only_what_it_installed` |  | open |
+| internal/cli | TestApplyRefusesSymlinkedDirectories | ported | `install` | `install::tests::apply_refuses_symlinked_directories` |  | open |
+| internal/cli | TestBuildAddsProjectHarnessesToDependencyHarnesses | ported | `henia-cli` | `henia_cli::tests::build_adds_project_harnesses_to_dependency_harnesses` |  | open |
+| internal/cli | TestBuildAppliesProjectModesUnderDependencyHarness | ported | `henia-cli` | `henia_cli::tests::build_applies_project_modes_under_dependency_harness` |  | open |
+| internal/cli | TestBuildAppliesProjectStrictnessToDependencies | ported | `henia-cli` | `henia_cli::tests::build_applies_project_strictness_to_dependencies` |  | open |
+| internal/cli | TestBuildExplicitConfigOverridesSourceConfig | ported | `henia-cli` | `henia_cli::tests::build_explicit_config_overrides_source_config` |  | open |
+| internal/cli | TestBuildKeepsDependencyHarnessStrictnessToItsOwner | ported | `henia-cli` | `henia_cli::tests::build_keeps_dependency_harness_strictness_to_its_owner` |  | open |
+| internal/cli | TestBuildLayersUserAndProjectConfigOverADependencyHarness | ported | `henia-cli` | `henia_cli::tests::build_layers_user_and_project_config_over_a_dependency_harness` |  | open |
+| internal/cli | TestBuildMultipleHarnesses | ported | `henia-cli` | `henia_cli::tests::build_multiple_harnesses` |  | open |
+| internal/cli | TestBuildOutputSettingAndCLIOverride | ported | `henia-cli` | `henia_cli::tests::build_output_setting_and_cli_override` |  | open |
+| internal/cli | TestBuildPreflightAndSelection | ported | `henia-cli` | `henia_cli::tests::build_preflight_and_selection` |  | open |
+| internal/cli | TestBuildProfilesWithTemplatesAndSidecars | ported | `henia-cli` | `henia_cli::tests::build_profiles_with_templates_and_sidecars` |  | open |
+| internal/cli | TestBuildReadsSourceConfig | ported | `henia-cli` | `henia_cli::tests::build_reads_source_config` |  | open |
+| internal/cli | TestBuildReusesDependencyHarnesses | ported | `henia-cli` | `henia_cli::tests::build_reuses_dependency_harnesses` |  | open |
+| internal/cli | TestBuildWithoutSourceConfigReadsWorkingDirectoryConfig | ported | `henia-cli` | `henia_cli::tests::build_without_source_config_reads_working_directory_config` |  | open |
+| internal/cli | TestCheckoutsSwitchToALockThatDropsADeployedFile | ported | `henia-cli` | `henia_cli::tests::checkouts_switch_to_a_lock_that_drops_a_deployed_file` |  | open |
+| internal/cli | TestDefaultConfigNeedsMergedFile | ported | `install` | `install::tests::default_config_needs_merged_file` |  | open |
+| internal/cli | TestFmtCheckListsChangedFilesWithoutWriting | ported | `henia-cli` | `henia_cli::tests::fmt_check_lists_changed_files_without_writing` |  | open |
+| internal/cli | TestFmtLeavesCanonicalFilesUntouched | ported | `henia-cli` | `henia_cli::tests::fmt_leaves_canonical_files_untouched` |  | open |
+| internal/cli | TestFmtRewritesNestedFencesIdempotently | ported | `henia-cli` | `henia_cli::tests::fmt_rewrites_nested_fences_idempotently` |  | open |
+| internal/cli | TestGlobalInstallConfig | ported | `install` | `install::tests::global_install_config` |  | open |
+| internal/cli | TestGlobalInstallIntoAnotherTargetKeepsTheFirst | ported | `install` | `install::tests::global_install_into_another_target_keeps_the_first` |  | open |
+| internal/cli | TestGlobalInstallKeepsHarnessStrictnessToItsOwner | ported | `install` | `install::tests::global_install_keeps_harness_strictness_to_its_owner` |  | open |
+| internal/cli | TestGlobalInstallLayersUserConfigOverTheConfiguringPackage | ported | `install` | `install::tests::global_install_layers_user_config_over_the_configuring_package` |  | open |
+| internal/cli | TestHelpDescribesCompilerBoundary | ported | `henia-cli` | `henia_cli::tests::help_describes_compiler_boundary` |  | open |
+| internal/cli | TestInstallTargets | ported | `install` | `install::tests::install_targets` |  | open |
+| internal/cli | TestLintDefaultsToPackageContents | ported | `henia-cli` | `henia_cli::tests::lint_defaults_to_package_contents` |  | open |
+| internal/cli | TestLintJSONAndExitStatus | ported | `henia-cli` | `henia_cli::tests::lint_json_and_exit_status` | AD-12: findings exit 1, errors exit 2 | open |
+| internal/cli | TestLintLoadsDependencyModules | ported | `henia-cli` | `henia_cli::tests::lint_loads_dependency_modules` |  | open |
+| internal/cli | TestLintReportsSlotsResolutionLeavesUnprovided | ported | `henia-cli` | `henia_cli::tests::lint_reports_slots_resolution_leaves_unprovided` |  | open |
+| internal/cli | TestLintRulesFromConfig | ported | `henia-cli` | `henia_cli::tests::lint_rules_from_config` |  | open |
+| internal/cli | TestLintSemanticConfigAndJSON | ported | `henia-cli` | `henia_cli::tests::lint_semantic_config_and_json` |  | open |
+| internal/cli | TestLintSimilarityConfigAndJSON | ported | `henia-cli` | `henia_cli::tests::lint_similarity_config_and_json` |  | open |
+| internal/cli | TestProjectInstall | ported | `install` | `install::tests::project_install` |  | open |
+| internal/cli | TestProjectInstallConfig | ported | `install` | `install::tests::project_install_config` |  | open |
+| internal/cli | TestProjectInstallDefaultConfig | ported | `install` | `install::tests::project_install_default_config` |  | open |
+| internal/cli | TestProjectInstallHeadNotStale | ported | `install` | `install::tests::project_install_head_not_stale` |  | open |
+| internal/cli | TestProjectInstallNeedsProject | ported | `install` | `install::tests::project_install_needs_project` |  | open |
+| internal/cli | TestProjectSyncInstalls | ported | `install` | `install::tests::project_sync_installs` |  | open |
+| internal/cli | TestProjectTargets | ported | `install` | `install::tests::project_targets` |  | open |
+| internal/cli | TestQueryGroupCellLabels | ported | `henia-cli` | `henia_cli::tests::query_group_cell_labels` |  | open |
+| internal/cli | TestQueryGroupOutput | ported | `henia-cli` | `henia_cli::tests::query_group_output` |  | open |
+| internal/cli | TestQueryModelAcceptsRepoID | ported | `henia-cli` | `henia_cli::tests::query_model_accepts_repo_id` |  | open |
+| internal/cli | TestQueryPathCollects | ported | `henia-cli` | `henia_cli::tests::query_path_collects` |  | open |
+| internal/cli | TestQueryPathMessages | ported | `henia-cli` | `henia_cli::tests::query_path_messages` |  | open |
+| internal/cli | TestQueryPathSkillGrouping | ported | `henia-cli` | `henia_cli::tests::query_path_skill_grouping` |  | open |
+| internal/cli | TestQuerySortKeepsRowsDifferingInSortVariable | ported | `henia-cli` | `henia_cli::tests::query_sort_keeps_rows_differing_in_sort_variable` |  | open |
+| internal/cli | TestQuerySortOrder | ported | `henia-cli` | `henia_cli::tests::query_sort_order` |  | open |
+| internal/cli | TestQuerySortReader | ported | `henia-cli` | `henia_cli::tests::query_sort_reader` |  | open |
+| internal/cli | TestStaleHead | ported | `install` | `install::tests::stale_head` |  | open |
+
+## internal/components
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/components | TestCheckAssociatedTemplates | retired | — | — | AD-4: Go `define` and `block` association; unknown-field checks the whole minijinja template (HRS-031) | open |
+| internal/components | TestCheckBodies | ported | `component` | `component::tests::check_bodies` |  | open |
+| internal/components | TestCheckCalls | ported | `component` | `component::tests::check_calls` |  | open |
+| internal/components | TestCheckRemovedLayout | ported | `component` | `component::tests::check_removed_layout` |  | open |
+| internal/components | TestCheckReportsUnusedComponents | ported | `component` | `component::tests::check_reports_unused_components` |  | open |
+| internal/components | TestCheckTemplates | ported | `component` | `component::tests::check_templates` | AD-4: minijinja undeclared variables (HRS-031) | open |
+| internal/components | TestExpandDiagnostics | ported | `component` | `component::tests::expand_diagnostics` |  | open |
+| internal/components | TestExpandDocument | ported | `component` | `component::tests::expand_document` |  | open |
+| internal/components | TestExpandDocumentsExpandsEachUnitWithItsOwnValues | ported | `component` | `component::tests::expand_documents_expands_each_unit_with_its_own_values` |  | open |
+| internal/components | TestExpandDocumentsGraftsIncludedSection | ported | `component` | `component::tests::expand_documents_grafts_included_section` |  | open |
+| internal/components | TestExpandDocumentsIncludeAnchorAfterDirectiveAndRule | ported | `component` | `component::tests::expand_documents_include_anchor_after_directive_and_rule` |  | open |
+| internal/components | TestExpandDocumentsIncludeDiagnostics | ported | `component` | `component::tests::expand_documents_include_diagnostics` |  | open |
+| internal/components | TestExpandDocumentsIncludeSectionSpansExpandedWrapper | ported | `component` | `component::tests::expand_documents_include_section_spans_expanded_wrapper` |  | open |
+| internal/components | TestExpandDocumentsIncludesThroughSuppliedResolver | ported | `component` | `component::tests::expand_documents_includes_through_supplied_resolver` |  | open |
+| internal/components | TestExpandDocumentsIncludesUniqueCrossPackageSkill | ported | `component` | `component::tests::expand_documents_includes_unique_cross_package_skill` |  | open |
+| internal/components | TestExpandDocumentsReportsIncludeCycle | ported | `component` | `component::tests::expand_documents_reports_include_cycle` |  | open |
+| internal/components | TestExpandKeepsInlineContent | ported | `component` | `component::tests::expand_keeps_inline_content` |  | open |
+| internal/components | TestExpandValidatesFinalChildren | ported | `component` | `component::tests::expand_validates_final_children` |  | open |
+| internal/components | TestListOfSlotCoercesWhitespaceSeparatedItems | ported | `component` | `component::tests::list_of_slot_coerces_whitespace_separated_items` |  | open |
+| internal/components | TestLoadReadsRootContainingGlobMeta | ported | `component` | `component::tests::load_reads_root_containing_glob_meta` |  | open |
+| internal/components | TestLoadShadowsUserAndReservesBuiltinNames | ported | `component` | `component::tests::load_shadows_user_and_reserves_builtin_names` |  | open |
+| internal/components | TestLoadSkipsEmptyRoots | ported | `component` | `component::tests::load_skips_empty_roots` |  | open |
+| internal/components | TestScalarCoercionAppliesMatches | ported | `component` | `component::tests::scalar_coercion_applies_matches` |  | open |
+
+## internal/config
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/config | TestBuildOnlyConfigKeepsProfiles | ported | `config` | `config::tests::build_only_config_keeps_profiles` |  | open |
+| internal/config | TestConfigDataReplacesArraysAcrossLayers | ported | `config` | `config::tests::config_data_replaces_arrays_across_layers` |  | open |
+| internal/config | TestExplicitHarnessKeepsItsPreset | ported | `config` | `config::tests::explicit_harness_keeps_its_preset` |  | open |
+| internal/config | TestFindRejectsTwoProjectConfigs | ported | `config` | `config::tests::find_rejects_two_project_configs` |  | open |
+| internal/config | TestHarnessConfigErrors | ported | `config` | `config::tests::harness_config_errors` |  | open |
+| internal/config | TestHarnessTablesResolveStatusLineAgainstTheirFile | ported | `config` | `config::tests::harness_tables_resolve_status_line_against_their_file` |  | open |
+| internal/config | TestHarnessesRejectsUnknownKeys | ported | `config` | `config::tests::harnesses_rejects_unknown_keys` |  | open |
+| internal/config | TestInstallHeniaSkill | ported | `config` | `config::tests::install_henia_skill` |  | open |
+| internal/config | TestLayeredConfigPreservesFalseAndMergesTables | ported | `config` | `config::tests::layered_config_preserves_false_and_merges_tables` |  | open |
+| internal/config | TestLinksResourcesLayersTheLocalFileOverThePackage | ported | `config` | `config::tests::links_resources_layers_the_local_file_over_the_package` |  | open |
+| internal/config | TestLoadConfig | ported | `config` | `config::tests::load_config` |  | open |
+| internal/config | TestLoadConfigMissing | ported | `config` | `config::tests::load_config_missing` |  | open |
+| internal/config | TestLocalHarnessOverProjectWithoutHarness | ported | `config` | `config::tests::local_harness_over_project_without_harness` |  | open |
+| internal/config | TestPerTypeProfilesValidateAtLoad | ported | `config` | `config::tests::per_type_profiles_validate_at_load` |  | open |
+| internal/config | TestPresetDirectivesSurviveACustomProfile | ported | `config` | `config::tests::preset_directives_survive_a_custom_profile` |  | open |
+| internal/config | TestProfileExtendedArraysKeepEveryLayersItemsOnce | ported | `config` | `config::tests::profile_extended_arrays_keep_every_layers_items_once` |  | open |
+| internal/config | TestRuleConfigRejectsUnknownKeys | ported | `config` | `config::tests::rule_config_rejects_unknown_keys` |  | open |
+| internal/config | TestSemanticModelAndModelPathConflict | ported | `config` | `config::tests::semantic_model_and_model_path_conflict` |  | open |
+| internal/config | TestSemanticModelPathExpansion | ported | `config` | `config::tests::semantic_model_path_expansion` |  | open |
+| internal/config | TestSemanticModelPathFollowsDeclaringLayer | ported | `config` | `config::tests::semantic_model_path_follows_declaring_layer` |  | open |
+| internal/config | TestSemanticModelSourceFollowsLatestLayer | ported | `config` | `config::tests::semantic_model_source_follows_latest_layer` |  | open |
+| internal/config | TestSlotOptions | ported | `config` | `config::tests::slot_options` |  | open |
+| internal/config | TestSlotOptionsLocalLayerUsesEitherSpelling | ported | `config` | `config::tests::slot_options_local_layer_uses_either_spelling` |  | open |
+| internal/config | TestSlotOptionsNestedTables | ported | `config` | `config::tests::slot_options_nested_tables` |  | open |
+| internal/config | TestSlotOptionsRejectsBothSpellingsInOneLayer | ported | `config` | `config::tests::slot_options_rejects_both_spellings_in_one_layer` |  | open |
+| internal/config | TestSlotOptionsRejectsUnknownOption | ported | `config` | `config::tests::slot_options_rejects_unknown_option` |  | open |
+| internal/config | TestStatusLineResolvesAndReplacesPerLayer | ported | `config` | `config::tests::status_line_resolves_and_replaces_per_layer` |  | open |
+| internal/config | TestUserFilesResolveInTheUserLayerForHomeInstalls | ported | `config` | `config::tests::user_files_resolve_in_the_user_layer_for_home_installs` |  | open |
+| internal/config | TestUserFilesStayOutOfProjectBuilds | ported | `config` | `config::tests::user_files_stay_out_of_project_builds` |  | open |
+| internal/config | TestUserLocalLayersOverTheUserConfig | ported | `config` | `config::tests::user_local_layers_over_the_user_config` |  | open |
+
+## internal/deps
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/deps | TestForgeDependencies | ported | `deps` | `deps::tests::forge_dependencies` |  | open |
+| internal/deps | TestForgeShorthands | ported | `deps` | `deps::tests::forge_shorthands` |  | open |
+| internal/deps | TestLocalOverridesAndLink | ported | `deps` | `deps::tests::local_overrides_and_link` |  | open |
+| internal/deps | TestMergeLockKeepsOverriddenEntries | ported | `deps` | `deps::tests::merge_lock_keeps_overridden_entries` |  | open |
+| internal/deps | TestPhoraFetchesPinnedRelease | ported | `host` | `host::tests::phora_fetches_pinned_release` |  | open |
+| internal/deps | TestPhoraPrefersCompliantPath | ported | `host` | `host::tests::phora_prefers_compliant_path` |  | open |
+| internal/deps | TestPhoraRejectsChecksumMismatch | ported | `host` | `host::tests::phora_rejects_checksum_mismatch` |  | open |
+| internal/deps | TestPhoraUnsupportedPlatform | ported | `host` | `host::tests::phora_unsupported_platform` |  | open |
+| internal/deps | TestPinnedRelease | ported | `host` | `host::tests::pinned_release` |  | open |
+| internal/deps | TestSyncKeepsTransitivePinsAtTheirLockedCommit | ported | `deps` | `deps::tests::sync_keeps_transitive_pins_at_their_locked_commit` |  | open |
+| internal/deps | TestSyncLinkedPackageGainingResourcesLeavesItsCheckoutAlone | ported | `deps` | `deps::tests::sync_linked_package_gaining_resources_leaves_its_checkout_alone` |  | open |
+| internal/deps | TestSyncPlacesPackageResourcesInsideTheirSkill | ported | `deps` | `deps::tests::sync_places_package_resources_inside_their_skill` |  | open |
+| internal/deps | TestTransitivePassesThrough | ported | `deps` | `deps::tests::transitive_passes_through` |  | open |
+| internal/deps | TestUpdatePastAStaleStoreThatDeclaresADependencyDifferently | ported | `deps` | `deps::tests::update_past_a_stale_store_that_declares_a_dependency_differently` |  | open |
+
+## internal/library
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/library | TestAddresses | ported | `library` | `library::tests::addresses` |  | open |
+| internal/library | TestCorpus | ported | `library` | `library::tests::corpus` |  | open |
+| internal/library | TestCountsAuthored | ported | `library` | `library::tests::counts_authored` |  | open |
+| internal/library | TestCountsDependencyStub | ported | `library` | `library::tests::counts_dependency_stub` |  | open |
+| internal/library | TestCountsEmptyBody | ported | `library` | `library::tests::counts_empty_body` |  | open |
+| internal/library | TestCountsMalformedFrontmatter | ported | `library` | `library::tests::counts_malformed_frontmatter` |  | open |
+| internal/library | TestCountsMalformedFrontmatterCRLF | ported | `library` | `library::tests::counts_malformed_frontmatter_crlf` |  | open |
+| internal/library | TestCountsMalformedFrontmatterClosedAtEOF | ported | `library` | `library::tests::counts_malformed_frontmatter_closed_at_eof` |  | open |
+| internal/library | TestCountsRendered | ported | `library` | `library::tests::counts_rendered` |  | open |
+| internal/library | TestDependencyPackages | ported | `library` | `library::tests::dependency_packages` |  | open |
+| internal/library | TestDirectiveBooleanAttributeTypedByDeclaration | ported | `library` | `library::tests::directive_boolean_attribute_typed_by_declaration` |  | open |
+| internal/library | TestDirectiveNumberAndListAttributesTypedByDeclaration | ported | `library` | `library::tests::directive_number_and_list_attributes_typed_by_declaration` |  | open |
+| internal/library | TestDocumentsIDKeysSkillOnlyByID | ported | `library` | `library::tests::documents_id_keys_skill_only_by_id` |  | open |
+| internal/library | TestDocumentsNameReplacesDirectoryKey | ported | `library` | `library::tests::documents_name_replaces_directory_key` |  | open |
+| internal/library | TestEnsureGitignoreKeepsExisting | ported | `host` | `host::tests::ensure_gitignore_keeps_existing` |  | open |
+| internal/library | TestGlobalPackageShadowedByDependency | ported | `library` | `library::tests::global_package_shadowed_by_dependency` |  | open |
+| internal/library | TestLinkResourcesLinksDeclaredResourcesOutOfGit | ported | `host` | `host::tests::link_resources_links_declared_resources_out_of_git` |  | open |
+| internal/library | TestPackageFileMapsAMissingResourceToItsSource | ported | `library` | `library::tests::package_file_maps_a_missing_resource_to_its_source` |  | open |
+| internal/library | TestPackageResourcesResolveThroughTheirLinks | ported | `library` | `library::tests::package_resources_resolve_through_their_links` |  | open |
+| internal/library | TestPruneStoresRemovesOnlyStoresNothingUsed | ported | `host` | `host::tests::prune_stores_removes_only_stores_nothing_used` |  | open |
+| internal/library | TestResolve | ported | `library` | `library::tests::resolve` |  | open |
+| internal/library | TestResourcePath | ported | `library` | `library::tests::resource_path` |  | open |
+| internal/library | TestResources | ported | `library` | `library::tests::resources` |  | open |
+| internal/library | TestResourcesCollapse | ported | `library` | `library::tests::resources_collapse` |  | open |
+| internal/library | TestStoreKeyFollowsTheLock | ported | `library` | `library::tests::store_key_follows_the_lock` |  | open |
+| internal/library | TestStoreKeyIsSharedByCheckoutsOfOneLock | ported | `library` | `library::tests::store_key_is_shared_by_checkouts_of_one_lock` |  | open |
+| internal/library | TestStoreKeyOfAPathDependencyStaysWithTheCheckout | ported | `library` | `library::tests::store_key_of_a_path_dependency_stays_with_the_checkout` |  | open |
+| internal/library | TestStoreKeyOfAProjectWithoutDependenciesStaysWithTheCheckout | ported | `library` | `library::tests::store_key_of_a_project_without_dependencies_stays_with_the_checkout` |  | open |
+
+## internal/lint
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/lint | TestBodyTemplates | ported | `lint` | `lint::tests::body_templates` |  | open |
+| internal/lint | TestConfigChecksOnlyHarnessesThatBuildConfig | ported | `lint` | `lint::tests::config_checks_only_harnesses_that_build_config` |  | open |
+| internal/lint | TestConfigKeysLocateInPrecedenceOrder | ported | `lint` | `lint::tests::config_keys_locate_in_precedence_order` |  | open |
+| internal/lint | TestConfigRenderFailureIsInvalid | ported | `lint` | `lint::tests::config_render_failure_is_invalid` |  | open |
+| internal/lint | TestConfigRulesCanBeDisabled | ported | `lint` | `lint::tests::config_rules_can_be_disabled` |  | open |
+| internal/lint | TestConfigSchemaAndUnusedInputsArePerHarness | ported | `lint` | `lint::tests::config_schema_and_unused_inputs_are_per_harness` |  | open |
+| internal/lint | TestConfigurationAndFailures | ported | `lint` | `lint::tests::configuration_and_failures` |  | open |
+| internal/lint | TestConfiguredProvidersAreLinted | ported | `lint` | `lint::tests::configured_providers_are_linted` |  | open |
+| internal/lint | TestDependencyAndBuiltinReferencesResolve | ported | `lint` | `lint::tests::dependency_and_builtin_references_resolve` |  | open |
+| internal/lint | TestDependencyProvidersCountForDeclaredSlots | ported | `lint` | `lint::tests::dependency_providers_count_for_declared_slots` |  | open |
+| internal/lint | TestDependencySlotDeclarationsCount | ported | `lint` | `lint::tests::dependency_slot_declarations_count` |  | open |
+| internal/lint | TestDistinctDiagnosticsAtOnePositionSurvive | ported | `lint` | `lint::tests::distinct_diagnostics_at_one_position_survive` |  | open |
+| internal/lint | TestDuplicateContentRetainsLinkDestinations | retired | — | — | AD-9: satz `std/duplicates` owns duplicate-content (Lint layers) | open |
+| internal/lint | TestDuplicateContentThresholdAndLiteralContexts | retired | — | — | AD-9: satz `std/duplicates` owns duplicate-content (Lint layers) | open |
+| internal/lint | TestDuplicateDirectiveContentAndRelatedLocations | retired | — | — | AD-9: satz `std/duplicates` owns duplicate-content (Lint layers) | open |
+| internal/lint | TestDuplicateNamesAndCrossFileContent | ported | `lint` | `lint::tests::duplicate_names_and_cross_file_content` |  | open |
+| internal/lint | TestEmptyHeadingsAreIgnored | ported | `lint` | `lint::tests::empty_headings_are_ignored` |  | open |
+| internal/lint | TestExpandedStageComponentDiagnostics | ported | `lint` | `lint::tests::expanded_stage_component_diagnostics` |  | open |
+| internal/lint | TestExpandedStageRulesSeeComponentOutput | ported | `lint` | `lint::tests::expanded_stage_rules_see_component_output` |  | open |
+| internal/lint | TestGitIgnoredPathsAreSkipped | ported | `lint` | `lint::tests::git_ignored_paths_are_skipped` |  | open |
+| internal/lint | TestGroupedModuleRuleReportsUnreferencedSkill | ported | `lint` | `lint::tests::grouped_module_rule_reports_unreferenced_skill` |  | open |
+| internal/lint | TestGroupedRuleLocatesCollectedCaptureWithConfiguredThreshold | ported | `lint` | `lint::tests::grouped_rule_locates_collected_capture_with_configured_threshold` |  | open |
+| internal/lint | TestHeadingReferences | ported | `lint` | `lint::tests::heading_references` |  | open |
+| internal/lint | TestHybridHeadRendersWithHarnessDirectives | ported | `lint` | `lint::tests::hybrid_head_renders_with_harness_directives` |  | open |
+| internal/lint | TestHybridHeadSizeIsCheckedPerHarness | ported | `lint` | `lint::tests::hybrid_head_size_is_checked_per_harness` |  | open |
+| internal/lint | TestIncludedDependencyErrorsSurface | ported | `lint` | `lint::tests::included_dependency_errors_surface` |  | open |
+| internal/lint | TestInlineRules | ported | `lint` | `lint::tests::inline_rules` |  | open |
+| internal/lint | TestInvalidRules | ported | `lint` | `lint::tests::invalid_rules` |  | open |
+| internal/lint | TestKnownValuesArePackageWide | ported | `lint` | `lint::tests::known_values_are_package_wide` |  | open |
+| internal/lint | TestLexicalParagraphs | retired | — | — | AD-9: satz `similarity` owns lexical scoring (INV-4) | open |
+| internal/lint | TestLexicalThresholdsAndDisabling | ported | `lint` | `lint::tests::lexical_thresholds_and_disabling` |  | open |
+| internal/lint | TestLinkedLeavesAreLinted | ported | `lint` | `lint::tests::linked_leaves_are_linted` |  | open |
+| internal/lint | TestLintExpandsDependenciesWithTheirHarnesses | ported | `lint` | `lint::tests::lint_expands_dependencies_with_their_harnesses` |  | open |
+| internal/lint | TestLintResolvesIncludesAsBuild | ported | `lint` | `lint::tests::lint_resolves_includes_as_build` |  | open |
+| internal/lint | TestMCPHeadersTakeOnlyFormsEveryHarnessCarries | ported | `lint` | `lint::tests::mcp_headers_take_only_forms_every_harness_carries` |  | open |
+| internal/lint | TestMCPTransportNeedsExactlyOneOfCommandAndURL | ported | `lint` | `lint::tests::mcp_transport_needs_exactly_one_of_command_and_url` |  | open |
+| internal/lint | TestModulesCompose | ported | `lint` | `lint::tests::modules_compose` |  | open |
+| internal/lint | TestReferencesResolveAndExamplesAreIgnored | ported | `lint` | `lint::tests::references_resolve_and_examples_are_ignored` |  | open |
+| internal/lint | TestRenderedPositionsFollowItemOrigins | ported | `lint` | `lint::tests::rendered_positions_follow_item_origins` |  | open |
+| internal/lint | TestRenderedReferencesComeFromRenderedBodies | ported | `lint` | `lint::tests::rendered_references_come_from_rendered_bodies` |  | open |
+| internal/lint | TestRenderedSkillReferencesFollowHarnessSyntax | ported | `lint` | `lint::tests::rendered_skill_references_follow_harness_syntax` |  | open |
+| internal/lint | TestRenderedSkillSyntaxYieldsToResolvingCommand | ported | `lint` | `lint::tests::rendered_skill_syntax_yields_to_resolving_command` |  | open |
+| internal/lint | TestRenderedStageCoversOnlyConfiguredHarnessesAndFullHybridBodies | ported | `lint` | `lint::tests::rendered_stage_covers_only_configured_harnesses_and_full_hybrid_bodies` |  | open |
+| internal/lint | TestRenderedStageUsesHarnessRendering | ported | `lint` | `lint::tests::rendered_stage_uses_harness_rendering` |  | open |
+| internal/lint | TestRuleWithoutStageFailsLintTest | ported | `lint` | `lint::tests::rule_without_stage_fails_lint_test` |  | open |
+| internal/lint | TestRulesAndPositions | ported | `lint` | `lint::tests::rules_and_positions` |  | open |
+| internal/lint | TestSemanticHubModel | ported | `lint` | `lint::tests::semantic_hub_model` |  | open |
+| internal/lint | TestSemanticLocalModel | ported | `lint` | `lint::tests::semantic_local_model` |  | open |
+| internal/lint | TestSemanticModelLoading | ported | `lint` | `lint::tests::semantic_model_loading` |  | open |
+| internal/lint | TestShownSectionLinks | ported | `lint` | `lint::tests::shown_section_links` |  | open |
+| internal/lint | TestSkillDisablesRule | ported | `lint` | `lint::tests::skill_disables_rule` |  | open |
+| internal/lint | TestSlotAttributesFollowSlotTypes | ported | `lint` | `lint::tests::slot_attributes_follow_slot_types` |  | open |
+| internal/lint | TestSourceStageComponentDiagnostics | ported | `lint` | `lint::tests::source_stage_component_diagnostics` |  | open |
+| internal/lint | TestStdlibExamples | ported | `lint` | `lint::tests::stdlib_examples` |  | open |
+| internal/lint | TestTableRulesThroughNegation | ported | `lint` | `lint::tests::table_rules_through_negation` |  | open |
+| internal/lint | TestUnusedSlotIsCheckedPerHarness | ported | `lint` | `lint::tests::unused_slot_is_checked_per_harness` |  | open |
+| internal/lint | TestVendorRootYieldsNothing | ported | `lint` | `lint::tests::vendor_root_yields_nothing` |  | open |
+| internal/lint | TestWalkLintsArtifactsAndSkillResources | ported | `lint` | `lint::tests::walk_lints_artifacts_and_skill_resources` |  | open |
+
+## internal/markup
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/markup | TestConcurrentParsesKeepTheirOwnErrors | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestGraftedSubtreeKeepsOriginAndBacktrace | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestInvalidLeafAttributes | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestInvalidMarkup | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestLeafInsideContainerKeepsItsClose | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestParseAgreesWithTreeOnBlocks | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestParseKeepsTablesWhole | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestParseOwnsItsSource | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestParseUnclosedEmptyDirectiveInItem | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestParseWritesEdgeInputsVerbatim | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestPlainTree | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestRender | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestRenderDocument | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestRenderUnlabeledLeaf | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestSectionsIgnoreRuleAfterDirectiveClose | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestTree | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestTreeAnchorsMatchSections | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestTreeDirectiveSyntax | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestTreeInlineCode | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestTreeKeepsEveryBlock | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestTreeLabelsResolveReferenceLinks | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestTreeLinkSpansCodeSpanLabels | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestTreePlacesExtraElements | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestTreeReportsEveryDirectiveError | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestTreeSectionsInsideDirectives | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestTreeTableRowsAndCells | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestTreeUnclosedEmptyDirectiveInItem | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestUnwrap | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestUnwrapDocument | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestWriteCanonicalFenceLengths | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestWriteCanonicalFencesInsideSections | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestWriteChangedSetextHeadingKeepsUnderline | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestWriteDocumentBuiltOutsideMarkup | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestWriteInlineChildrenKeepTheirText | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestWriteInsertsGeneratedChildren | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestWriteItemsOwnTheirSyntax | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestWriteMovedHTMLKeepsClosingLine | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestWriteReplacementsTakeTheirAnchorsPosition | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestWriteSerializesMutatedTree | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+| internal/markup | TestWriteUnchangedIsVerbatim | retired | — | — | AD-9: satz `markdown` owns parsing, rendering and writing (INV-4) | open |
+
+## internal/pattern
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/pattern | TestCaptureRejected | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestCaptureRows | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestDataRowsAndTableRowsStayApart | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestDeclaredNumberLevelComparesByValue | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestEnvironment | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestExplainPointsAtOffset | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestGroupEvaluation | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestGroupReader | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestGroupSkipsNonFiniteOperands | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestHeadingLevelAcceptsIntegralDecimal | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestImpossibleIgnoresOptionalMembers | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestNegationConnectsPatterns | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestNegationJoinsBothMembers | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestNegationThatConnectsNothingFails | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestOptionalBindingAfterRequiredSiblingParses | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestOptionalBindingJoinsRequiredBinder | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestOptionalBindingWithoutRequiredBinderFails | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestOptionalRelationTargetFallsBackPerRow | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestOptionalSiblingFallsBackPerRow | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestReachIDs | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestReadErrors | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestReadModule | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestReadModuleErrors | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestReadTopLevelRepeatHint | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestRuleRowsDifferByPrintedVariables | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestRun | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestScoreCapture | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestScoreIsNotAVariable | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestSimilar | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestSortByValueCapture | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestSubmatchErrors | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestSubmatchesBindVariables | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestTableCellLines | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestTableKeys | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestTableRowsAndCells | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestTopLevelOptionalBoundedByMaxBindings | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestTopLevelOptionalLeftJoins | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestTopLevelOptionalReaderRules | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+| internal/pattern | TestUndeclaredLevelKeepsStringSemantics | retired | — | — | AD-9: satz `query` owns tq (INV-4) | open |
+
+## internal/pipeline
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/pipeline | TestTransformerProfiles | ported | `pipeline` | `pipeline::tests::transformer_profiles` |  | open |
+
+## internal/preload
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/preload | TestCheck | ported | `preload` | `preload::tests::check` |  | open |
+| internal/preload | TestCheckConfiguredRules | ported | `preload` | `preload::tests::check_configured_rules` |  | open |
+| internal/preload | TestDeclares | ported | `preload` | `preload::tests::declares` |  | open |
+| internal/preload | TestExpand | ported | `preload` | `preload::tests::expand` |  | open |
+| internal/preload | TestFind | ported | `preload` | `preload::tests::find` |  | open |
+| internal/preload | TestFindSpans | ported | `preload` | `preload::tests::find_spans` |  | open |
+| internal/preload | TestGraphQLMutation | ported | `preload` | `preload::tests::graph_ql_mutation` |  | open |
+| internal/preload | TestNewRunner | ported | `preload` | `preload::tests::new_runner` |  | open |
+| internal/preload | TestPolicySettings | ported | `preload` | `preload::tests::policy_settings` |  | open |
+| internal/preload | TestProject | ported | `preload` | `preload::tests::project` |  | open |
+| internal/preload | TestRunLimits | ported | `preload` | `preload::tests::run_limits` |  | open |
+| internal/preload | TestRunPolicy | ported | `preload` | `preload::tests::run_policy` |  | open |
+| internal/preload | TestRunPolicyTimeout | ported | `preload` | `preload::tests::run_policy_timeout` |  | open |
+| internal/preload | TestRunSandbox | ported | `preload` | `preload::sandbox::tests::run_sandbox` |  | open |
+| internal/preload | TestRunSkillScript | ported | `preload` | `preload::tests::run_skill_script` |  | open |
+| internal/preload | TestRunWithoutPolicyAsksNoOne | ported | `preload` | `preload::tests::run_without_policy_asks_no_one` |  | open |
+
+## internal/profile
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/profile | TestAllSkillProfiles | ported | `profile` | `profile::tests::all_skill_profiles` |  | open |
+| internal/profile | TestBundledConfigSections | ported | `profile` | `profile::tests::bundled_config_sections` |  | open |
+| internal/profile | TestBundledMCPHeaders | ported | `profile` | `profile::tests::bundled_mcp_headers` |  | open |
+| internal/profile | TestClaudeStatusLine | ported | `profile` | `profile::tests::claude_status_line` |  | open |
+| internal/profile | TestComputedVendorMappings | ported | `profile` | `profile::tests::computed_vendor_mappings` | AD-4: embedded profiles as typed Rust | open |
+| internal/profile | TestConfigDropsNilArrayItems | ported | `profile` | `profile::tests::config_drops_nil_array_items` |  | open |
+| internal/profile | TestConfigExtensionsAddressNativeKeys | ported | `profile` | `profile::tests::config_extensions_address_native_keys` |  | open |
+| internal/profile | TestConfigFormatsAreDeterministic | ported | `profile` | `profile::tests::config_formats_are_deterministic` |  | open |
+| internal/profile | TestConfigNativeAddressesFilesByID | ported | `profile` | `profile::tests::config_native_addresses_files_by_id` |  | open |
+| internal/profile | TestConfigNativeArrays | ported | `profile` | `profile::tests::config_native_arrays` |  | open |
+| internal/profile | TestConfigOmitsEmptyFiles | ported | `profile` | `profile::tests::config_omits_empty_files` |  | open |
+| internal/profile | TestConfigRejectsInvalidDefinitions | ported | `profile` | `profile::tests::config_rejects_invalid_definitions` |  | open |
+| internal/profile | TestNativeOverridesAndUnsupportedFields | ported | `profile` | `profile::tests::native_overrides_and_unsupported_fields` |  | open |
+| internal/profile | TestPiAndOmpProfiles | ported | `profile` | `profile::tests::pi_and_omp_profiles` |  | open |
+| internal/profile | TestProfileRejectsInvalidExpressionsAndPaths | ported | `profile` | `profile::tests::profile_rejects_invalid_expressions_and_paths` | AD-4: minijinja expressions in profile layers | open |
+| internal/profile | TestProfileRejectsNonDataAndInvalidOutputTypes | ported | `profile` | `profile::tests::profile_rejects_non_data_and_invalid_output_types` |  | open |
+| internal/profile | TestProfileResolutionAndCustomExpressions | ported | `profile` | `profile::tests::profile_resolution_and_custom_expressions` | AD-4: minijinja expressions in profile layers | open |
+| internal/profile | TestProfileSections | ported | `profile` | `profile::tests::profile_sections` |  | open |
+| internal/profile | TestResourcesSetting | ported | `profile` | `profile::tests::resources_setting` |  | open |
+| internal/profile | TestSchemaCacheNamesKeepURLsApart | ported | `host` | `host::tests::schema_cache_names_keep_urls_apart` |  | open |
+| internal/profile | TestSchemaCacheRefreshesAfterTTL | ported | `host` | `host::tests::schema_cache_refreshes_after_ttl` |  | open |
+| internal/profile | TestSchemaUnavailableIsReported | ported | `profile` | `profile::tests::schema_unavailable_is_reported` |  | open |
+| internal/profile | TestSectionedProfileLayers | ported | `profile` | `profile::tests::sectioned_profile_layers` |  | open |
+
+## internal/reference
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/reference | TestParseAddress | ported | `reference` | `reference::tests::parse_address` |  | open |
+| internal/reference | TestParse_AgentReference | ported | `reference` | `reference::tests::parse_agent_reference` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_AllSigilTypes | ported | `reference` | `reference::tests::parse_all_sigil_types` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_BacktickWithNonReference | ported | `reference` | `reference::tests::parse_backtick_with_non_reference` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_CommandReference | ported | `reference` | `reference::tests::parse_command_reference` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_CommandWithSubcommand | ported | `reference` | `reference::tests::parse_command_with_subcommand` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_FileReference | ported | `reference` | `reference::tests::parse_file_reference` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_FileReferenceWithPath | ported | `reference` | `reference::tests::parse_file_reference_with_path` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_HashNeedsAPath | ported | `reference` | `reference::tests::parse_hash_needs_a_path` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_IgnoresReferencesOutsideBackticks | ported | `reference` | `reference::tests::parse_ignores_references_outside_backticks` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_IgnoresVariablesAndPaths | ported | `reference` | `reference::tests::parse_ignores_variables_and_paths` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_MalformedReference_EmptySigil | ported | `reference` | `reference::tests::parse_malformed_reference_empty_sigil` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_MalformedReference_SigilWithSpace | ported | `reference` | `reference::tests::parse_malformed_reference_sigil_with_space` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_MixedContent | ported | `reference` | `reference::tests::parse_mixed_content` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_MultipleReferences | ported | `reference` | `reference::tests::parse_multiple_references` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_NestedBackticks | ported | `reference` | `reference::tests::parse_nested_backticks` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_ReferenceWithDashes | ported | `reference` | `reference::tests::parse_reference_with_dashes` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_ReferenceWithNumbers | ported | `reference` | `reference::tests::parse_reference_with_numbers` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_ReferenceWithUnderscores | ported | `reference` | `reference::tests::parse_reference_with_underscores` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_ReturnsEmptyForNoReferences | ported | `reference` | `reference::tests::parse_returns_empty_for_no_references` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_SkillReference | ported | `reference` | `reference::tests::parse_skill_reference` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_TableCellBoundsCodeSpans | ported | `reference` | `reference::tests::parse_table_cell_bounds_code_spans` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestParse_ToolReference | ported | `reference` | `reference::tests::parse_tool_reference` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestRecognizeAgreesWithParse | retired | — | — | AD-5: the reference design has one recognizer, on directive nodes; no text parser remains to agree with | open |
+| internal/reference | TestRecognizeLeavesHTMLBlocksRaw | ported | `reference` | `reference::tests::recognize_leaves_html_blocks_raw` | AD-13: backticked sigils as deprecated references | open |
+| internal/reference | TestReferenceType_String | ported | `reference` | `reference::tests::reference_type_string` |  | open |
+
+## internal/similarity
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/similarity | TestHubCacheResolutionOrder | ported | `host` | `host::tests::hub_cache_resolution_order` |  | open |
+| internal/similarity | TestSnapshotFollowsRef | ported | `host` | `host::tests::snapshot_follows_ref` |  | open |
+| internal/similarity | TestSnapshotMissingModel | ported | `host` | `host::tests::snapshot_missing_model` |  | open |
+| internal/similarity | TestSnapshotTakesCommitHash | ported | `host` | `host::tests::snapshot_takes_commit_hash` |  | open |
+
+## internal/slots
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/slots | TestApplicationsInline | ported | `slots` | `slots::tests::applications_inline` |  | open |
+| internal/slots | TestDisabledProviders | ported | `slots` | `slots::tests::disabled_providers` |  | open |
+| internal/slots | TestExpand | ported | `slots` | `slots::tests::expand` |  | open |
+| internal/slots | TestExpandNestedApplication | ported | `slots` | `slots::tests::expand_nested_application` |  | open |
+| internal/slots | TestExplicitPriorityBeatsTier | ported | `slots` | `slots::tests::explicit_priority_beats_tier` |  | open |
+| internal/slots | TestInlineDedupesProviders | ported | `slots` | `slots::tests::inline_dedupes_providers` |  | open |
+| internal/slots | TestMarkdown | ported | `slots` | `slots::tests::markdown` |  | open |
+| internal/slots | TestParseType | ported | `slots` | `slots::tests::parse_type` |  | open |
+| internal/slots | TestProvide | ported | `slots` | `slots::tests::provide` |  | open |
+| internal/slots | TestProvideOnceAcrossConfigLayers | ported | `slots` | `slots::tests::provide_once_across_config_layers` |  | open |
+| internal/slots | TestRead | ported | `slots` | `slots::tests::read` |  | open |
+| internal/slots | TestResolveUniquePerKey | ported | `slots` | `slots::tests::resolve_unique_per_key` |  | open |
+| internal/slots | TestTiersRank | ported | `slots` | `slots::tests::tiers_rank` |  | open |
+| internal/slots | TestUniqueMostSpecificWins | ported | `slots` | `slots::tests::unique_most_specific_wins` |  | open |
+| internal/slots | TestUniqueSupersededExplained | ported | `slots` | `slots::tests::unique_superseded_explained` |  | open |
+| internal/slots | TestValueOffers | ported | `slots` | `slots::tests::value_offers` |  | open |
+| internal/slots | TestWithin | ported | `slots` | `slots::tests::within` |  | open |
+
+## internal/target
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/target | TestExists | ported | `target` | `target::tests::exists` |  | open |
+| internal/target | TestFlatTargetPath | ported | `target` | `target::tests::flat_target_path` |  | open |
+| internal/target | TestFlatWriteWithResources | ported | `target` | `target::tests::flat_write_with_resources` |  | open |
+| internal/target | TestGeneratedFileConflictsWithResource | ported | `target` | `target::tests::generated_file_conflicts_with_resource` |  | open |
+| internal/target | TestGeneratedFilesCannotEscapeRoot | ported | `target` | `target::tests::generated_files_cannot_escape_root` |  | open |
+| internal/target | TestNewFromConfig | ported | `target` | `target::tests::new_from_config` |  | open |
+| internal/target | TestTargetPath | ported | `target` | `target::tests::target_path` |  | open |
+| internal/target | TestWrite | ported | `target` | `target::tests::write` |  | open |
+| internal/target | TestWriteCarriesPackageResourcesIntoTheSkill | ported | `target` | `target::tests::write_carries_package_resources_into_the_skill` |  | open |
+| internal/target | TestWriteWithResources | ported | `target` | `target::tests::write_with_resources` |  | open |
+
+## internal/templating
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/templating | TestExecuteTemplatePrintsAbsentValueBlank | ported | `template` | `template::tests::execute_template_prints_absent_value_blank` | AD-4: minijinja syntax; a known absent value still prints blank | open |
+
+## internal/transform
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/transform | TestApplyMappings | ported | `transform` | `transform::tests::apply_mappings` |  | open |
+| internal/transform | TestApplyMappingsEmpty | ported | `transform` | `transform::tests::apply_mappings_empty` |  | open |
+| internal/transform | TestApplyValueMappings | ported | `transform` | `transform::tests::apply_value_mappings` |  | open |
+| internal/transform | TestApplyValueMappingsNil | ported | `transform` | `transform::tests::apply_value_mappings_nil` |  | open |
+| internal/transform | TestApplyValueMappingsUnmappedValue | ported | `transform` | `transform::tests::apply_value_mappings_unmapped_value` |  | open |
+| internal/transform | TestExecuteTemplate | ported | `template` | `template::tests::execute_template` | AD-4: minijinja syntax | open |
+| internal/transform | TestExecuteTemplateConditional | ported | `template` | `template::tests::execute_template_conditional` | AD-4: minijinja syntax | open |
+| internal/transform | TestExecuteTemplateKeepsRequired | retired | — | — | AD-4: Go's `required` helper; strict undefined takes its place | open |
+| internal/transform | TestExecuteTemplateMissingVariable | retired | — | — | AD-4: strict undefined rejects a missing variable | open |
+| internal/transform | TestExpandFileListsNamedSkillsOnly | ported | `transform` | `transform::tests::expand_file_lists_named_skills_only` |  | open |
+| internal/transform | TestMarkupPipeline | ported | `transform` | `transform::tests::markup_pipeline` |  | open |
+| internal/transform | TestNestedFrontmatterTemplates | ported | `transform` | `transform::tests::nested_frontmatter_templates` |  | open |
+| internal/transform | TestReferencesAfterCodeBlocks | ported | `transform` | `transform::tests::references_after_code_blocks` |  | open |
+| internal/transform | TestRenderDocument | ported | `transform` | `transform::tests::render_document` |  | open |
+| internal/transform | TestRenderLinks | ported | `transform` | `transform::tests::render_links` |  | open |
+| internal/transform | TestTransformArtifact | ported | `transform` | `transform::tests::transform_artifact` |  | open |
+| internal/transform | TestTransformKeyThenValueMapping | ported | `transform` | `transform::tests::transform_key_then_value_mapping` |  | open |
+| internal/transform | TestTransformListingsByteIdentical | ported | `transform` | `transform::tests::transform_listings_byte_identical` |  | open |
+| internal/transform | TestTransformMixedReferences | ported | `transform` | `transform::tests::transform_mixed_references` |  | open |
+| internal/transform | TestTransformParseCount | ported | `transform` | `transform::tests::transform_parse_count` |  | open |
+| internal/transform | TestTransformPreservesMetadata | ported | `transform` | `transform::tests::transform_preserves_metadata` |  | open |
+| internal/transform | TestTransformReferenceWithTemplate | ported | `transform` | `transform::tests::transform_reference_with_template` |  | open |
+| internal/transform | TestTransformReferencesInBody | ported | `transform` | `transform::tests::transform_references_in_body` |  | open |
+| internal/transform | TestTransformRelatedForms | ported | `transform` | `transform::tests::transform_related_forms` |  | open |
+| internal/transform | TestTransformToolReferences | ported | `transform` | `transform::tests::transform_tool_references` |  | open |
+| internal/transform | TestTransformUnmappedReferencePassesThrough | ported | `transform` | `transform::tests::transform_unmapped_reference_passes_through` |  | open |
+| internal/transform | TestTransformWithValueMappings | ported | `transform` | `transform::tests::transform_with_value_mappings` |  | open |
+| internal/transform | TestUnknownFormat | ported | `transform` | `transform::tests::unknown_format` |  | open |
+
+## internal/units
+
+| Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
+|---|---|---|---|---|---|---|
+| internal/units | TestArrayEntries | ported | `install` | `install::tests::array_entries` |  | open |
+| internal/units | TestDefaultsCreateMissingFile | ported | `install` | `install::tests::defaults_create_missing_file` |  | open |
+| internal/units | TestDefaultsFillOnlyMissingLeaves | ported | `install` | `install::tests::defaults_fill_only_missing_leaves` | Install mapping: defaults become `CreateOnly` leaves | open |
+| internal/units | TestDroppedUnitsAreRemoved | ported | `install` | `install::tests::dropped_units_are_removed` |  | open |
+| internal/units | TestForceOverwritesDefaults | ported | `install` | `install::tests::force_keeps_seeded_defaults` | Install mapping: defaults are recorded `Seeded`; `--force` no longer refills them | open |
+| internal/units | TestOwnedConfigWinsOverDefaults | ported | `install` | `install::tests::owned_config_wins_over_defaults` |  | open |
+| internal/units | TestOwnedKeyEditedConflicts | ported | `install` | `install::tests::owned_key_edited_conflicts` |  | open |
+| internal/units | TestPreexistingKeyConflictsUnlessEqual | ported | `install` | `install::tests::preexisting_key_conflicts_unless_equal` |  | open |
+| internal/units | TestTomlCommentsBlockUnlessForced | ported | `install` | `install::tests::toml_comments_kept_in_place` | Install mapping: a TOML comment is no longer a conflict | open |
+| internal/units | TestUnchangedFileIsNotRewritten | ported | `install` | `install::tests::unchanged_file_is_not_rewritten` |  | open |
+| internal/units | TestUnitMovedToDefaultsIsReleased | ported | `install` | `install::tests::unit_moved_to_defaults_is_released` |  | open |
+| internal/units | TestUnownedKeysSurvive | ported | `install` | `install::tests::unowned_keys_survive` |  | open |
+| internal/units | TestValidateWarnsOnMergedResult | ported | `install` | `install::tests::validate_warns_on_merged_result` |  | open |
+| internal/units | TestYamlMerge | ported | `install` | `install::tests::yaml_merge` | Install mapping: YAML comments kept (HRS-033) | open |

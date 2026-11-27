@@ -1,0 +1,11 @@
+[harness.claude]
+artifacts = ["skills"]
+
+[harness.claude.skills]
+static = ["entry"]
+
+[harness.codex]
+artifacts = ["skills"]
+
+[harness.codex.skills]
+static = ["entry"]

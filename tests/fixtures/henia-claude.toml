@@ -1,0 +1,19 @@
+artifacts = ["skills", "commands", "agents"]
+
+[harness.claude]
+artifacts = ["skills", "commands", "agents"]
+layout = "nested"
+
+[harness.claude.variables]
+model_strong = "opus"
+model_normal = "sonnet"
+model_weak = "haiku"
+
+[harness.claude.tools]
+bash = "Bash"
+read = "Read"
+write = "Write"
+
+[harness.claude.references]
+skill = "/{{ name }}"
+command = "/{{ name }}"
