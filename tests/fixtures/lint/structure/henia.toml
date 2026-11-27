@@ -1,0 +1,13 @@
+artifacts = ["skills"]
+
+[harness.claude]
+artifacts = ["skills"]
+
+[harness.claude.skills]
+hybrid = ["big"]
+
+[lint.config.large-skill]
+max-lines = 12
+
+[lint.config.large-head]
+max-head-lines = 2

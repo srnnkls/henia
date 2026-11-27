@@ -1,0 +1,7 @@
+artifacts = ["skills"]
+
+[harness.claude]
+artifacts = ["skills"]
+
+[harness.claude.variables]
+flavor = "plain"
