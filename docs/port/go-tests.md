@@ -191,7 +191,7 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/config | TestLoadConfig | ported | `config` | `config::tests::load_config` |  | open |
 | internal/config | TestLoadConfigMissing | ported | `host` | `host::tests::load_config_missing` | AD-14: finding henia.toml is a host effect | open |
 | internal/config | TestLocalHarnessOverProjectWithoutHarness | ported | `config` | `config::tests::local_harness_over_project_without_harness` |  | open |
-| internal/config | TestPerTypeProfilesValidateAtLoad | ported | `profile` | `profile::tests::per_type_profiles_validate_at_load` | HRS-011: harness tables parse to profiles in `profile::HarnessConfig::try_from` | open |
+| internal/config | TestPerTypeProfilesValidateAtLoad | ported | `profile` | `profile::tests::per_type_profiles_validate_at_load` | HRS-011: harness tables parse to profiles in `profile::HarnessConfig::try_from` | done |
 | internal/config | TestPresetDirectivesSurviveACustomProfile | ported | `config` | `config::tests::preset_directives_survive_a_custom_profile` |  | open |
 | internal/config | TestProfileExtendedArraysKeepEveryLayersItemsOnce | ported | `config` | `config::tests::profile_extended_arrays_keep_every_layers_items_once` |  | open |
 | internal/config | TestRuleConfigRejectsUnknownKeys | ported | `config` | `config::tests::rule_config_rejects_unknown_keys` |  | open |
@@ -213,27 +213,27 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/deps | TestForgeDependencies | ported | `deps` | `deps::tests::forge_dependencies` |  | open |
-| internal/deps | TestForgeShorthands | ported | `deps` | `deps::tests::forge_shorthands` |  | open |
-| internal/deps | TestLocalOverridesAndLink | ported | `deps` | `deps::tests::local_overrides_and_link` |  | open |
-| internal/deps | TestMergeLockKeepsOverriddenEntries | ported | `deps` | `deps::tests::merge_lock_keeps_overridden_entries` |  | open |
-| internal/deps | TestPhoraFetchesPinnedRelease | ported | `host` | `host::tests::phora_fetches_pinned_release` |  | open |
-| internal/deps | TestPhoraPrefersCompliantPath | ported | `host` | `host::tests::phora_prefers_compliant_path` |  | open |
-| internal/deps | TestPhoraRejectsChecksumMismatch | ported | `host` | `host::tests::phora_rejects_checksum_mismatch` |  | open |
-| internal/deps | TestPhoraUnsupportedPlatform | ported | `host` | `host::tests::phora_unsupported_platform` |  | open |
-| internal/deps | TestPinnedRelease | ported | `host` | `host::tests::pinned_release` |  | open |
-| internal/deps | TestSyncKeepsTransitivePinsAtTheirLockedCommit | ported | `deps` | `deps::tests::sync_keeps_transitive_pins_at_their_locked_commit` |  | open |
-| internal/deps | TestSyncLinkedPackageGainingResourcesLeavesItsCheckoutAlone | ported | `deps` | `deps::tests::sync_linked_package_gaining_resources_leaves_its_checkout_alone` |  | open |
-| internal/deps | TestSyncPlacesPackageResourcesInsideTheirSkill | ported | `deps` | `deps::tests::sync_places_package_resources_inside_their_skill` |  | open |
-| internal/deps | TestTransitivePassesThrough | ported | `deps` | `deps::tests::transitive_passes_through` |  | open |
-| internal/deps | TestUpdatePastAStaleStoreThatDeclaresADependencyDifferently | ported | `deps` | `deps::tests::update_past_a_stale_store_that_declares_a_dependency_differently` |  | open |
+| internal/deps | TestForgeDependencies | ported | `deps` | `deps::tests::forge_dependencies` | D3: a GitHub repo writes no `host` key in henia.toml or phora.toml | done |
+| internal/deps | TestForgeShorthands | ported | `deps` | `deps::tests::forge_shorthands` |  | done |
+| internal/deps | TestLocalOverridesAndLink | ported | `deps` | `deps::tests::local_overrides_and_link` |  | done |
+| internal/deps | TestMergeLockKeepsOverriddenEntries | ported | `deps` | `deps::tests::merge_lock_keeps_overridden_entries` |  | done |
+| internal/deps | TestPhoraFetchesPinnedRelease | ported | `host` | `host::tests::phora_fetches_pinned_release` |  | done |
+| internal/deps | TestPhoraPrefersCompliantPath | ported | `host` | `host::tests::phora_prefers_compliant_path` |  | done |
+| internal/deps | TestPhoraRejectsChecksumMismatch | ported | `host` | `host::tests::phora_rejects_checksum_mismatch` |  | done |
+| internal/deps | TestPhoraUnsupportedPlatform | ported | `host` | `host::tests::phora_unsupported_platform` |  | done |
+| internal/deps | TestPinnedRelease | ported | `host` | `host::tests::pinned_release` |  | done |
+| internal/deps | TestSyncKeepsTransitivePinsAtTheirLockedCommit | ported | `deps` | `deps::tests::sync_keeps_transitive_pins_at_their_locked_commit` |  | done |
+| internal/deps | TestSyncLinkedPackageGainingResourcesLeavesItsCheckoutAlone | ported | `deps` | `deps::tests::sync_linked_package_gaining_resources_leaves_its_checkout_alone` |  | done |
+| internal/deps | TestSyncPlacesPackageResourcesInsideTheirSkill | ported | `deps` | `deps::tests::sync_places_package_resources_inside_their_skill` |  | done |
+| internal/deps | TestTransitivePassesThrough | ported | `deps` | `deps::tests::transitive_passes_through` |  | done |
+| internal/deps | TestUpdatePastAStaleStoreThatDeclaresADependencyDifferently | ported | `deps` | `deps::tests::update_past_a_stale_store_that_declares_a_dependency_differently` |  | done |
 
 ## internal/library
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
 | internal/library | TestAddresses | ported | `library` | `library::tests::addresses` |  | open |
-| internal/library | TestCorpus | ported | `library` | `library::tests::corpus` |  | open |
+| internal/library | TestCorpus | ported | `library` | `library::tests::corpus` | reference targets (`$b`, `henia show c#x`) land with HRS-010 | open |
 | internal/library | TestCountsAuthored | ported | `library` | `library::tests::counts_authored` |  | open |
 | internal/library | TestCountsDependencyStub | ported | `library` | `library::tests::counts_dependency_stub` |  | open |
 | internal/library | TestCountsEmptyBody | ported | `library` | `library::tests::counts_empty_body` |  | open |
@@ -242,8 +242,8 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/library | TestCountsMalformedFrontmatterClosedAtEOF | ported | `library` | `library::tests::counts_malformed_frontmatter_closed_at_eof` |  | open |
 | internal/library | TestCountsRendered | ported | `library` | `library::tests::counts_rendered` |  | open |
 | internal/library | TestDependencyPackages | ported | `library` | `library::tests::dependency_packages` |  | open |
-| internal/library | TestDirectiveBooleanAttributeTypedByDeclaration | ported | `library` | `library::tests::directive_boolean_attribute_typed_by_declaration` |  | open |
-| internal/library | TestDirectiveNumberAndListAttributesTypedByDeclaration | ported | `library` | `library::tests::directive_number_and_list_attributes_typed_by_declaration` |  | open |
+| internal/library | TestDirectiveBooleanAttributeTypedByDeclaration | ported | `component` | `component::tests::directive_boolean_attribute_typed_by_declaration` | needs component declarations (HRS-009) | open |
+| internal/library | TestDirectiveNumberAndListAttributesTypedByDeclaration | ported | `component` | `component::tests::directive_number_and_list_attributes_typed_by_declaration` | needs component declarations (HRS-009) | open |
 | internal/library | TestDocumentsIDKeysSkillOnlyByID | ported | `library` | `library::tests::documents_id_keys_skill_only_by_id` |  | open |
 | internal/library | TestDocumentsNameReplacesDirectoryKey | ported | `library` | `library::tests::documents_name_replaces_directory_key` |  | open |
 | internal/library | TestEnsureGitignoreKeepsExisting | ported | `host` | `host::tests::ensure_gitignore_keeps_existing` |  | open |
@@ -444,29 +444,29 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/profile | TestAllSkillProfiles | ported | `profile` | `profile::tests::all_skill_profiles` |  | open |
-| internal/profile | TestBundledConfigSections | ported | `profile` | `profile::tests::bundled_config_sections` |  | open |
-| internal/profile | TestBundledMCPHeaders | ported | `profile` | `profile::tests::bundled_mcp_headers` |  | open |
-| internal/profile | TestClaudeStatusLine | ported | `profile` | `profile::tests::claude_status_line` |  | open |
-| internal/profile | TestComputedVendorMappings | ported | `profile` | `profile::tests::computed_vendor_mappings` | AD-4: embedded profiles as typed Rust | open |
-| internal/profile | TestConfigDropsNilArrayItems | ported | `profile` | `profile::tests::config_drops_nil_array_items` |  | open |
-| internal/profile | TestConfigExtensionsAddressNativeKeys | ported | `profile` | `profile::tests::config_extensions_address_native_keys` |  | open |
-| internal/profile | TestConfigFormatsAreDeterministic | ported | `profile` | `profile::tests::config_formats_are_deterministic` |  | open |
-| internal/profile | TestConfigNativeAddressesFilesByID | ported | `profile` | `profile::tests::config_native_addresses_files_by_id` |  | open |
-| internal/profile | TestConfigNativeArrays | ported | `profile` | `profile::tests::config_native_arrays` |  | open |
-| internal/profile | TestConfigOmitsEmptyFiles | ported | `profile` | `profile::tests::config_omits_empty_files` |  | open |
-| internal/profile | TestConfigRejectsInvalidDefinitions | ported | `profile` | `profile::tests::config_rejects_invalid_definitions` |  | open |
-| internal/profile | TestNativeOverridesAndUnsupportedFields | ported | `profile` | `profile::tests::native_overrides_and_unsupported_fields` |  | open |
-| internal/profile | TestPiAndOmpProfiles | ported | `profile` | `profile::tests::pi_and_omp_profiles` |  | open |
-| internal/profile | TestProfileRejectsInvalidExpressionsAndPaths | ported | `profile` | `profile::tests::profile_rejects_invalid_expressions_and_paths` | AD-4: minijinja expressions in profile layers | open |
-| internal/profile | TestProfileRejectsNonDataAndInvalidOutputTypes | ported | `profile` | `profile::tests::profile_rejects_non_data_and_invalid_output_types` |  | open |
-| internal/profile | TestProfileResolutionAndCustomExpressions | ported | `profile` | `profile::tests::profile_resolution_and_custom_expressions` | AD-4: minijinja expressions in profile layers | open |
-| internal/profile | TestProfileSections | ported | `profile` | `profile::tests::profile_sections` |  | open |
-| internal/profile | TestResourcesSetting | ported | `profile` | `profile::tests::resources_setting` |  | open |
-| internal/profile | TestSchemaCacheNamesKeepURLsApart | ported | `host` | `host::tests::schema_cache_names_keep_urls_apart` |  | open |
-| internal/profile | TestSchemaCacheRefreshesAfterTTL | ported | `host` | `host::tests::schema_cache_refreshes_after_ttl` |  | open |
-| internal/profile | TestSchemaUnavailableIsReported | ported | `profile` | `profile::tests::schema_unavailable_is_reported` |  | open |
-| internal/profile | TestSectionedProfileLayers | ported | `profile` | `profile::tests::sectioned_profile_layers` |  | open |
+| internal/profile | TestAllSkillProfiles | ported | `profile` | `profile::tests::all_skill_profiles` |  | done |
+| internal/profile | TestBundledConfigSections | ported | `profile` | `profile::tests::bundled_config_sections` |  | done |
+| internal/profile | TestBundledMCPHeaders | ported | `profile` | `profile::tests::bundled_mcp_headers` |  | done |
+| internal/profile | TestClaudeStatusLine | ported | `profile` | `profile::tests::claude_status_line` |  | done |
+| internal/profile | TestComputedVendorMappings | ported | `profile` | `profile::tests::computed_vendor_mappings` | AD-4: embedded profiles as typed Rust | done |
+| internal/profile | TestConfigDropsNilArrayItems | ported | `profile` | `profile::tests::config_drops_nil_array_items` |  | done |
+| internal/profile | TestConfigExtensionsAddressNativeKeys | ported | `profile` | `profile::tests::config_extensions_address_native_keys` |  | done |
+| internal/profile | TestConfigFormatsAreDeterministic | ported | `profile` | `profile::tests::config_formats_are_deterministic` |  | done |
+| internal/profile | TestConfigNativeAddressesFilesByID | ported | `profile` | `profile::tests::config_native_addresses_files_by_id` |  | done |
+| internal/profile | TestConfigNativeArrays | ported | `profile` | `profile::tests::config_native_arrays` |  | done |
+| internal/profile | TestConfigOmitsEmptyFiles | ported | `profile` | `profile::tests::config_omits_empty_files` |  | done |
+| internal/profile | TestConfigRejectsInvalidDefinitions | ported | `profile` | `profile::tests::config_rejects_invalid_definitions` |  | done |
+| internal/profile | TestNativeOverridesAndUnsupportedFields | ported | `profile` | `profile::tests::native_overrides_and_unsupported_fields` |  | done |
+| internal/profile | TestPiAndOmpProfiles | ported | `profile` | `profile::tests::pi_and_omp_profiles` |  | done |
+| internal/profile | TestProfileRejectsInvalidExpressionsAndPaths | ported | `profile` | `profile::tests::profile_rejects_invalid_expressions_and_paths` | AD-4: minijinja expressions in profile layers | done |
+| internal/profile | TestProfileRejectsNonDataAndInvalidOutputTypes | ported | `profile` | `profile::tests::profile_rejects_non_data_and_invalid_output_types` |  | done |
+| internal/profile | TestProfileResolutionAndCustomExpressions | ported | `profile` | `profile::tests::profile_resolution_and_custom_expressions` | AD-4: minijinja expressions in profile layers | done |
+| internal/profile | TestProfileSections | ported | `profile` | `profile::tests::profile_sections` |  | done |
+| internal/profile | TestResourcesSetting | ported | `profile` | `profile::tests::resources_setting` |  | done |
+| internal/profile | TestSchemaCacheNamesKeepURLsApart | ported | `host` | `host::tests::schema_cache_names_keep_urls_apart` |  | done |
+| internal/profile | TestSchemaCacheRefreshesAfterTTL | ported | `host` | `host::tests::schema_cache_refreshes_after_ttl` |  | done |
+| internal/profile | TestSchemaUnavailableIsReported | ported | `profile` | `profile::tests::schema_unavailable_is_reported` |  | done |
+| internal/profile | TestSectionedProfileLayers | ported | `profile` | `profile::tests::sectioned_profile_layers` |  | done |
 
 ## internal/reference
 

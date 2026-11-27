@@ -1,12 +1,23 @@
 //! The effects library modules need (AD-14); the CLI runs them and passes
 //! their results in.
 
+mod packages;
+pub mod phora;
+mod schema;
 pub mod wire;
+
+pub use packages::{Platform, resolve_directories};
+pub use schema::SchemaCache;
+#[cfg(test)]
+use schema::cache_name;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::SystemTime;
 use std::{fs, io};
+
+use crate::artifact::ArtifactError;
 
 /// Why an effect failed.
 #[derive(Debug, thiserror::Error)]
@@ -50,6 +61,40 @@ pub enum HostError {
         /// The path that reaches it again.
         path: PathBuf,
     },
+    /// A schema neither cached nor fetchable.
+    #[error("schema {url} unavailable")]
+    Schema {
+        /// The schema URL.
+        url: String,
+        /// Why the fetch failed.
+        source: io::Error,
+    },
+    /// No home directory is known.
+    #[error("no home directory is known")]
+    NoHome,
+    /// A resource path whose real file lies outside its skill.
+    #[error("{}: resource paths stay inside the skill directory", path.display())]
+    OutsideSkill {
+        /// The path.
+        path: PathBuf,
+    },
+    /// A file where a package resource would be linked.
+    #[error("{} exists, so the package resource declared there cannot be linked", path.display())]
+    LinkBlocked {
+        /// The path.
+        path: PathBuf,
+    },
+    /// A skill whose package resources do not parse.
+    #[error("{}: {}", skill.display(), problems.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
+    SkillResources {
+        /// The skill directory.
+        skill: PathBuf,
+        /// Why its frontmatter or `henia.resources.package` does not parse.
+        problems: Vec<ArtifactError>,
+    },
+    /// No phora to run.
+    #[error(transparent)]
+    Phora(#[from] phora::PhoraError),
 }
 
 /// Filesystem, process and network effects.
@@ -84,6 +129,28 @@ pub trait Host {
     ///
     /// When the file cannot be read.
     fn read(&self, path: &Path) -> Result<Vec<u8>, HostError>;
+
+    /// Writes `bytes` to `path`, creating its parent directories.
+    ///
+    /// # Errors
+    ///
+    /// When the file or a parent cannot be written.
+    fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), HostError>;
+
+    /// Removes a file, a directory with its contents, or a link without its
+    /// target; a missing path is no error.
+    ///
+    /// # Errors
+    ///
+    /// When the path exists and cannot be removed.
+    fn remove(&self, path: &Path) -> Result<(), HostError>;
+
+    /// Whether `path` is a symlink, not followed; a missing path is none.
+    ///
+    /// # Errors
+    ///
+    /// When the path cannot be inspected.
+    fn is_link(&self, path: &Path) -> Result<bool, HostError>;
 
     /// henia's XDG directories.
     ///
@@ -162,15 +229,38 @@ impl Host for System {
         fs::read(path).map_err(|source| io_error(path, source))
     }
 
-    #[expect(clippy::todo, reason = "ported in HRS-007")]
-    fn directories(&self) -> Result<wire::Directories, HostError> {
-        todo!()
+    fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), HostError> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|source| io_error(parent, source))?;
+        }
+        fs::write(path, bytes).map_err(|source| io_error(path, source))
     }
 
-    #[expect(clippy::todo, reason = "ported in HRS-011")]
+    fn remove(&self, path: &Path) -> Result<(), HostError> {
+        let removed = match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+            Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
+            Ok(_) => fs::remove_file(path),
+        };
+        removed.map_err(|source| io_error(path, source))
+    }
+
+    fn is_link(&self, path: &Path) -> Result<bool, HostError> {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) => Ok(metadata.file_type().is_symlink()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(source) => Err(io_error(path, source)),
+        }
+    }
+
+    fn directories(&self) -> Result<wire::Directories, HostError> {
+        packages::directories()
+    }
+
     fn schema(&self, url: &str) -> Result<String, HostError> {
-        let _ = url;
-        todo!()
+        let dir = self.directories()?.cache.join("schemas");
+        SchemaCache::new(dir, schema::TTL, schema::fetch).load(url, SystemTime::now())
     }
 
     #[expect(clippy::todo, reason = "ported in HRS-021")]
@@ -178,10 +268,42 @@ impl Host for System {
         todo!()
     }
 
-    #[expect(clippy::todo, reason = "ported in HRS-018")]
     fn phora(&self, dir: &Path, args: &[String]) -> Result<wire::PhoraOutput, HostError> {
-        let _ = (dir, args);
-        todo!()
+        let lookup = phora::Lookup {
+            override_path: std::env::var_os("HENIA_PHORA")
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from),
+            search_path: std::env::var_os("PATH")
+                .map(|path| std::env::split_paths(&path).collect())
+                .unwrap_or_default(),
+            tools: self.directories()?.cache.join("tools"),
+            releases: phora::RELEASES.to_owned(),
+            archive: phora::pinned_archive(std::env::consts::OS, std::env::consts::ARCH),
+        };
+        let program = phora::locate(&lookup, io::stderr())?;
+        let output = Command::new(&program)
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .map_err(|source| HostError::Spawn {
+                program: program.display().to_string(),
+                source,
+            })?;
+        let ran = wire::PhoraOutput {
+            events: String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(str::to_owned)
+                .collect(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        };
+        if output.status.success() {
+            Ok(ran)
+        } else {
+            Err(HostError::Exited {
+                program: format!("phora {}", args.first().map_or("", String::as_str)),
+                stderr: phora::detail(&ran),
+            })
+        }
     }
 }
 

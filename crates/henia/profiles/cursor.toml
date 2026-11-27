@@ -13,4 +13,3 @@ argument_hint = "argument-hint"
 disable_model_invocation = "disable-model-invocation"
 
 [skill.computed]
-"disable-model-invocation" = 'settings.auto_invoke == nil ? nil : not settings.auto_invoke'

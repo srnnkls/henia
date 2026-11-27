@@ -310,7 +310,7 @@ impl SharedTable {
 
 /// The artifact kinds to build; `skills` when unset.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArtifactKinds(NonEmptySet<ArtifactKind>);
+pub struct ArtifactKinds(pub(crate) NonEmptySet<ArtifactKind>);
 
 impl ArtifactKinds {
     /// Whether `kind` builds.
@@ -486,6 +486,18 @@ impl Environment {
     #[must_use]
     pub fn new(home: PathBuf, vars: BTreeMap<String, String>) -> Self {
         Self { home, vars }
+    }
+
+    /// The home directory.
+    #[must_use]
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    /// The value of variable `name`, when set.
+    #[must_use]
+    pub fn var(&self, name: &str) -> Option<&str> {
+        self.vars.get(name).map(String::as_str)
     }
 }
 
@@ -1053,7 +1065,7 @@ fn merge_layer(
             harness_overrides.insert(name.clone(), overrides);
         }
     }
-    merge_tables(merged, layer, true);
+    profile::merge_tables(merged, layer, true);
     if let Some(artifacts) = artifacts {
         merged.insert("artifacts".to_owned(), artifacts);
     }
@@ -1186,26 +1198,7 @@ fn extend_paths<'a>(
 }
 
 fn merge_value(table: &mut Map<String, Value>, key: &str, value: Value, concat: bool) {
-    match (table.get_mut(key), value) {
-        (Some(Value::Object(left)), Value::Object(right)) => merge_tables(left, right, concat),
-        (_, value) => {
-            table.insert(key.to_owned(), value);
-        }
-    }
-}
-
-/// Tables merge recursively and scalars replace; arrays concatenate when
-/// `concat`, else replace.
-fn merge_tables(left: &mut Map<String, Value>, right: Map<String, Value>, concat: bool) {
-    for (key, value) in right {
-        match (left.get_mut(&key), value) {
-            (Some(Value::Object(left)), Value::Object(right)) => merge_tables(left, right, concat),
-            (Some(Value::Array(left)), Value::Array(right)) if concat => left.extend(right),
-            (_, value) => {
-                left.insert(key, value);
-            }
-        }
-    }
+    profile::merge_tables(table, Map::from_iter([(key.to_owned(), value)]), concat);
 }
 
 /// The raw files runtime settings read.

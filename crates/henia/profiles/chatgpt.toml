@@ -17,4 +17,3 @@ disable_model_invocation = "disable-model-invocation"
 [skill.files.openai]
 path = "skills/{name}/agents/openai.yaml"
 format = "yaml"
-value = 'merge(native.openai ?? {}, settings.auto_invoke == nil ? {} : {policy: merge({allow_implicit_invocation: settings.auto_invoke}, native.openai?.policy ?? {})})'

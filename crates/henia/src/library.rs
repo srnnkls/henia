@@ -1,15 +1,23 @@
 //! Packages, the skill library and skill addresses.
 
+mod corpus_tree;
 pub mod wire;
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use crate::artifact::{self, ArtifactError};
+use satz::Frontend as _;
+use satz::markdown::{Frontmatter, Markdown, YamlNode, YamlValue};
+use serde_json::Value;
+
+pub use self::corpus_tree::{CorpusTree, Document, Rendering, corpus, documents};
+use crate::artifact::{self, ArtifactError, Source};
 use crate::component::Declaration;
 use crate::config::{Config, ConfigError, SlotSettings};
+use crate::deps::{self, ProjectKey, StoreKey};
 use crate::name::{
     Anchor, HarnessName, ModuleSegment, NonEmpty, PackageName, RelPath, Sha256, SkillName, SlotName,
 };
@@ -71,11 +79,11 @@ pub struct PackageRoot(PathBuf);
 
 /// A package in the library.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-007")]
 pub struct Package {
     name: PackageName,
     tier: Tier,
     root: PackageRoot,
+    #[expect(dead_code, reason = "read in HRS-008")]
     settings: PackageSettings,
 }
 
@@ -97,7 +105,7 @@ pub enum PackageSettings {
 
 /// A dependency's config as the workflows that read it need it.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-007")]
+#[expect(dead_code, reason = "read in HRS-008")]
 pub struct PackageConfig {
     path: PathBuf,
     build: Config,
@@ -113,23 +121,115 @@ pub struct SkillId {
     name: SkillName,
 }
 
-/// Every package and the skills they hold.
+impl SkillId {
+    /// The skill's directory name.
+    #[must_use]
+    pub fn name(&self) -> &SkillName {
+        &self.name
+    }
+}
+
+impl fmt::Display for SkillId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.package, self.name)
+    }
+}
+
+/// Every package and the skills they hold, packages in precedence order.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-007")]
 pub struct Library {
     packages: Vec<Package>,
     skills: BTreeMap<SkillId, LibrarySkill>,
 }
 
+impl Library {
+    /// The skills in package precedence order, each with its package.
+    fn ordered(&self) -> impl Iterator<Item = (&Package, &SkillId, &LibrarySkill)> {
+        self.packages.iter().flat_map(move |package| {
+            self.skills
+                .iter()
+                .filter(move |(id, _)| id.package == package.name)
+                .map(move |(id, skill)| (package, id, skill))
+        })
+    }
+}
+
 /// A skill as the lenient scan reads it.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-007")]
 pub struct LibrarySkill {
+    id: SkillId,
     dir: PathBuf,
     frontmatter: artifact::wire::Frontmatter,
     description: Option<String>,
+    #[expect(dead_code, reason = "read in HRS-012")]
     problems: Vec<Problem<ArtifactError>>,
+    files: Vec<Source>,
 }
+
+impl LibrarySkill {
+    pub(crate) fn id(&self) -> &SkillId {
+        &self.id
+    }
+
+    pub(crate) fn frontmatter(&self) -> &artifact::wire::Frontmatter {
+        &self.frontmatter
+    }
+
+    pub(crate) fn files(&self) -> &[Source] {
+        &self.files
+    }
+
+    /// The package holding the skill: the directory above `skills/`.
+    pub(crate) fn package_root(&self) -> PackageRoot {
+        PackageRoot(
+            self.dir
+                .parent()
+                .and_then(Path::parent)
+                .map_or_else(PathBuf::new, Path::to_owned),
+        )
+    }
+
+    pub(crate) fn main(&self) -> PathBuf {
+        self.dir.join(MAIN)
+    }
+
+    /// The text of `SKILL.md`.
+    pub(crate) fn main_text(&self) -> &str {
+        let main = self.main();
+        self.files
+            .iter()
+            .find(|file| file.path() == main)
+            .map_or("", Source::text)
+    }
+
+    /// The path of `file` inside the skill, `/`-separated.
+    pub(crate) fn relative(&self, file: &Source) -> Option<String> {
+        let rel = file.path().strip_prefix(&self.dir).ok()?;
+        let segments: Option<Vec<&str>> = rel.iter().map(OsStr::to_str).collect();
+        Some(segments?.join("/"))
+    }
+
+    /// The digest of the skill's files: sorted `relpath\0data\0`.
+    fn digest(&self) -> Digest {
+        let mut files: Vec<(String, &str)> = self
+            .files
+            .iter()
+            .filter_map(|file| Some((self.relative(file)?, file.text())))
+            .collect();
+        files.sort_unstable();
+        let mut bytes = Vec::new();
+        for (path, text) in files {
+            bytes.extend_from_slice(path.as_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(text.as_bytes());
+            bytes.push(0);
+        }
+        Digest(Sha256::of(&bytes))
+    }
+}
+
+/// A skill's main file.
+const MAIN: &str = "SKILL.md";
 
 /// The digest of a skill's real directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,6 +363,46 @@ impl Address {
     }
 }
 
+impl Address {
+    /// The address of `path` inside `skill`, as henia-go's `Address` writes
+    /// it: dotted modules for Markdown files and directories (a trailing `/`)
+    /// whose segments are module names, else the path; `""` is the skill. A
+    /// path that is no [`RelPath`] names the skill.
+    #[must_use]
+    pub fn for_path(skill: &SkillRef, path: &str) -> Self {
+        let rel = path.strip_suffix('/').unwrap_or(path);
+        let modules = |text: &str| {
+            text.split('/')
+                .map(str::parse)
+                .collect::<Result<Vec<ModuleSegment>, _>>()
+                .ok()
+                .and_then(NonEmpty::new)
+        };
+        let part = if let Some(path) = rel.strip_suffix(".md").and_then(modules) {
+            Part::Module {
+                path,
+                section: None,
+            }
+        } else if let Some(path) = modules(rel) {
+            Part::Module {
+                path,
+                section: None,
+            }
+        } else if let Ok(path) = rel.parse() {
+            Part::File {
+                path,
+                section: None,
+            }
+        } else {
+            Part::Whole
+        };
+        Self {
+            skill: skill.clone(),
+            part,
+        }
+    }
+}
+
 impl FromStr for Address {
     type Err = AddressError;
 
@@ -307,11 +447,27 @@ impl fmt::Display for Address {
 
 /// A resource file inside a skill, after canonicalisation.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResourceFile(PathBuf);
+pub struct ResourceFile(pub(crate) PathBuf);
+
+impl ResourceFile {
+    /// The file, below the skill directory.
+    #[must_use]
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+}
 
 /// A resource directory inside a skill, after canonicalisation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceDir(PathBuf);
+
+impl ResourceDir {
+    /// The directory, below the skill directory.
+    #[must_use]
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+}
 
 /// What an address resolved to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -374,18 +530,539 @@ pub enum Miss {
 }
 
 /// Builds the library from scanned packages, skipping skills whose
-/// frontmatter does not parse.
+/// frontmatter does not parse. Packages take precedence by tier, and a
+/// package whose name an earlier one holds is shadowed.
 #[must_use]
-#[expect(clippy::todo, reason = "ported in HRS-007")]
-pub fn open(packages: Vec<(Package, Vec<artifact::Source>)>) -> Library {
-    drop(packages);
-    todo!()
+pub fn open(mut packages: Vec<(Package, Vec<Source>)>) -> Library {
+    packages.sort_by_key(|(package, _)| package.tier);
+    let mut library = Library {
+        packages: Vec::new(),
+        skills: BTreeMap::new(),
+    };
+    for (package, sources) in packages {
+        if library
+            .packages
+            .iter()
+            .any(|known| known.name == package.name)
+        {
+            continue;
+        }
+        let skills = scan(&package.name, &package.root.0, sources);
+        if skills.is_empty() {
+            continue;
+        }
+        library
+            .skills
+            .extend(skills.into_iter().map(|skill| (skill.id.clone(), skill)));
+        library.packages.push(package);
+    }
+    library
 }
 
-/// Resolves an address with project, dependency, global precedence.
-#[must_use]
-#[expect(clippy::todo, reason = "ported in HRS-007")]
-pub fn lookup(library: &Library, address: &Address) -> Lookup {
-    let _ = (library, address);
-    todo!()
+/// The skills below `<root>/skills`, each with the files of its directory.
+fn scan(package: &PackageName, root: &Path, sources: Vec<Source>) -> Vec<LibrarySkill> {
+    let skills = root.join("skills");
+    let mut dirs: BTreeMap<SkillName, Vec<Source>> = BTreeMap::new();
+    for source in sources {
+        let name = source
+            .path()
+            .strip_prefix(&skills)
+            .ok()
+            .and_then(|rel| rel.iter().next())
+            .and_then(OsStr::to_str)
+            .and_then(|name| name.parse().ok());
+        if let Some(name) = name {
+            dirs.entry(name).or_default().push(source);
+        }
+    }
+    dirs.into_iter()
+        .filter_map(|(name, mut files)| {
+            let dir = skills.join(name.as_str());
+            let main = dir.join(MAIN);
+            let frontmatter = files
+                .iter()
+                .find(|file| file.path() == main)
+                .and_then(|file| frontmatter(&main, file.text()))?;
+            let description = match frontmatter.get("description") {
+                Some(Value::String(text)) => Some(text.trim().to_owned()),
+                _ => None,
+            };
+            files.sort_by(|a, b| a.path().cmp(b.path()));
+            let skill = LibrarySkill {
+                id: SkillId {
+                    package: package.clone(),
+                    name,
+                },
+                dir,
+                frontmatter,
+                description,
+                problems: Vec::new(),
+                files,
+            };
+            Some(skill)
+        })
+        .collect()
 }
+
+/// The frontmatter of `text`, empty when there is none; `None` when it does
+/// not parse.
+pub(crate) fn frontmatter(file: &Path, text: &str) -> Option<artifact::wire::Frontmatter> {
+    parse_frontmatter(file, text).ok()
+}
+
+/// The package resources the `SKILL.md` at `file` declares.
+///
+/// # Errors
+///
+/// When its frontmatter or `henia.resources.package` does not parse.
+pub(crate) fn skill_resources(
+    file: &Path,
+    text: &str,
+) -> Result<artifact::SkillResources, Vec<ArtifactError>> {
+    artifact::skill_resources(&parse_frontmatter(file, text)?)
+}
+
+fn parse_frontmatter(
+    file: &Path,
+    text: &str,
+) -> Result<artifact::wire::Frontmatter, Vec<ArtifactError>> {
+    let parsed = Frontmatter::parse(&file.to_string_lossy(), text);
+    if !parsed.problems.is_empty() {
+        return Err(parsed
+            .problems
+            .into_iter()
+            .map(|problem| ArtifactError::Frontmatter(problem.message))
+            .collect());
+    }
+    Ok(
+        match parsed
+            .value
+            .and_then(|head| head.root)
+            .map(|root| json(&root))
+        {
+            Some(Value::Object(map)) => map.into_iter().collect(),
+            _ => BTreeMap::new(),
+        },
+    )
+}
+
+/// A YAML node as the JSON value its tags decode to.
+fn json(node: &YamlNode) -> Value {
+    match &node.value {
+        YamlValue::Scalar(text) => match node.tag.as_str() {
+            "!!null" => Value::Null,
+            "!!bool" => Value::Bool(text.eq_ignore_ascii_case("true")),
+            "!!int" => text
+                .parse::<i64>()
+                .map_or_else(|_| Value::String(text.clone()), Value::from),
+            "!!float" => text
+                .parse::<f64>()
+                .ok()
+                .and_then(serde_json::Number::from_f64)
+                .map_or_else(|| Value::String(text.clone()), Value::Number),
+            _ => Value::String(text.clone()),
+        },
+        YamlValue::Sequence(items) => Value::Array(items.iter().map(json).collect()),
+        YamlValue::Mapping(pairs) => Value::Object(
+            pairs
+                .iter()
+                .map(|(key, value)| {
+                    let key = match json(key) {
+                        Value::String(key) => key,
+                        other => other.to_string(),
+                    };
+                    (key, json(value))
+                })
+                .collect(),
+        ),
+        YamlValue::Alias {
+            scalar: Some(text), ..
+        } => Value::String(text.clone()),
+        _ => Value::Null,
+    }
+}
+
+/// Resolves a skill reference with henia-go's `Resolve`: a single match, else
+/// the single project match, else the single dependency match.
+fn resolve(library: &Library, skill: &SkillRef) -> Result<SkillId, Miss> {
+    let matches: Vec<(Tier, &SkillId)> = library
+        .ordered()
+        .filter(|(_, id, _)| {
+            id.name == skill.name && skill.package.as_ref().is_none_or(|p| *p == id.package)
+        })
+        .map(|(package, id, _)| (package.tier, id))
+        .collect();
+    if let [(_, id)] = matches[..] {
+        return Ok(id.clone());
+    }
+    for tier in [Tier::Project, Tier::Dependency] {
+        let mut found = matches.iter().filter(|(of, _)| *of == tier);
+        if let (Some((_, id)), None) = (found.next(), found.next()) {
+            return Ok((*id).clone());
+        }
+    }
+    let name = skill.name.clone();
+    match NonEmpty::new(matches.into_iter().map(|(_, id)| id.clone()).collect()) {
+        Some(candidates) => Err(Miss::Ambiguous { name, candidates }),
+        None => Err(Miss::NoSkill { name }),
+    }
+}
+
+/// Resolves an address with project, dependency, global precedence. A path
+/// resolves without touching the filesystem; `System::resource_file`
+/// confines it to the skill.
+#[must_use]
+pub fn lookup(library: &Library, address: &Address) -> Lookup {
+    let id = match resolve(library, address.skill()) {
+        Ok(id) => id,
+        Err(miss) => return Lookup::Missing(miss),
+    };
+    let Some(skill) = library.skills.get(&id) else {
+        unreachable!("resolve returns an id of the library");
+    };
+    let resolved = match address.part() {
+        Part::Whole | Part::Section(_) => Resolved::Skill(id),
+        Part::File { path, .. } => Resolved::File(id, ResourceFile(skill.dir.join(path.as_path()))),
+        Part::Module { path, .. } => {
+            let rel: PathBuf = path.iter().map(ModuleSegment::as_str).collect();
+            let dir = skill.dir.join(&rel);
+            let file = skill.dir.join(format!("{}.md", rel.display()));
+            let is_file = skill.files.iter().any(|source| source.path() == file);
+            let is_dir = skill
+                .files
+                .iter()
+                .any(|source| source.path() != dir && source.path().starts_with(&dir));
+            let path = path.clone();
+            match (is_file, is_dir) {
+                (true, true) => {
+                    return Lookup::Missing(Miss::FileAndDirectory { skill: id, path });
+                }
+                (true, false) => Resolved::Module(id, ResourceFile(file)),
+                (false, true) => Resolved::Directory(id, ResourceDir(dir)),
+                (false, false) => return Lookup::Missing(Miss::NoModule { skill: id, path }),
+            }
+        }
+    };
+    Lookup::Found(resolved)
+}
+
+/// How `id` is written: its bare name when that resolves back to it, else
+/// `package:name`.
+#[must_use]
+pub fn reference(library: &Library, id: &SkillId) -> SkillRef {
+    let bare = SkillRef {
+        package: None,
+        name: id.name.clone(),
+    };
+    if resolve(library, &bare).is_ok_and(|found| found == *id) {
+        bare
+    } else {
+        SkillRef {
+            package: Some(id.package.clone()),
+            name: id.name.clone(),
+        }
+    }
+}
+
+/// The `ls --json` rows, in precedence order, with digests and sections.
+#[must_use]
+pub fn entries(library: &Library) -> Vec<wire::Entry> {
+    library
+        .ordered()
+        .map(|(package, id, skill)| {
+            let main = skill.main();
+            wire::Entry {
+                id: id.to_string(),
+                name: id.name.to_string(),
+                package: id.package.to_string(),
+                tier: package.tier.as_str().to_owned(),
+                path: main.to_string_lossy().into_owned(),
+                description: skill.description.clone().unwrap_or_default(),
+                digest: skill.digest().0.to_string(),
+                sections: sections(&main, skill.main_text()),
+            }
+        })
+        .collect()
+}
+
+/// The heading sections of a Markdown file's body, as byte offsets into the
+/// body: each runs from its heading's line to the next heading of its level
+/// or above.
+fn sections(file: &Path, text: &str) -> Vec<wire::Section> {
+    let tree = Markdown::new().parse(&file.to_string_lossy(), text);
+    let end = u32::try_from(tree.root().node().body.len()).unwrap_or(u32::MAX);
+    let mut sections: Vec<wire::Section> = tree
+        .root()
+        .descendants()
+        .map(satz::NodeRef::node)
+        .filter(|node| node.kind == "section")
+        .map(|node| {
+            let attr = |key: &str| node.attrs.get(key).cloned().unwrap_or_default();
+            wire::Section {
+                anchor: attr("id"),
+                title: attr("title"),
+                level: attr("level").parse().unwrap_or_default(),
+                start: node.position.as_ref().map_or(0, |position| {
+                    u32::try_from(position.span().start).unwrap_or(u32::MAX)
+                }),
+                end,
+            }
+        })
+        .collect();
+    let ends: Vec<u32> = sections
+        .iter()
+        .enumerate()
+        .map(|(at, section)| {
+            sections[at + 1..]
+                .iter()
+                .find(|next| next.level <= section.level)
+                .map_or(end, |next| next.start)
+        })
+        .collect();
+    for (section, end) in sections.iter_mut().zip(ends) {
+        section.end = end;
+    }
+    sections
+}
+
+/// More resource files than this list by directory.
+const FLAT_RESOURCES: usize = 30;
+
+/// A resource a skill lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resource {
+    /// A file.
+    File {
+        /// The path inside the skill.
+        path: RelPath,
+        /// Its frontmatter description or first `# ` heading.
+        description: Option<String>,
+    },
+    /// A directory of more files than list flat.
+    Directory {
+        /// The path inside the skill.
+        path: RelPath,
+        /// The description of its `README.md` or `index.md`.
+        description: Option<String>,
+        /// The files below it.
+        files: usize,
+    },
+}
+
+/// The resources of skill `id` below `sub`, hidden files and the main file
+/// left out: every file when there are at most 30, else the files directly
+/// below and a row per directory, descending into a lone directory.
+#[must_use]
+pub fn resources(library: &Library, id: &SkillId, sub: Option<&RelPath>) -> Vec<Resource> {
+    let Some(skill) = library.skills.get(id) else {
+        return Vec::new();
+    };
+    let base = sub.map_or("", RelPath::as_str);
+    let files: Vec<(String, &Source)> = skill
+        .files
+        .iter()
+        .filter_map(|file| {
+            let rel = skill.relative(file)?;
+            let below = if base.is_empty() {
+                rel.as_str()
+            } else {
+                rel.strip_prefix(base)?.strip_prefix('/')?
+            };
+            let hidden = below.split('/').any(|segment| segment.starts_with('.'));
+            let listed = !hidden && below != MAIN;
+            listed.then_some((rel, file))
+        })
+        .collect();
+    let row = |rel: &str, file: &Source| {
+        rel.parse().ok().map(|path| Resource::File {
+            path,
+            description: describe(file),
+        })
+    };
+    if files.len() <= FLAT_RESOURCES {
+        return files
+            .iter()
+            .filter_map(|(rel, file)| row(rel, file))
+            .collect();
+    }
+    let mut rows = Vec::new();
+    let mut dirs: BTreeMap<String, usize> = BTreeMap::new();
+    for (rel, file) in &files {
+        let below = rel[base.len()..].trim_start_matches('/');
+        match below.split_once('/') {
+            Some((top, _)) => *dirs.entry(top.to_owned()).or_default() += 1,
+            None => rows.extend(row(rel, file)),
+        }
+    }
+    if rows.is_empty()
+        && dirs.len() == 1
+        && let Some(dir) = dirs.keys().next()
+        && let Ok(sub) = join(base, dir).parse::<RelPath>()
+    {
+        return resources(library, id, Some(&sub));
+    }
+    for (dir, count) in dirs {
+        let rel = join(base, &dir);
+        let description = ["README.md", "index.md"].iter().find_map(|index| {
+            let path = skill.dir.join(&rel).join(index);
+            skill
+                .files
+                .iter()
+                .find(|file| file.path() == path)
+                .and_then(describe)
+        });
+        if let Ok(path) = rel.parse() {
+            rows.push(Resource::Directory {
+                path,
+                description,
+                files: count,
+            });
+        }
+    }
+    rows.sort_by_cached_key(|resource| match resource {
+        Resource::File { path, .. } => path.to_string(),
+        Resource::Directory { path, .. } => format!("{path}/"),
+    });
+    rows
+}
+
+fn join(base: &str, name: &str) -> String {
+    if base.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{base}/{name}")
+    }
+}
+
+/// A Markdown file's description: its frontmatter `description` with
+/// whitespace collapsed, else its first `# ` heading.
+fn describe(file: &Source) -> Option<String> {
+    if !is_markdown(file.path()) {
+        return None;
+    }
+    let frontmatter = frontmatter(file.path(), file.text())?;
+    if let Some(Value::String(description)) = frontmatter.get("description")
+        && !description.trim().is_empty()
+    {
+        return Some(description.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    resource_body(file)
+        .lines()
+        .find_map(|line| line.strip_prefix("# "))
+        .map(|title| title.trim().to_owned())
+}
+
+fn is_markdown(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
+/// A resource's text as `show` prints it: a Markdown file without its
+/// frontmatter, any other file whole.
+#[must_use]
+pub fn resource_body(source: &Source) -> &str {
+    let text = source.text();
+    if !is_markdown(source.path()) {
+        return text;
+    }
+    let parsed = Frontmatter::parse(&source.path().to_string_lossy(), text);
+    match parsed.value {
+        Some(head) if parsed.problems.is_empty() => &text[head.body..],
+        _ => text,
+    }
+}
+
+/// The package file a resource that skill `id` declares deploys at `path`.
+#[must_use]
+pub fn package_file(library: &Library, id: &SkillId, path: &RelPath) -> Option<PathBuf> {
+    let skill = library.skills.get(id)?;
+    let source = artifact::skill_resources(&skill.frontmatter)
+        .ok()?
+        .package_source(path)?;
+    let root = skill.dir.parent()?.parent()?;
+    Some(root.join(source.as_path()))
+}
+
+/// The store key of the project at `real`, its symlink-free absolute path:
+/// its directory name and the first 12 hex characters of the path's SHA-256.
+#[must_use]
+pub fn project_key(real: &Path) -> ProjectKey {
+    let name = real
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    let hash = Sha256::of(real.to_string_lossy().as_bytes()).revision();
+    format!("{name}-{hash}")
+        .parse()
+        .unwrap_or_else(|_| unreachable!("a joined project key is not empty"))
+}
+
+/// The store of a project's packages, as henia-go's `StoreKey` names it:
+/// checkouts whose declared dependencies and locks agree share
+/// `lock-<digest>`; a project without dependencies, with a path dependency
+/// or with a manifest that does not parse keeps the checkout's store.
+#[must_use]
+pub fn store_key(project: ProjectKey, files: &wire::StoreFiles) -> StoreKey {
+    let mut digest = String::new();
+    let mut declares = false;
+    for text in [Some(&files.manifest), files.local_manifest.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        let parsed = toml::from_str::<deps::wire::Manifest>(text);
+        let (Ok(manifest), Ok(_)) = (parsed, deps::read(text, Path::new(""), Path::new(""))) else {
+            return StoreKey::Project(project);
+        };
+        declares |= !manifest.dependencies.is_empty();
+        for (name, declared) in manifest.dependencies {
+            if declared
+                .path
+                .as_deref()
+                .is_some_and(|path| !path.is_empty())
+            {
+                return StoreKey::Project(project);
+            }
+            digest.push_str(&name);
+            digest.push(' ');
+            digest.push_str(&go_struct(&declared));
+            digest.push('\n');
+        }
+    }
+    if !declares {
+        return StoreKey::Project(project);
+    }
+    let mut bytes = digest.into_bytes();
+    for lock in [&files.lock, &files.local_lock] {
+        let lock = lock.as_deref().unwrap_or_default();
+        bytes.extend_from_slice(format!("{}\n", lock.len()).as_bytes());
+        bytes.extend_from_slice(lock.as_bytes());
+    }
+    let hash = Sha256::of(&bytes);
+    format!("lock-{}", &hash.as_str()[..16])
+        .parse()
+        .map_or_else(
+            |_| unreachable!("lock- keys are lock keys"),
+            StoreKey::Locked,
+        )
+}
+
+/// A dependency as Go's `%+v` prints henia-go's `Dependency` struct.
+fn go_struct(declared: &deps::wire::Dependency) -> String {
+    let text = |value: &Option<String>| value.clone().unwrap_or_default();
+    format!(
+        "{{Repo:{} Host:{} Git:{} Path:{} Branch:{} Tag:{} Rev:{} Root:{} Skills:[{}] Link:{} Transitive:{}}}",
+        text(&declared.repo),
+        text(&declared.host),
+        text(&declared.git),
+        text(&declared.path),
+        text(&declared.branch),
+        text(&declared.tag),
+        text(&declared.rev),
+        text(&declared.root),
+        declared.skills.as_deref().unwrap_or_default().join(" "),
+        declared.link.unwrap_or_default(),
+        declared.transitive.unwrap_or_default(),
+    )
+}
+
+#[cfg(test)]
+mod tests;

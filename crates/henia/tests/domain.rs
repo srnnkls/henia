@@ -81,8 +81,12 @@ fn segments(address: &Address) -> (Vec<String>, Option<String>) {
 }
 
 fn dependency(value: Value) -> Result<Dependency, Vec<DepsError>> {
+    dependency_named("tools", value)
+}
+
+fn dependency_named(name: &str, value: Value) -> Result<Dependency, Vec<DepsError>> {
     Dependency::try_from((
-        accepts::<PackageName>("tools"),
+        accepts::<PackageName>(name),
         wire::<henia::deps::wire::Dependency>(value),
     ))
 }
@@ -160,7 +164,8 @@ fn runtime(user: Value, project: Value, local: Value) -> RuntimeSettings {
 fn kernel_names_parse_their_grammar_and_reject_what_it_excludes() {
     assert_eq!(accepts::<PackageName>("tropos.io").as_str(), "tropos.io");
     accepts::<PackageName>("my_pkg-2");
-    for reserved in ["skill", "agent", "command", "project", "Tropos", "-x", ""] {
+    assert_eq!(accepts::<PackageName>("project").as_str(), "project");
+    for reserved in ["skill", "agent", "command", "Tropos", "-x", ""] {
         rejects::<PackageName>(reserved);
     }
     assert_eq!(
@@ -434,6 +439,9 @@ fn dependency_records_report_every_broken_rule_with_its_henia_go_message() {
         &both,
         "dependency tools takes at most one of branch, tag and rev",
     );
+    let reserved = dependency_named("project", json!({"repo": "o/r"})).unwrap_err();
+    reports(&reserved, "dependency project");
+    reports(&reserved, "the project package");
 }
 
 #[test]

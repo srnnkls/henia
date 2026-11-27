@@ -2,8 +2,17 @@
 
 pub mod wire;
 
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::io;
+use std::path::{Component, Path, PathBuf};
 
+use satz::markdown::Frontmatter;
+use serde_json::Value;
+
+use crate::artifact::{self, ArtifactError, PackageResource};
+use crate::host::wire::PhoraOutput;
+use crate::host::{Host, HostError, phora};
 use crate::name::{NameError, NonEmpty, PackageName, RelPath, SkillName, text_name};
 
 /// Why a dependency or a forge shorthand does not parse.
@@ -33,6 +42,9 @@ pub enum DepsError {
     /// A link without a path.
     #[error("dependency {0}: link deploys a path dependency live; it needs path")]
     LinkNeedsPath(PackageName),
+    /// A dependency named after the project package.
+    #[error("dependency {0}: the name is taken by the project package")]
+    ProjectName(PackageName),
     /// A transitive dependency with a root or skills.
     #[error(
         "dependency {0}: a transitive package ships what its phora.toml publishes; it takes no root or skills"
@@ -55,6 +67,111 @@ pub enum DepsError {
     /// A shorthand without owner and repo.
     #[error("{0} is not <owner>/<repo>, <host>:<owner>/<repo> or <domain>/<owner>/<repo>")]
     Shorthand(String),
+    /// A manifest that is not TOML.
+    #[error("{0}")]
+    Syntax(String),
+    /// A dependency key that is not a package name.
+    #[error("dependency {key:?}")]
+    Name {
+        /// The key.
+        key: String,
+        /// Why it is not a package name.
+        source: NameError,
+    },
+    /// A removed dependency the manifest does not declare.
+    #[error("no dependency {name} in {}", manifest.display())]
+    Undeclared {
+        /// The dependency.
+        name: PackageName,
+        /// The manifest.
+        manifest: PathBuf,
+    },
+    /// A removed dependency declared in an inline table.
+    #[error("dependency {name} is declared inline in {}; remove it there", manifest.display())]
+    Inline {
+        /// The dependency.
+        name: PackageName,
+        /// The manifest.
+        manifest: PathBuf,
+    },
+    /// An added dependency the manifest already declares.
+    #[error("dependency {name} is already declared in {}", manifest.display())]
+    Declared {
+        /// The dependency.
+        name: PackageName,
+        /// The manifest.
+        manifest: PathBuf,
+    },
+}
+
+/// Why a sync failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SyncError {
+    /// An effect failed.
+    #[error(transparent)]
+    Host(#[from] HostError),
+    /// A manifest's dependencies do not parse.
+    #[error("{}: {}", path.display(), joined(problems))]
+    Manifest {
+        /// The manifest.
+        path: PathBuf,
+        /// Why its dependencies do not parse.
+        problems: Vec<DepsError>,
+    },
+    /// A lock that is not TOML.
+    #[error("{}: {message}", path.display())]
+    Lock {
+        /// The lock.
+        path: PathBuf,
+        /// Why it does not parse.
+        message: String,
+    },
+    /// Two manifests declaring one dependency differently.
+    #[error("dependency {name} is declared differently by {} and {}", first.display(), second.display())]
+    Conflict {
+        /// The dependency.
+        name: PackageName,
+        /// The manifest that declared it first.
+        first: PathBuf,
+        /// The manifest that declares it differently.
+        second: PathBuf,
+    },
+    /// A skill whose package resources do not parse.
+    #[error("dependency {name}: skill {skill}: {}", joined(problems))]
+    Resources {
+        /// The dependency.
+        name: PackageName,
+        /// The skill.
+        skill: String,
+        /// Why its resources do not parse.
+        problems: Vec<ArtifactError>,
+    },
+    /// A phora run that reported failures.
+    #[error("phora {command} failed: {detail}")]
+    Phora {
+        /// The phora command.
+        command: &'static str,
+        /// What phora reported.
+        detail: String,
+    },
+}
+
+/// Each problem with its source chain, `: `-joined, the problems `; `-joined.
+fn joined(problems: &[impl std::error::Error]) -> String {
+    problems
+        .iter()
+        .map(|problem| {
+            let mut text = problem.to_string();
+            let mut source = problem.source();
+            while let Some(cause) = source {
+                let _ = write!(text, ": {cause}");
+                source = cause.source();
+            }
+            text
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 text_name!(
@@ -246,10 +363,49 @@ pub enum StoreKey {
 }
 
 /// The phora run a dependency operation needs.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PhoraInvocation {
-    manifest: wire::PhoraToml,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhoraRun {
+    manifest: String,
     args: Vec<String>,
+}
+
+/// Where a scope's dependencies are declared, locked, staged and stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreLayout {
+    /// The henia.toml declaring the dependencies.
+    pub manifest: PathBuf,
+    /// The henia.lock tracking their commits.
+    pub lock: PathBuf,
+    /// The phora state directory.
+    pub state: PathBuf,
+    /// The store directory, its store key included.
+    pub store: PathBuf,
+    /// The home directory `~/` expands to.
+    pub home: PathBuf,
+}
+
+/// The package resources each dependency's skills declare.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CarriedResources(BTreeMap<PackageName, Vec<Carried>>);
+
+/// A package resource placed inside a skill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Carried {
+    /// Where it lands, rooted at the package, a directory ending in `/`.
+    path: String,
+    /// The package path it comes from.
+    source: String,
+}
+
+/// What a sync deployed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyncReport {
+    /// The synced packages.
+    pub packages: Vec<PackageName>,
+    /// The files phora deployed.
+    pub deployed: u64,
+    /// The files phora removed.
+    pub removed: u64,
 }
 
 impl Dependency {
@@ -345,6 +501,9 @@ impl TryFrom<(PackageName, wire::Dependency)> for Dependency {
         let transitive = wire.transitive.unwrap_or(false);
 
         let mut problems = Vec::new();
+        if name.as_str() == "project" {
+            problems.push(DepsError::ProjectName(name.clone()));
+        }
         let sources = [&repo, &git, &path].iter().filter(|s| s.is_some()).count();
         if sources != 1 {
             problems.push(DepsError::Source(name.clone()));
@@ -455,14 +614,831 @@ impl Fields<'_> {
     }
 }
 
-/// The phora run that applies an operation to the scope's dependencies.
+impl Forge {
+    /// The `host` value henia writes; none for GitHub, phora's default.
+    fn host(&self) -> Option<&str> {
+        match self {
+            Self::GitHub => None,
+            Self::GitLab => Some("gitlab"),
+            Self::Codeberg => Some("codeberg"),
+            Self::SourceHut => Some("sr.ht"),
+            Self::Bitbucket => Some("bitbucket"),
+            Self::Other(host) => Some(host.as_str()),
+        }
+    }
+}
+
+impl Pin {
+    /// The key and value it is written as; none for the default branch.
+    fn field(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::Default => None,
+            Self::Branch(branch) => Some(("branch", branch.as_str())),
+            Self::Tag(tag) => Some(("tag", tag.as_str())),
+            Self::Rev(rev) => Some(("rev", rev.as_str())),
+        }
+    }
+}
+
+impl Dependency {
+    /// The host, source, pin and root keys it is written with, in order.
+    fn fields(&self) -> Vec<(&'static str, String)> {
+        let (host, source, pin) = match &self.source {
+            Source::Forge { forge, repo, pin } => {
+                (forge.host(), ("repo", repo.to_string()), Some(pin))
+            }
+            Source::Git { url, pin } => (None, ("git", url.to_string()), Some(pin)),
+            Source::Path { dir, .. } => (None, ("path", dir.to_string_lossy().into_owned()), None),
+        };
+        [
+            host.map(|host| ("host", host.to_owned())),
+            Some(source),
+            pin.and_then(Pin::field)
+                .map(|(key, value)| (key, value.to_owned())),
+            self.root().map(|root| ("root", root.to_string())),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    fn root(&self) -> Option<&RelPath> {
+        match &self.contents {
+            Contents::Subtree { root, .. } => root.as_ref(),
+            Contents::Transitive => None,
+        }
+    }
+
+    fn skills(&self) -> &[SkillName] {
+        match &self.contents {
+            Contents::Subtree {
+                skills: SkillFilter::Only(skills),
+                ..
+            } => skills.as_slice(),
+            _ => &[],
+        }
+    }
+
+    fn linked(&self) -> bool {
+        matches!(
+            self.source,
+            Source::Path {
+                delivery: Delivery::Link,
+                ..
+            }
+        )
+    }
+
+    /// Whether `other` declares the same package, however it deploys.
+    fn same(&self, other: &Self) -> bool {
+        let unlinked = |dependency: &Self| match &dependency.source {
+            Source::Path { dir, .. } => Source::Path {
+                dir: dir.clone(),
+                delivery: Delivery::Copy,
+            },
+            source => source.clone(),
+        };
+        self.contents == other.contents && unlinked(self) == unlinked(other)
+    }
+}
+
+impl PhoraRun {
+    /// The generated phora.toml text.
+    #[must_use]
+    pub fn manifest(&self) -> &str {
+        &self.manifest
+    }
+
+    /// The phora arguments.
+    #[must_use]
+    pub fn args(&self) -> &[String] {
+        &self.args
+    }
+}
+
+/// `henia.toml` as `henia.local.toml`, `henia.lock` as `henia.local.lock`.
 #[must_use]
-#[expect(clippy::todo, reason = "ported in HRS-018")]
+pub fn local(path: &Path) -> PathBuf {
+    if let Some(extension) = path.extension() {
+        path.with_extension(format!("local.{}", extension.to_string_lossy()))
+    } else {
+        let mut local = path.as_os_str().to_owned();
+        local.push(".local");
+        PathBuf::from(local)
+    }
+}
+
+/// The dependencies a manifest declares, sorted by name, each path
+/// expanded from `~/` against `home` and from relative against
+/// `manifest_dir`.
+///
+/// # Errors
+///
+/// Every problem of the manifest's dependencies.
+pub fn read(
+    text: &str,
+    manifest_dir: &Path,
+    home: &Path,
+) -> Result<Vec<Dependency>, Vec<DepsError>> {
+    let manifest: wire::Manifest =
+        toml::from_str(text).map_err(|error| vec![DepsError::Syntax(error.to_string())])?;
+    let mut problems = Vec::new();
+    let mut declared = Vec::new();
+    for (key, mut wire) in manifest.dependencies {
+        let name = match key.parse::<PackageName>() {
+            Ok(name) => name,
+            Err(source) => {
+                problems.push(DepsError::Name { key, source });
+                continue;
+            }
+        };
+        wire.path = wire.path.map(|path| {
+            let expanded = match path.strip_prefix("~/") {
+                Some(rest) => home.join(rest),
+                None => PathBuf::from(&path),
+            };
+            manifest_dir.join(expanded).to_string_lossy().into_owned()
+        });
+        match Dependency::try_from((name, wire)) {
+            Ok(dependency) => declared.push(dependency),
+            Err(errors) => problems.extend(errors),
+        }
+    }
+    if problems.is_empty() {
+        Ok(declared)
+    } else {
+        Err(problems)
+    }
+}
+
+/// `text`, the manifest at `manifest`, with a `[dependencies.<name>]` block
+/// for `dependency` appended.
+///
+/// # Errors
+///
+/// When the manifest does not parse or already declares the dependency.
+pub fn add(text: &str, dependency: &Dependency, manifest: &Path) -> Result<String, DepsError> {
+    let dir = manifest.parent().unwrap_or(Path::new(""));
+    let declared = read(text, dir, Path::new("")).map_err(|problems| {
+        problems
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| unreachable!("a failed read has a problem"))
+    })?;
+    if declared.iter().any(|known| known.name == dependency.name) {
+        return Err(DepsError::Declared {
+            name: dependency.name.clone(),
+            manifest: manifest.to_owned(),
+        });
+    }
+    let mut out = text.to_owned();
+    if !out.is_empty() {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    let _ = writeln!(out, "[dependencies.{}]", dependency.name);
+    for (key, value) in dependency.fields() {
+        let _ = writeln!(out, "{key} = {}", quote(&value));
+    }
+    if let skills @ [_, ..] = dependency.skills() {
+        let quoted: Vec<String> = skills.iter().map(|skill| quote(skill.as_str())).collect();
+        let _ = writeln!(out, "skills = [{}]", quoted.join(", "));
+    }
+    if dependency.linked() {
+        out.push_str("link = true\n");
+    }
+    if dependency.contents == Contents::Transitive {
+        out.push_str("transitive = true\n");
+    }
+    Ok(out)
+}
+
+/// `text`, the manifest at `manifest`, without the `[dependencies.<name>]`
+/// block.
+///
+/// # Errors
+///
+/// When the manifest has no such block: it does not declare the dependency,
+/// or declares it inline.
+pub fn remove(text: &str, name: &PackageName, manifest: &Path) -> Result<String, DepsError> {
+    let header = format!("[dependencies.{name}]");
+    let mut offset = 0;
+    let mut block = None;
+    for line in text.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        match block {
+            None => {
+                let rest = line
+                    .strip_prefix(header.as_str())
+                    .and_then(|rest| rest.strip_suffix('\n'));
+                let trailer = rest.map(|rest| rest.trim_start_matches([' ', '\t']));
+                if trailer.is_some_and(|trailer| trailer.is_empty() || trailer.starts_with('#')) {
+                    block = Some((start, text.len()));
+                }
+            }
+            Some((begin, _)) if line.starts_with('[') => {
+                block = Some((begin, start));
+                break;
+            }
+            Some(_) => {}
+        }
+    }
+    let Some((begin, end)) = block else {
+        let inline = toml::from_str::<wire::Manifest>(text)
+            .is_ok_and(|manifest| manifest.dependencies.contains_key(name.as_str()));
+        let (name, manifest) = (name.clone(), manifest.to_owned());
+        return Err(if inline {
+            DepsError::Inline { name, manifest }
+        } else {
+            DepsError::Undeclared { name, manifest }
+        });
+    };
+    let head = text[..begin].trim_end_matches('\n');
+    let rest = text[end..].trim_start_matches('\n');
+    let separator = match (head.is_empty(), rest.is_empty()) {
+        (false, false) => "\n\n",
+        (false, true) => "\n",
+        (true, _) => "",
+    };
+    Ok(format!("{head}{separator}{rest}"))
+}
+
+/// The phora run that applies `operation` to `dependencies`: the phora.toml
+/// declaring them, with the resources each carries into its skills, and
+/// the phora arguments.
+#[must_use]
 pub fn plan(
     dependencies: &[Dependency],
     operation: Operation,
-    scope: DepsScope,
-) -> PhoraInvocation {
-    let _ = (dependencies, operation, scope);
-    todo!()
+    layout: &StoreLayout,
+    carried: &CarriedResources,
+) -> PhoraRun {
+    phora_run(dependencies, PhoraCommand::from(operation), layout, carried)
 }
+
+/// The phora command an operation runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PhoraCommand {
+    Sync,
+    Update,
+}
+
+impl From<Operation> for PhoraCommand {
+    fn from(operation: Operation) -> Self {
+        match operation {
+            Operation::Update => Self::Update,
+            Operation::Add(_) | Operation::Remove(_) | Operation::Sync => Self::Sync,
+        }
+    }
+}
+
+impl PhoraCommand {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Sync => "sync",
+            Self::Update => "update",
+        }
+    }
+}
+
+fn phora_run(
+    dependencies: &[Dependency],
+    command: PhoraCommand,
+    layout: &StoreLayout,
+    carried: &CarriedResources,
+) -> PhoraRun {
+    let mut args = vec![command.as_str().to_owned(), "--prune".to_owned()];
+    if command == PhoraCommand::Sync {
+        args.extend(["--json".to_owned(), "--no-progress".to_owned()]);
+    }
+    PhoraRun {
+        manifest: phora_manifest(dependencies, layout, carried),
+        args,
+    }
+}
+
+fn phora_manifest(
+    dependencies: &[Dependency],
+    layout: &StoreLayout,
+    carried: &CarriedResources,
+) -> String {
+    let store = relative(&layout.state, &layout.store);
+    let mut sorted: Vec<&Dependency> = dependencies.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut out =
+        "# Generated by henia from its [dependencies]; edits are overwritten.\n".to_owned();
+    for dependency in sorted {
+        let key = dependency.name.as_str();
+        let _ = write!(out, "\n[sources.{key}]\n");
+        for (field, value) in dependency.fields() {
+            let _ = writeln!(out, "{field} = {}", quote(&value));
+        }
+        let linked = dependency.linked();
+        if linked {
+            out.push_str("deploy = \"link\"\n");
+        }
+        if dependency.contents == Contents::Transitive {
+            out.push_str("transitive = true\n");
+        }
+        let carried = carried
+            .0
+            .get(&dependency.name)
+            .map_or(&[][..], Vec::as_slice);
+        if let skills @ [_, ..] = dependency.skills() {
+            let include: Vec<String> = ["henia.toml".to_owned(), ".henia/".to_owned()]
+                .into_iter()
+                .chain(skills.iter().map(|skill| format!("skills/{skill}/")))
+                .chain(carried.iter().map(|resource| resource.source.clone()))
+                .map(|path| quote(&path))
+                .collect();
+            let _ = writeln!(out, "include = [{}]", include.join(", "));
+        }
+        let target = store.join(key);
+        let _ = write!(
+            out,
+            "
+[targets.{key}]
+path = {}
+",
+            quote(&target.to_string_lossy())
+        );
+        if carried.is_empty() {
+            let _ = writeln!(out, "sources = [{}]", quote(key));
+            continue;
+        }
+        let take: Vec<String> = std::iter::once(quote("**"))
+            .chain(carried.iter().map(|resource| {
+                format!(
+                    "{{ {} = {} }}",
+                    quote(&resource.source),
+                    quote(resource.path.trim_end_matches('/'))
+                )
+            }))
+            .collect();
+        let collapse = if linked { ", collapse = false" } else { "" };
+        let _ = write!(
+            out,
+            "
+[targets.{key}.sources]
+{key} = {{ take = [{}]{collapse} }}
+",
+            take.join(", ")
+        );
+    }
+    out
+}
+
+/// A TOML basic string.
+fn quote(text: &str) -> String {
+    Value::String(text.to_owned()).to_string()
+}
+
+/// `path` relative to `base`.
+fn relative(base: &Path, path: &Path) -> PathBuf {
+    let base: Vec<_> = base.components().collect();
+    let path: Vec<_> = path.components().collect();
+    let common = base.iter().zip(&path).take_while(|(a, b)| a == b).count();
+    std::iter::repeat_n(Component::ParentDir, base.len() - common)
+        .chain(path[common..].iter().copied())
+        .collect()
+}
+
+/// `fresh` with the `tracked` entries of the overridden packages, which a
+/// shared run does not lock, sorted by name.
+#[must_use]
+pub fn merge_lock(
+    fresh: &wire::Lock,
+    tracked: &wire::Lock,
+    overrides: &[PackageName],
+) -> wire::Lock {
+    let name = |entry: &BTreeMap<String, Value>| {
+        entry
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mut next = fresh.clone();
+    next.sources.extend(
+        tracked
+            .sources
+            .iter()
+            .filter(|entry| overrides.iter().any(|key| key.as_str() == name(entry)))
+            .cloned(),
+    );
+    next.sources.sort_by_key(name);
+    if next.version == 0 {
+        next.version = tracked.version;
+    }
+    next
+}
+
+/// The summary counts and failure detail of a phora run.
+fn outcome(output: &PhoraOutput) -> (Summary, String) {
+    let mut summary = Summary::default();
+    for line in &output.events {
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if event.get("type").and_then(Value::as_str) == Some("summary") {
+            let count = |key| event.get(key).and_then(Value::as_u64).unwrap_or_default();
+            summary = Summary {
+                deployed: count("deployed"),
+                removed: count("removed"),
+                failures: count("failures"),
+            };
+        }
+    }
+    (summary, phora::detail(output))
+}
+
+/// A phora run's `summary` event.
+#[derive(Debug, Default)]
+struct Summary {
+    deployed: u64,
+    removed: u64,
+    failures: u64,
+}
+
+/// Dependencies by name.
+type Declared = BTreeMap<PackageName, Dependency>;
+
+/// Syncs or updates the dependencies `layout.manifest` declares, with
+/// their overrides in its local manifest, into the store: phora reruns
+/// until the packages the store's packages declare and the resources their
+/// skills carry stop changing. The tracked and local locks are seeded into
+/// the state directory and copied back.
+///
+/// # Errors
+///
+/// When a manifest, lock or skill does not parse, two manifests declare a
+/// package differently, phora fails, or an effect fails.
+pub fn sync(
+    host: &impl Host,
+    layout: &StoreLayout,
+    operation: Operation,
+) -> Result<SyncReport, SyncError> {
+    let command = PhoraCommand::from(operation);
+    let top = declared_in(host, &layout.manifest, &layout.home)?;
+    let overrides = declared_in(host, &local(&layout.manifest), &layout.home)?;
+    let state = |name: &str| layout.state.join(name);
+    copy(host, &layout.lock, &state("phora.lock"))?;
+    copy(host, &local(&layout.lock), &state("phora.local.lock"))?;
+    // The first pass already names the transitive packages the store holds:
+    // phora keeps only the lock entries of the sources a manifest names. The
+    // store may predate the manifest, so a conflict in it only drops the seed.
+    let mut declared =
+        stored_closure(host, &top, &overrides, layout).unwrap_or_else(|_| top.clone());
+    let mut report = SyncReport::default();
+    loop {
+        let written = manifests(host, &declared, &overrides, layout, command)?;
+        host.write(&state("phora.toml"), written.0.manifest.as_bytes())?;
+        match &written.1 {
+            Some(run) => host.write(&state("phora.local.toml"), run.manifest.as_bytes())?,
+            None => host.remove(&state("phora.local.toml"))?,
+        }
+        uncollapse_linked(host, &declared, &overrides, layout)?;
+        let output = host.phora(&layout.state, &written.0.args)?;
+        let (summary, detail) = outcome(&output);
+        if summary.failures > 0 {
+            return Err(SyncError::Phora {
+                command: command.as_str(),
+                detail,
+            });
+        }
+        report.deployed += summary.deployed;
+        report.removed += summary.removed;
+        let next = stored_closure(host, &top, &overrides, layout)?;
+        let stable = next.len() == declared.len()
+            && next
+                .iter()
+                .zip(&declared)
+                .all(|((a, x), (b, y))| a == b && x.same(y));
+        if stable && manifests(host, &declared, &overrides, layout, command)? == written {
+            break;
+        }
+        declared = next;
+    }
+    let mut effective = declared;
+    effective.extend(overrides.clone());
+    if effective.is_empty() {
+        host.remove(&layout.lock)?;
+    } else if overrides.is_empty() {
+        copy(host, &state("phora.lock"), &layout.lock)?;
+    } else {
+        let tracked = lock_in(host, &layout.lock)?;
+        let fresh = lock_in(host, &state("phora.lock"))?;
+        let keys: Vec<PackageName> = overrides.keys().cloned().collect();
+        let merged = merge_lock(&fresh, &tracked, &keys);
+        if merged != tracked {
+            let text = toml::to_string(&merged).map_err(|error| SyncError::Lock {
+                path: layout.lock.clone(),
+                message: error.to_string(),
+            })?;
+            host.write(&layout.lock, text.as_bytes())?;
+        }
+    }
+    copy(host, &state("phora.local.lock"), &local(&layout.lock))?;
+    report.packages = effective.into_keys().collect();
+    Ok(report)
+}
+
+/// The file's bytes, or none when it is missing.
+fn read_optional(host: &impl Host, path: &Path) -> Result<Option<Vec<u8>>, HostError> {
+    match host.read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(HostError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Copies `from` to `to`, removing `to` when `from` is missing.
+fn copy(host: &impl Host, from: &Path, to: &Path) -> Result<(), HostError> {
+    match read_optional(host, from)? {
+        Some(bytes) => host.write(to, &bytes),
+        None => host.remove(to),
+    }
+}
+
+/// The dependencies the manifest at `path` declares; none when it is missing.
+fn declared_in(host: &impl Host, path: &Path, home: &Path) -> Result<Declared, SyncError> {
+    let Some(bytes) = read_optional(host, path)? else {
+        return Ok(Declared::new());
+    };
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let declared = read(&String::from_utf8_lossy(&bytes), dir, home).map_err(|problems| {
+        SyncError::Manifest {
+            path: path.to_owned(),
+            problems,
+        }
+    })?;
+    Ok(declared
+        .into_iter()
+        .map(|dependency| (dependency.name.clone(), dependency))
+        .collect())
+}
+
+/// The lock at `path`; an empty one when it is missing.
+fn lock_in(host: &impl Host, path: &Path) -> Result<wire::Lock, SyncError> {
+    let Some(bytes) = read_optional(host, path)? else {
+        return Ok(wire::Lock::default());
+    };
+    toml::from_str(&String::from_utf8_lossy(&bytes)).map_err(|error| SyncError::Lock {
+        path: path.to_owned(),
+        message: error.to_string(),
+    })
+}
+
+/// The dependencies a stored package's manifests, its `henia.toml` and
+/// `.henia/henia.toml`, declare, by manifest.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StoredManifest(Vec<(PathBuf, Vec<Dependency>)>);
+
+/// `top`, which `manifest` declares, with the packages its stored packages
+/// declare, transitively, and with `overrides` passing through; a package
+/// without a stored manifest declares none.
+///
+/// # Errors
+///
+/// When two manifests declare a package that is not overridden differently.
+pub fn closure(
+    manifest: &Path,
+    top: &[Dependency],
+    overrides: &[Dependency],
+    stored: &BTreeMap<PackageName, StoredManifest>,
+) -> Result<BTreeMap<PackageName, Dependency>, SyncError> {
+    let by_name = |dependencies: &[Dependency]| -> Declared {
+        dependencies
+            .iter()
+            .map(|dependency| (dependency.name.clone(), dependency.clone()))
+            .collect()
+    };
+    let mut declared = by_name(top);
+    let overrides = by_name(overrides);
+    let mut origin: BTreeMap<PackageName, PathBuf> = declared
+        .keys()
+        .map(|key| (key.clone(), manifest.to_owned()))
+        .collect();
+    let mut added = true;
+    while added {
+        added = false;
+        let mut effective = declared.clone();
+        effective.extend(overrides.clone());
+        for key in effective.keys() {
+            let Some(StoredManifest(files)) = stored.get(key) else {
+                continue;
+            };
+            for (candidate, dependencies) in files {
+                for dependency in dependencies {
+                    let child = &dependency.name;
+                    if let Some(existing) = declared.get(child) {
+                        if !overrides.contains_key(child) && !existing.same(dependency) {
+                            return Err(SyncError::Conflict {
+                                first: origin.get(child).cloned().unwrap_or_default(),
+                                name: child.clone(),
+                                second: candidate.clone(),
+                            });
+                        }
+                    } else {
+                        origin.insert(child.clone(), candidate.clone());
+                        declared.insert(child.clone(), dependency.clone());
+                        added = true;
+                    }
+                }
+            }
+        }
+    }
+    Ok(declared)
+}
+
+/// [`closure`] over the manifests the store holds, read until every
+/// package it reaches has been read.
+fn stored_closure(
+    host: &impl Host,
+    top: &Declared,
+    overrides: &Declared,
+    layout: &StoreLayout,
+) -> Result<Declared, SyncError> {
+    let top: Vec<Dependency> = top.values().cloned().collect();
+    let overrides: Vec<Dependency> = overrides.values().cloned().collect();
+    let mut stored = BTreeMap::new();
+    loop {
+        let declared = closure(&layout.manifest, &top, &overrides, &stored)?;
+        let unread: Vec<PackageName> = declared
+            .keys()
+            .chain(overrides.iter().map(|dependency| &dependency.name))
+            .filter(|key| !stored.contains_key(*key))
+            .cloned()
+            .collect();
+        if unread.is_empty() {
+            return Ok(declared);
+        }
+        for key in unread {
+            let package = layout.store.join(key.as_str());
+            let mut files = Vec::new();
+            for candidate in [
+                package.join("henia.toml"),
+                package.join(".henia/henia.toml"),
+            ] {
+                let dependencies = declared_in(host, &candidate, &layout.home)?;
+                files.push((candidate, dependencies.into_values().collect()));
+            }
+            stored.insert(key, StoredManifest(files));
+        }
+    }
+}
+
+/// The shared phora run, without the overridden packages, and the local
+/// run of the overrides, if any.
+fn manifests(
+    host: &impl Host,
+    declared: &Declared,
+    overrides: &Declared,
+    layout: &StoreLayout,
+    command: PhoraCommand,
+) -> Result<(PhoraRun, Option<PhoraRun>), SyncError> {
+    let mut effective = declared.clone();
+    effective.extend(overrides.clone());
+    let carried = carried(host, &effective, layout)?;
+    let shared: Vec<Dependency> = declared
+        .values()
+        .filter(|dependency| !overrides.contains_key(&dependency.name))
+        .cloned()
+        .collect();
+    let run = |dependencies: &[Dependency]| phora_run(dependencies, command, layout, &carried);
+    let local: Vec<Dependency> = overrides.values().cloned().collect();
+    Ok((run(&shared), (!local.is_empty()).then(|| run(&local))))
+}
+
+/// The resources each dependency's skills carry: a path dependency
+/// declares them in its working tree, any other in its stored copy.
+fn carried(
+    host: &impl Host,
+    dependencies: &Declared,
+    layout: &StoreLayout,
+) -> Result<CarriedResources, SyncError> {
+    let mut carried = BTreeMap::new();
+    for (name, dependency) in dependencies {
+        let root = match &dependency.source {
+            Source::Path { dir, .. } => dependency
+                .root()
+                .map_or_else(|| dir.clone(), |root| dir.join(root.as_path())),
+            _ => layout.store.join(name.as_str()),
+        };
+        let resources = package_resources(host, name, &root, dependency.skills())?;
+        if !resources.is_empty() {
+            carried.insert(name.clone(), resources);
+        }
+    }
+    Ok(CarriedResources(carried))
+}
+
+/// The package resources the skills at `root` declare, only `skills` when
+/// named, each rooted at the package.
+fn package_resources(
+    host: &impl Host,
+    name: &PackageName,
+    root: &Path,
+    skills: &[SkillName],
+) -> Result<Vec<Carried>, SyncError> {
+    let dir = root.join("skills");
+    let skills: BTreeSet<String> = if skills.is_empty() {
+        match host.tree(&dir) {
+            Ok(files) => files
+                .iter()
+                .filter_map(|file| {
+                    let skill = file.strip_prefix(&dir).ok()?.iter().next()?;
+                    Some(skill.to_string_lossy().into_owned())
+                })
+                .collect(),
+            Err(HostError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                BTreeSet::new()
+            }
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        skills.iter().map(ToString::to_string).collect()
+    };
+    let mut carried = Vec::new();
+    for skill in skills {
+        let path = dir.join(&skill).join("SKILL.md");
+        let Some(bytes) = read_optional(host, &path)? else {
+            continue;
+        };
+        let file = path.to_string_lossy();
+        let Some(frontmatter) = Frontmatter::parse(&file, &String::from_utf8_lossy(&bytes)).value
+        else {
+            continue;
+        };
+        let Ok(frontmatter) =
+            serde_norway::from_str::<artifact::wire::Frontmatter>(&frontmatter.text)
+        else {
+            continue;
+        };
+        let resources =
+            artifact::skill_resources(&frontmatter).map_err(|problems| SyncError::Resources {
+                name: name.clone(),
+                skill: skill.clone(),
+                problems,
+            })?;
+        let mut resources: Vec<Carried> = resources
+            .package()
+            .iter()
+            .map(|(at, resource)| {
+                let (source, slash) = match resource {
+                    PackageResource::File(source) => (source, ""),
+                    PackageResource::Directory(source) => (source, "/"),
+                };
+                Carried {
+                    path: format!("skills/{skill}/{at}{slash}"),
+                    source: format!("{source}{slash}"),
+                }
+            })
+            .collect();
+        resources.sort_by(|a, b| a.path.cmp(&b.path));
+        carried.extend(resources);
+    }
+    Ok(carried)
+}
+
+/// Removes the directory links a linked package's deployment holds where its
+/// package resources land, so phora does not write them through a link it
+/// collapsed into the package's working tree: the first link on each
+/// resource's path below the package's store directory.
+fn uncollapse_linked(
+    host: &impl Host,
+    declared: &Declared,
+    overrides: &Declared,
+    layout: &StoreLayout,
+) -> Result<(), SyncError> {
+    let mut effective = declared.clone();
+    effective.extend(overrides.clone());
+    let linked: Declared = effective
+        .into_iter()
+        .filter(|(_, dependency)| dependency.linked())
+        .collect();
+    for (name, resources) in carried(host, &linked, layout)?.0 {
+        let root = layout.store.join(name.as_str());
+        for resource in resources {
+            let mut segments: Vec<&str> = resource.path.trim_end_matches('/').split('/').collect();
+            if !resource.path.ends_with('/') {
+                segments.pop();
+            }
+            let mut at = root.clone();
+            for segment in segments {
+                at.push(segment);
+                if host.is_link(&at)? {
+                    host.remove(&at)?;
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

@@ -26,6 +26,12 @@ pub enum TemplateError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateName(String);
 
+impl TemplateName {
+    pub(crate) fn new(name: String) -> Self {
+        Self(name)
+    }
+}
+
 /// A parsed template and the names it reads that no scope declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Template {
@@ -96,11 +102,40 @@ pub enum Rendered {
 /// When the source is not a template.
 pub fn parse(name: TemplateName, source: String) -> Result<Template, Problem<TemplateError>> {
     let env = environment();
-    let undeclared = match env.template_from_named_str(&name.0, &source) {
-        Ok(compiled) => {
+    let undeclared = env
+        .template_from_named_str(&name.0, &source)
+        .map(|compiled| compiled.undeclared_variables(false));
+    finish(&env, name, source, undeclared)
+}
+
+/// Parses an expression: a computed field or config value of a profile layer.
+///
+/// # Errors
+///
+/// When the source is not an expression.
+pub(crate) fn parse_expression(
+    name: TemplateName,
+    source: String,
+) -> Result<Template, Problem<TemplateError>> {
+    let env = environment();
+    let undeclared = env
+        .compile_expression(&source)
+        .map(|compiled| compiled.undeclared_variables(false));
+    finish(&env, name, source, undeclared)
+}
+
+/// The template of `source`, reading the `undeclared` names that are no
+/// helper, or the problem that it does not compile.
+fn finish(
+    env: &Environment<'_>,
+    name: TemplateName,
+    source: String,
+    undeclared: Result<std::collections::HashSet<String>, minijinja::Error>,
+) -> Result<Template, Problem<TemplateError>> {
+    let undeclared = match undeclared {
+        Ok(undeclared) => {
             let helpers: BTreeSet<&str> = env.globals().map(|(global, _)| global).collect();
-            compiled
-                .undeclared_variables(false)
+            undeclared
                 .into_iter()
                 .filter(|variable| !helpers.contains(variable.as_str()))
                 .filter_map(|variable| variable.parse().ok())
@@ -121,6 +156,60 @@ pub fn parse(name: TemplateName, source: String) -> Result<Template, Problem<Tem
         source,
         undeclared,
     })
+}
+
+impl Template {
+    /// The names it reads that are no helper.
+    pub(crate) fn undeclared(&self) -> &BTreeSet<VarName> {
+        &self.undeclared
+    }
+}
+
+/// Evaluates an expression template over the names of `context`, a JSON
+/// object, to data: `None` for none or undefined.
+///
+/// # Errors
+///
+/// A `require` or evaluation error, or a result that is not data.
+pub(crate) fn evaluate(template: &Template, context: &Value) -> Result<Option<Value>, String> {
+    let env = environment();
+    let value = env
+        .compile_expression(&template.source)
+        .and_then(|compiled| compiled.eval(Serde(context)))
+        .map_err(|error| error.to_string())?;
+    match data(&value)? {
+        Value::Null => Ok(None),
+        value => Ok(Some(value)),
+    }
+}
+
+/// `value` as JSON, or why it holds something that is not data.
+fn data(value: &minijinja::Value) -> Result<Value, String> {
+    use minijinja::value::ValueKind;
+    let not_data = || format!("must contain serializable data, got {}", value.kind());
+    match value.kind() {
+        ValueKind::Undefined | ValueKind::None => Ok(Value::Null),
+        ValueKind::Bool => Ok(Value::Bool(value.is_true())),
+        ValueKind::Number => serde_json::to_value(value).map_err(|_| not_data()),
+        ValueKind::String => Ok(Value::String(value.to_string())),
+        ValueKind::Seq | ValueKind::Iterable => value
+            .try_iter()
+            .map_err(|error| error.to_string())?
+            .map(|item| data(&item))
+            .collect::<Result<_, _>>()
+            .map(Value::Array),
+        ValueKind::Map => value
+            .try_iter()
+            .map_err(|error| error.to_string())?
+            .map(|key| {
+                let item = value.get_item(&key).map_err(|error| error.to_string())?;
+                let key = key.as_str().ok_or_else(not_data)?.to_owned();
+                Ok((key, data(&item)?))
+            })
+            .collect::<Result<_, String>>()
+            .map(Value::Object),
+        _ => Err(not_data()),
+    }
 }
 
 /// Renders a template in a scope at a site.
@@ -196,37 +285,9 @@ fn tool_names(
     value: &minijinja::Value,
     mapping: Option<&minijinja::Value>,
 ) -> Result<String, minijinja::Error> {
-    let names: Vec<String> = if let Some(name) = value.as_str() {
-        vec![name.to_owned()]
-    } else if value.kind() == minijinja::value::ValueKind::Seq {
-        value
-            .try_iter()?
-            .map(|item| {
-                item.as_str().map(str::to_owned).ok_or_else(|| {
-                    minijinja::Error::new(ErrorKind::InvalidOperation, "must contain only strings")
-                })
-            })
-            .collect::<Result<_, _>>()?
-    } else {
-        return Err(minijinja::Error::new(
-            ErrorKind::InvalidOperation,
-            "must be a string or list of strings",
-        ));
-    };
-    let translated: Vec<String> = names
-        .into_iter()
-        .map(|name| {
-            mapping
-                .and_then(|mapping| {
-                    mapping
-                        .get_item(&minijinja::Value::from(name.as_str()))
-                        .ok()
-                })
-                .and_then(|mapped| mapped.as_str().map(str::to_owned))
-                .unwrap_or(name)
-        })
-        .collect();
-    Ok(translated.join(" "))
+    let invalid = |message: String| minijinja::Error::new(ErrorKind::InvalidOperation, message);
+    let mapping = mapping.map(data).transpose().map_err(invalid)?;
+    crate::profile::tool_list(&data(value).map_err(invalid)?, mapping.as_ref()).map_err(invalid)
 }
 
 /// `value`, unless it is none or empty: then `message` fails the render.

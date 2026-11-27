@@ -1,11 +1,19 @@
 //! Harness profiles and harness configuration.
 
+mod compile;
+mod embedded;
+mod harness;
+mod load;
+mod render;
+mod schema;
 pub mod wire;
+
+pub(crate) use compile::tool_list;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::artifact::{Artifact, SupportFile};
 use crate::build::{DocumentOutcome, RenderContext};
@@ -17,14 +25,94 @@ use crate::name::{
 use crate::reference::RefKindTag;
 use crate::template::Template;
 
-/// Why a harness table or profile does not parse.
+pub use load::ProfileLayers;
+pub use schema::Schemas;
+
+/// Why a harness table or profile does not parse, or a profile does not
+/// compile or render.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum ProfileError {}
+pub enum ProfileError {
+    /// No embedded, user or project layer defines the profile.
+    #[error("unknown profile {0:?}")]
+    Unknown(String),
+    /// A profile's merged layers do not parse.
+    #[error("profile {profile}: {message}")]
+    Load {
+        /// The profile.
+        profile: ProfileName,
+        /// What is wrong.
+        message: String,
+    },
+    /// A `[harness.X]` table does not parse.
+    #[error("harness {harness}: {message}")]
+    Harness {
+        /// The harness.
+        harness: HarnessName,
+        /// What is wrong.
+        message: String,
+    },
+    /// A harness without a profile carries config or a status line.
+    #[error("config and statusline need a profile with [config] files")]
+    NeedsProfile,
+    /// An artifact's metadata does not compile through a profile.
+    #[error("{0}")]
+    Compile(String),
+    /// A config file does not render.
+    #[error("{0}")]
+    Render(String),
+    /// A schema is neither pinned nor fetched, or does not compile.
+    #[error("schema {url} unavailable: {reason}")]
+    SchemaUnavailable {
+        /// The schema URL.
+        url: String,
+        /// Why.
+        reason: String,
+    },
+    /// A value breaks its schema.
+    #[error("{0}")]
+    SchemaViolation(String),
+}
+
+/// What an artifact profile emits for one artifact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compiled {
+    /// The harness frontmatter.
+    pub frontmatter: Map<String, Value>,
+    /// The sidecar files by path.
+    pub files: BTreeMap<RelPath, String>,
+    /// Problems that omit a field.
+    pub warnings: Vec<String>,
+}
+
+/// What a harness's config file values read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigInput {
+    /// `[shared]`.
+    pub shared: Value,
+    /// The harness inputs: the status line with its script as `content`.
+    pub harness: Value,
+    /// `[harness.X.config]`, keys naming a config file addressing it.
+    pub native: Value,
+    /// The render context: `name`, `profile`, `path`, `variables`, `tools`,
+    /// `keys`, `install` and `install_dir`.
+    pub ctx: Value,
+}
+
+/// The config files a harness profile renders.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RenderedConfig {
+    /// The file contents by path.
+    pub files: BTreeMap<RelPath, String>,
+    /// The permissions of files not written `0644`.
+    pub modes: BTreeMap<RelPath, FileMode>,
+    /// Schema violations.
+    pub warnings: Vec<String>,
+}
 
 /// A harness as henia renders for it.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-011")]
+#[expect(dead_code, reason = "read in HRS-012")]
 pub struct HarnessConfig {
     name: HarnessName,
     profiling: Profiling,
@@ -39,18 +127,6 @@ pub struct HarnessConfig {
     tools: BTreeMap<ToolName, String>,
     references: BTreeMap<RefKindTag, Template>,
     files: BTreeMap<RelPath, SupportFile>,
-}
-
-impl TryFrom<(HarnessName, wire::HarnessTable)> for HarnessConfig {
-    type Error = Vec<ProfileError>;
-
-    #[expect(clippy::todo, reason = "ported in HRS-011")]
-    fn try_from(
-        (name, table): (HarnessName, wire::HarnessTable),
-    ) -> Result<Self, Vec<ProfileError>> {
-        let _ = (name, table);
-        todo!()
-    }
 }
 
 /// `[harness.X.frontmatter]`: key renames and value maps.
@@ -131,7 +207,7 @@ pub enum SkillTarget {
 
 /// How a harness takes commands or agents.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-011")]
+#[expect(dead_code, reason = "read in HRS-012")]
 pub struct ArtifactTarget {
     layout: Layout,
     modes: ArtifactModes,
@@ -226,7 +302,7 @@ pub struct Controls {
 
 /// A merged harness profile.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-011")]
+#[expect(dead_code, reason = "read in HRS-012")]
 pub struct HarnessProfile {
     name: ProfileName,
     directives: DirectiveFormat,
@@ -249,7 +325,7 @@ pub enum AgentProfile {
 
 /// How an artifact's metadata maps to a harness.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-011")]
+#[expect(dead_code, reason = "read in HRS-012")]
 pub struct ArtifactProfile {
     fields: NonEmpty<FieldName>,
     consume: Vec<FieldName>,
@@ -262,10 +338,9 @@ pub struct ArtifactProfile {
 
 /// A file an artifact profile emits beside the artifact.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-011")]
 pub struct Sidecar {
     path: NamePattern,
-    format: StructuredFormat,
+    format: FileFormat,
     value: ProfileValue,
 }
 
@@ -282,13 +357,28 @@ pub enum ProfileValue {
     Expression(Template),
 }
 
-/// What a computed value reads.
+/// What a computed value reads by name: `input`, `settings`, `native` and
+/// `ctx` for an artifact, `shared`, `harness` and `ctx` for a config file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComputeInput {
-    input: Value,
-    settings: Value,
-    native: Value,
-    ctx: Value,
+    scope: Value,
+}
+
+impl ComputeInput {
+    /// The value of `name`; null when unset.
+    fn get(&self, name: &str) -> &Value {
+        self.scope.get(name).unwrap_or(&Value::Null)
+    }
+}
+
+impl ProfileValue {
+    /// The value over `input`; `None` for none.
+    fn eval(&self, input: &ComputeInput) -> Result<Option<Value>, String> {
+        match self {
+            Self::Embedded(compute) => compute(input),
+            Self::Expression(template) => crate::template::evaluate(template, &input.scope),
+        }
+    }
 }
 
 /// Whether a harness runs `!` preloads itself.
@@ -315,7 +405,7 @@ pub struct SchemaUrl(String);
 
 /// A harness config file a profile writes.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-011")]
+#[expect(dead_code, reason = "read in HRS-016")]
 pub struct ConfigFile {
     path: RelPath,
     root: ConfigRoot,
@@ -405,12 +495,22 @@ impl Extensions {
     /// The extensions of the profiles henia embeds.
     #[must_use]
     pub fn embedded() -> Self {
+        Self::layered(&ProfileLayers::default())
+    }
+
+    /// The extensions of every profile `layers` define, merged across their
+    /// embedded, user and project layers; a profile whose layers do not
+    /// parse extends nothing.
+    #[must_use]
+    pub fn layered(layers: &ProfileLayers) -> Self {
         Self(
-            EMBEDDED
-                .iter()
-                .map(|(name, text)| match (name.parse(), toml::from_str(text)) {
-                    (Ok(name), Ok(profile)) => (name, extend_paths(profile)),
-                    _ => unreachable!("the embedded profiles parse"),
+            layers
+                .names()
+                .into_iter()
+                .filter_map(|name| {
+                    let merged = layers.merged(&name).ok()?;
+                    let profile = serde_json::from_value(merged).ok()?;
+                    Some((name, extend_paths(profile)))
                 })
                 .collect(),
         )
@@ -444,6 +544,33 @@ fn extend_paths(profile: wire::ProfileToml) -> Vec<DottedPath> {
     paths
 }
 
+/// `override` merged over `base`: tables merge by key, arrays concatenate
+/// when `concat` holds, and any other later value replaces the earlier one.
+pub(crate) fn merge(base: Value, over: Value, concat: bool) -> Value {
+    match (base, over) {
+        (Value::Object(mut base), Value::Object(over)) => {
+            merge_tables(&mut base, over, concat);
+            Value::Object(base)
+        }
+        (Value::Array(mut base), Value::Array(over)) if concat => {
+            base.extend(over);
+            Value::Array(base)
+        }
+        (_, over) => over,
+    }
+}
+
+/// [`merge`] of the table `over` into the table `base`.
+pub(crate) fn merge_tables(base: &mut Map<String, Value>, over: Map<String, Value>, concat: bool) {
+    for (key, value) in over {
+        let merged = match base.remove(&key) {
+            Some(earlier) => merge(earlier, value, concat),
+            None => value,
+        };
+        base.insert(key, merged);
+    }
+}
+
 /// The profiles henia embeds, by name.
 const EMBEDDED: [(&str, &str); 11] = [
     ("agentskills", include_str!("../profiles/agentskills.toml")),
@@ -473,3 +600,6 @@ pub fn project(
     let _ = (artifact, harness, context);
     todo!()
 }
+
+#[cfg(test)]
+mod tests;

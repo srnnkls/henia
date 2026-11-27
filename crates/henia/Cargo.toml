@@ -9,15 +9,20 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+jsonschema = { version = "0.63.2", default-features = false }
+lzma-rs = "0.3.0"
 meros.workspace = true
 minijinja = { version = "3.1.0", features = ["serde"] }
 regex.workspace = true
 satz.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_norway = "0.9.42"
 sha2.workspace = true
+tar = "0.4.46"
 thiserror.workspace = true
 toml = "1.2.3"
+ureq = "3.5.2"
 
 [lints]
 workspace = true

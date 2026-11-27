@@ -17,7 +17,6 @@ disable_model_invocation = "disable-model-invocation"
 [skill.files.openai]
 path = "skills/{name}/agents/openai.yaml"
 format = "yaml"
-value = 'merge(native.openai ?? {}, settings.auto_invoke == nil ? {} : {policy: merge({allow_implicit_invocation: settings.auto_invoke}, native.openai?.policy ?? {})})'
 
 [config.files.main]
 path = "config.toml"
@@ -25,15 +24,3 @@ format = "toml"
 schema = "https://developers.openai.com/codex/config-schema.json"
 merge = true
 entries = ["mcp_servers"]
-value = '''
-{mcp_servers: fromPairs(map(toPairs(shared.mcp ?? {}), let s = #[1]; [#[0], {
-  command: s.command,
-  args: s.args,
-  url: s.url,
-  env: s.env == nil ? nil : fromPairs(filter(toPairs(s.env), !hasPrefix(#[1], "$"))),
-  env_vars: s.env == nil ? nil : any(toPairs(s.env), hasPrefix(#[1], "$") && #[1] != "$" + #[0]) ? require(nil, "codex forwards environment variables by name only; write each reference as \"$NAME\" of its own name") : (let refs = sort(map(filter(toPairs(s.env), hasPrefix(#[1], "$")), #[0])); len(refs) == 0 ? nil : refs),
-  http_headers: s.headers == nil ? nil : (let literal = filter(toPairs(s.headers), !(#[1] contains "$")); len(literal) == 0 ? nil : fromPairs(literal)),
-  env_http_headers: s.headers == nil ? nil : (let refs = filter(toPairs(s.headers), hasPrefix(#[1], "$")); len(refs) == 0 ? nil : fromPairs(map(refs, [#[0], trimPrefix(#[1], "$")]))),
-  bearer_token_env_var: s.headers == nil ? nil : (let bearer = filter(toPairs(s.headers), lower(#[0]) == "authorization" && hasPrefix(#[1], "Bearer $")); len(bearer) == 0 ? nil : trimPrefix(bearer[0][1], "Bearer $"))
-}]))}
-'''

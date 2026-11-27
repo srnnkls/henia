@@ -15,8 +15,6 @@ argument_hint = "argument-hint"
 disable_model_invocation = "disable-model-invocation"
 
 [skill.computed]
-"allowed-tools" = '(input.tools ?? input.allowed_tools ?? input["allowed-tools"]) == nil ? nil : toolNames(input.tools ?? input.allowed_tools ?? input["allowed-tools"], ctx.tools)'
-"disable-model-invocation" = 'settings.auto_invoke == nil ? nil : not settings.auto_invoke'
 
 [config.files.main]
 path = "settings.json"
@@ -29,12 +27,3 @@ path = "mcp.json"
 format = "json"
 merge = true
 entries = ["mcpServers"]
-value = '''
-{mcpServers: fromPairs(map(toPairs(shared.mcp ?? {}), let s = #[1]; [#[0], {
-  command: s.command,
-  args: s.args,
-  url: s.url,
-  env: s.env == nil ? nil : fromPairs(map(toPairs(s.env), [#[0], hasPrefix(#[1], "$") ? "${" + trimPrefix(#[1], "$") + "}" : #[1]])),
-  headers: s.headers == nil ? nil : fromPairs(map(toPairs(s.headers), [#[0], hasPrefix(#[1], "$") ? "${" + trimPrefix(#[1], "$") + "}" : hasPrefix(#[1], "Bearer $") ? "Bearer ${" + trimPrefix(#[1], "Bearer $") + "}" : #[1]]))
-}]))}
-'''

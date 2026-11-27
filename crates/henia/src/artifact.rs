@@ -40,6 +40,14 @@ pub enum ArtifactError {
     /// A missing, empty or non-string `name`.
     #[error("canonical name is required and must be a string")]
     CanonicalName,
+    /// A name a profile does not accept for the skill's directory.
+    #[error(
+        "skill name must match directory {0:?} and contain 1–64 lowercase letters, digits or single hyphens"
+    )]
+    SkillName(String),
+    /// An empty or over-long description.
+    #[error("skill description must be a nonempty string of at most 1024 characters")]
+    SkillDescription,
     /// A canonical field that is not a string.
     #[error("canonical {0} must be a string")]
     CanonicalString(&'static str),
@@ -129,7 +137,7 @@ pub enum Artifact {
 
 /// A skill as a profile compiles it.
 #[derive(Clone)]
-#[expect(dead_code, reason = "read in HRS-011")]
+#[expect(dead_code, reason = "read in HRS-012")]
 pub struct Skill {
     id: SkillId,
     dir: PackageRoot,
@@ -163,6 +171,22 @@ pub struct SupportFile {
     source: PathBuf,
     replacements: Vec<(String, String)>,
     origin: SupportOrigin,
+}
+
+impl SupportFile {
+    pub(crate) fn new(
+        output: RelPath,
+        source: PathBuf,
+        replacements: Vec<(String, String)>,
+        origin: SupportOrigin,
+    ) -> Self {
+        Self {
+            output,
+            source,
+            replacements,
+            origin,
+        }
+    }
 }
 
 /// The layer that declares a support file.
@@ -281,13 +305,67 @@ pub struct NativeTable(BTreeMap<String, Value>);
 /// # Errors
 ///
 /// Every frontmatter problem the profile rejects.
-#[expect(clippy::todo, reason = "ported in HRS-011")]
 pub fn compile(
     skill: &LibrarySkill,
-    harness: &HarnessConfig,
+    _harness: &HarnessConfig,
 ) -> Result<Skill, Vec<Problem<ArtifactError>>> {
-    let _ = (skill, harness);
-    todo!()
+    let main = skill.main();
+    let file = main.to_string_lossy();
+    let at = |errors: Vec<ArtifactError>| {
+        errors
+            .into_iter()
+            .map(|error| Problem::new(origin(&file), error))
+            .collect::<Vec<_>>()
+    };
+    let frontmatter = SkillFrontmatter::try_from(skill.frontmatter().clone()).map_err(at)?;
+    let directory = skill.id().name().as_str();
+    let mut errors = Vec::new();
+    if !canonical_name(&frontmatter.canonical.name.0, directory) {
+        errors.push(ArtifactError::SkillName(directory.to_owned()));
+    }
+    if frontmatter
+        .canonical
+        .description
+        .as_ref()
+        .is_some_and(|Description(text)| text.trim().is_empty() || text.chars().count() > 1024)
+    {
+        errors.push(ArtifactError::SkillDescription);
+    }
+    if !errors.is_empty() {
+        return Err(at(errors));
+    }
+    let text = skill.main_text();
+    let head = Frontmatter::parse(&file, text)
+        .value
+        .map_or(0, |head| head.body);
+    // Malformed directives in the body are lint's to report.
+    let body = Document::parse(&file, &text[head..]).value;
+    let resources = skill
+        .files()
+        .iter()
+        .filter(|source| source.path() != main)
+        .filter_map(|source| skill.relative(source)?.parse().ok())
+        .collect();
+    Ok(Skill {
+        id: skill.id().clone(),
+        dir: skill.package_root(),
+        frontmatter,
+        body,
+        resources,
+    })
+}
+
+/// henia-go's profile name rule: 1–64 lowercase letters, digits or single
+/// hyphens, equal to the directory name.
+fn canonical_name(name: &str, directory: &str) -> bool {
+    name.len() <= 64
+        && name == directory
+        && name.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
 }
 
 /// Parses a command or agent document: the frontmatter it opens with, if
@@ -480,9 +558,14 @@ pub fn discover(root: &Path, files: &[PathBuf], kinds: &[ArtifactKind]) -> Vec<D
 }
 
 impl SkillResources {
+    /// The package paths mapped into the skill, keyed by the path in the
+    /// skill.
+    pub(crate) fn package(&self) -> &BTreeMap<RelPath, PackageResource> {
+        &self.package
+    }
+
     /// The package path that `path`, inside the skill, maps to.
-    #[must_use]
-    pub fn package_source(&self, path: &RelPath) -> Option<RelPath> {
+    pub(crate) fn package_source(&self, path: &RelPath) -> Option<RelPath> {
         self.package
             .iter()
             .find_map(|(at, resource)| match resource {
@@ -654,6 +737,16 @@ fn rest_frontmatter(rest: wire::Frontmatter) -> Result<Frontmatter, Vec<Artifact
             .map(|problem| ArtifactError::Frontmatter(problem.message))
             .collect()),
     }
+}
+
+/// The validated `henia.resources.package` of a skill's frontmatter.
+pub(crate) fn skill_resources(
+    frontmatter: &wire::Frontmatter,
+) -> Result<SkillResources, Vec<ArtifactError>> {
+    Ok(SkillResources {
+        disclosure: None,
+        package: package_resources(frontmatter)?,
+    })
 }
 
 /// `henia.resources.package`, keyed by the path in the skill.

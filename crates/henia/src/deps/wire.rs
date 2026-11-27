@@ -113,3 +113,11 @@ pub struct Lock {
     #[serde(default)]
     pub sources: Vec<BTreeMap<String, Value>>,
 }
+
+/// The `[dependencies]` of a henia.toml, its other tables ignored.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Manifest {
+    /// `[dependencies.<name>]`.
+    #[serde(default)]
+    pub dependencies: BTreeMap<String, Dependency>,
+}

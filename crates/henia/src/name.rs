@@ -106,9 +106,8 @@ fn lower_hex(text: &str, len: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// The address kinds and the project package's own name, which no package
-/// may take.
-const RESERVED_PACKAGES: [&str; 4] = ["skill", "agent", "command", "project"];
+/// The address kinds, which no package may take.
+const RESERVED_PACKAGES: [&str; 3] = ["skill", "agent", "command"];
 
 text_name!(
     /// A package: a dependency key, `global` or the project package.

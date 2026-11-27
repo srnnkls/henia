@@ -1,4 +1,4 @@
-//! The `ls --json` row.
+//! The `ls --json` row and the files a store key reads.
 
 use serde::{Deserialize, Serialize};
 
@@ -32,8 +32,23 @@ pub struct Section {
     pub title: String,
     /// The heading level.
     pub level: u32,
-    /// The first line.
+    /// The byte offset in the body of the heading's line.
     pub start: u32,
-    /// The last line.
+    /// The byte offset in the body where the next heading of this level or
+    /// above starts, else the body's length.
     pub end: u32,
+}
+
+/// The files of a project that name its package store, as the host read
+/// them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreFiles {
+    /// `henia.toml`.
+    pub manifest: String,
+    /// `henia.local.toml`, when present.
+    pub local_manifest: Option<String>,
+    /// `henia.lock`, when present.
+    pub lock: Option<String>,
+    /// `henia.local.lock`, when present.
+    pub local_lock: Option<String>,
 }
