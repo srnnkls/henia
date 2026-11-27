@@ -1,0 +1,10 @@
+[package]
+name = "preload-sandbox-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.8"
