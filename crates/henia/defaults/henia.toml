@@ -1,0 +1,103 @@
+# Built-in skill profiles. See docs/vendor-research.md.
+artifacts = ["skills"]
+
+[harness.claude]
+profile = "claude"
+directives = "xml"
+layout = "nested"
+
+[harness.claude.variables]
+model_strong = "opus"
+model_normal = "sonnet"
+model_weak = "haiku"
+
+[harness.claude.tools]
+bash = "Bash"
+read = "Read"
+write = "Write"
+edit = "Edit"
+glob = "Glob"
+grep = "Grep"
+task = "Task"
+
+[harness.claude.references]
+skill = "/{{ name }}"
+
+[harness.claude-upload]
+profile = "claude-upload"
+directives = "xml"
+layout = "nested"
+
+[harness.codex]
+profile = "codex"
+directives = "keep"
+layout = "nested"
+
+[harness.codex.references]
+skill = "${{ name }}"
+
+[harness.chatgpt]
+profile = "chatgpt"
+directives = "keep"
+layout = "nested"
+
+[harness.chatgpt.references]
+skill = "@{{ name }}"
+
+[harness.opencode]
+profile = "opencode"
+directives = "keep"
+layout = "nested"
+
+[harness.opencode.references]
+skill = 'skill({name: "{{ name }}"})'
+
+[harness.gemini]
+profile = "gemini"
+directives = "keep"
+layout = "nested"
+
+[harness.gemini.references]
+skill = 'activate_skill({name: "{{ name }}"})'
+
+[harness.github]
+profile = "github"
+directives = "keep"
+layout = "nested"
+
+[harness.cursor]
+profile = "cursor"
+directives = "keep"
+layout = "nested"
+
+[harness.cursor.references]
+skill = "/{{ name }}"
+
+[harness.agentskills]
+profile = "agentskills"
+directives = "keep"
+layout = "nested"
+
+[harness.pi]
+profile = "pi"
+directives = "keep"
+layout = "nested"
+
+[harness.pi.tools]
+bash = "bash"
+read = "read"
+write = "write"
+edit = "edit"
+grep = "grep"
+glob = "find"
+
+[harness.pi.references]
+skill = "/skill:{{ name }}"
+
+[harness.omp]
+profile = "omp"
+directives = "keep"
+layout = "nested"
+
+[harness.omp.references]
+skill = "/skill:{{ name }}"

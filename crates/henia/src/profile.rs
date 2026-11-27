@@ -397,6 +397,71 @@ pub enum EntryIdentity {
     Keyed(FieldName),
 }
 
+/// Each profile's config paths whose arrays later henia.toml layers extend.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Extensions(BTreeMap<ProfileName, Vec<DottedPath>>);
+
+impl Extensions {
+    /// The extensions of the profiles henia embeds.
+    #[must_use]
+    pub fn embedded() -> Self {
+        Self(
+            EMBEDDED
+                .iter()
+                .map(|(name, text)| match (name.parse(), toml::from_str(text)) {
+                    (Ok(name), Ok(profile)) => (name, extend_paths(profile)),
+                    _ => unreachable!("the embedded profiles parse"),
+                })
+                .collect(),
+        )
+    }
+
+    /// The extended paths of `profile`; none for a profile it does not know.
+    #[must_use]
+    pub fn paths(&self, profile: &ProfileName) -> &[DottedPath] {
+        self.0.get(profile).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// The `extend` paths of a profile's config files, each under its file id
+/// and, for the main file, also bare.
+fn extend_paths(profile: wire::ProfileToml) -> Vec<DottedPath> {
+    let files = profile
+        .config
+        .and_then(|config| config.files)
+        .unwrap_or_default();
+    let mut paths = Vec::new();
+    for (id, file) in files {
+        for path in file.extend.unwrap_or_default() {
+            paths.push(format!("{id}.{path}"));
+            if id == "main" {
+                paths.push(path);
+            }
+        }
+    }
+    let mut paths: Vec<DottedPath> = paths.iter().filter_map(|path| path.parse().ok()).collect();
+    paths.sort();
+    paths
+}
+
+/// The profiles henia embeds, by name.
+const EMBEDDED: [(&str, &str); 11] = [
+    ("agentskills", include_str!("../profiles/agentskills.toml")),
+    ("chatgpt", include_str!("../profiles/chatgpt.toml")),
+    ("claude", include_str!("../profiles/claude.toml")),
+    (
+        "claude-upload",
+        include_str!("../profiles/claude-upload.toml"),
+    ),
+    ("codex", include_str!("../profiles/codex.toml")),
+    ("cursor", include_str!("../profiles/cursor.toml")),
+    ("gemini", include_str!("../profiles/gemini.toml")),
+    ("github", include_str!("../profiles/github.toml")),
+    ("omp", include_str!("../profiles/omp.toml")),
+    ("opencode", include_str!("../profiles/opencode.toml")),
+    ("pi", include_str!("../profiles/pi.toml")),
+];
+
 /// Renders an artifact for a harness.
 #[must_use]
 #[expect(clippy::todo, reason = "ported in HRS-012")]

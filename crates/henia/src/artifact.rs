@@ -2,15 +2,19 @@
 
 pub mod wire;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use satz::Origin;
 use satz::markdown::{Document, Frontmatter};
 use serde_json::Value;
 
 use crate::config::{ArtifactKind, Disclosure};
 use crate::library::{LibrarySkill, PackageRoot, SkillId};
-use crate::name::{ArtifactName, ProfileName, RelPath, RuleId, SlotName, ToolName, VarName};
+use crate::name::{
+    ArtifactName, NameError, ProfileName, RelPath, RuleId, SlotName, ToolName, VarName,
+};
 use crate::problem::Problem;
 use crate::profile::HarnessConfig;
 use crate::slots::{Offer, SlotType};
@@ -18,7 +22,70 @@ use crate::slots::{Offer, SlotType};
 /// Why an artifact or its frontmatter does not parse.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum ArtifactError {}
+pub enum ArtifactError {
+    /// Frontmatter satz cannot read.
+    #[error("{0}")]
+    Frontmatter(String),
+    /// A kind that has no documents of its own.
+    #[error("{0} artifacts do not parse as documents")]
+    NotADocument(ArtifactKind),
+    /// A key or path that is not the name it should be.
+    #[error("{key}")]
+    Name {
+        /// What the name is for.
+        key: String,
+        /// Why it does not parse.
+        source: NameError,
+    },
+    /// A missing, empty or non-string `name`.
+    #[error("canonical name is required and must be a string")]
+    CanonicalName,
+    /// A canonical field that is not a string.
+    #[error("canonical {0} must be a string")]
+    CanonicalString(&'static str),
+    /// A canonical field that is not a boolean.
+    #[error("canonical {0} must be a boolean")]
+    CanonicalBoolean(&'static str),
+    /// `tools` that is not a list.
+    #[error("canonical tools must be a list of strings")]
+    ToolsList,
+    /// `tools` holding a non-string.
+    #[error("canonical tools must contain only strings")]
+    ToolsStrings,
+    /// `tools_policy` that is not a mapping.
+    #[error("canonical tools_policy must be a mapping")]
+    ToolsPolicy,
+    /// `henia.resources.package` that is not a mapping.
+    #[error("henia.resources.package maps paths in the skill to paths in the package")]
+    PackageTable,
+    /// A package path that is not a string.
+    #[error("henia.resources.package.{0}: the package path is a string")]
+    PackageString(String),
+    /// A file mapped to a directory or the reverse.
+    #[error(
+        "henia.resources.package: {at} and {package} are not both directories; end both with / or neither"
+    )]
+    PackageMix {
+        /// The path in the skill.
+        at: String,
+        /// The path in the package.
+        package: String,
+    },
+    /// A path that leaves the package or is not normalized.
+    #[error("henia.resources.package: {0:?} is not a relative path inside the package")]
+    PackagePath(String),
+    /// A hidden path or `SKILL.md`.
+    #[error("henia.resources.package: {0} cannot hold a resource")]
+    PackageHolder(String),
+    /// A resource inside a directory resource.
+    #[error("henia.resources.package: {inner} lies inside {outer}/")]
+    PackageNested {
+        /// The nested path.
+        inner: String,
+        /// The directory holding it.
+        outer: String,
+    },
+}
 
 /// A file's text as the host read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +140,7 @@ pub struct Skill {
 
 /// A command.
 #[derive(Clone)]
-#[expect(dead_code, reason = "read in HRS-005")]
+#[cfg_attr(not(test), expect(dead_code, reason = "read in HRS-013"))]
 pub struct Command {
     name: ArtifactName,
     frontmatter: Frontmatter,
@@ -82,7 +149,7 @@ pub struct Command {
 
 /// An agent.
 #[derive(Clone)]
-#[expect(dead_code, reason = "read in HRS-005")]
+#[cfg_attr(not(test), expect(dead_code, reason = "read in HRS-013"))]
 pub struct Agent {
     name: ArtifactName,
     frontmatter: Frontmatter,
@@ -121,9 +188,9 @@ pub struct Canonical {
     name: CanonicalName,
     description: Option<Description>,
     model_tier: Option<ModelTier>,
-    tools: Vec<ToolName>,
-    tools_policy: ToolsPolicy,
-    enabled: Enabled,
+    tools: Option<Vec<ToolName>>,
+    tools_policy: Option<ToolsPolicy>,
+    enabled: Option<Enabled>,
 }
 
 /// A skill name a profile accepts: 1–64 lowercase letters, digits or single
@@ -223,16 +290,455 @@ pub fn compile(
     todo!()
 }
 
-/// Parses a document of the given kind.
+/// Parses a command or agent document: the frontmatter it opens with, if
+/// any, and its body.
 ///
 /// # Errors
 ///
-/// Every problem of the document.
-#[expect(clippy::todo, reason = "ported in HRS-005")]
+/// A kind without documents of its own, a path that names no artifact, or
+/// frontmatter satz cannot read.
 pub fn parse_document(
     source: Source,
     kind: ArtifactKind,
 ) -> Result<Artifact, Vec<Problem<ArtifactError>>> {
-    let _ = (source, kind);
-    todo!()
+    let Source { path, text } = source;
+    let file = path
+        .into_os_string()
+        .into_string()
+        .unwrap_or_else(|path| path.to_string_lossy().into_owned());
+    let problem = |kind| vec![Problem::new(origin(&file), kind)];
+    let artifact: fn(ArtifactName, Frontmatter, Document) -> Artifact = match kind {
+        ArtifactKind::Commands => |name, frontmatter, body| {
+            Artifact::Command(Command {
+                name,
+                frontmatter,
+                body,
+            })
+        },
+        ArtifactKind::Agents => |name, frontmatter, body| {
+            Artifact::Agent(Agent {
+                name,
+                frontmatter,
+                body,
+            })
+        },
+        ArtifactKind::Skills | ArtifactKind::Config => {
+            return Err(problem(ArtifactError::NotADocument(kind)));
+        }
+    };
+    let name = document_name(Path::new(&file), kind).map_err(|source| {
+        problem(ArtifactError::Name {
+            key: "name".to_owned(),
+            source,
+        })
+    })?;
+    let parsed = Frontmatter::parse(&file, &text);
+    if !parsed.problems.is_empty() {
+        return Err(parsed
+            .problems
+            .into_iter()
+            .map(|problem| {
+                Problem::new(problem.origin, ArtifactError::Frontmatter(problem.message))
+            })
+            .collect());
+    }
+    let frontmatter = parsed.value.unwrap_or_else(|| empty_frontmatter(&file));
+    // Malformed directives in the body are lint's to report.
+    let body = Document::parse(&file, &text[frontmatter.body..]).value;
+    Ok(artifact(name, frontmatter, body))
 }
+
+/// The whole of `file`.
+fn origin(file: &str) -> Origin {
+    Origin::new(file, None)
+        .or_else(|_| Origin::new("-", None))
+        .unwrap_or_else(|_| unreachable!("the origin names a file"))
+}
+
+/// A document's name: its directory's for a main file, else its file stem.
+fn document_name(path: &Path, kind: ArtifactKind) -> Result<ArtifactName, NameError> {
+    let base = |path: Option<&Path>| {
+        path.and_then(Path::file_name)
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    };
+    let file = base(Some(path));
+    let name = if main_file_name(kind) == Some(file.as_str()) {
+        base(path.parent())
+    } else {
+        file.strip_suffix(".md").unwrap_or(&file).to_owned()
+    };
+    name.parse()
+}
+
+/// The frontmatter of a document that opens without one.
+fn empty_frontmatter(file: &str) -> Frontmatter {
+    match Frontmatter::parse(file, "---\n---\n").value {
+        Some(mut empty) => {
+            empty.lines = 0;
+            empty.body = 0;
+            empty
+        }
+        None => unreachable!("an empty fenced block is frontmatter"),
+    }
+}
+
+/// The kind of the artifact at `path`, relative to its package root, from
+/// its first segment.
+#[must_use]
+pub fn kind_from_path(path: &Path) -> Option<ArtifactKind> {
+    let first = path.iter().next()?.to_str()?;
+    first
+        .parse()
+        .ok()
+        .filter(|kind| main_file_name(*kind).is_some())
+}
+
+/// The main file of a directory artifact of `kind`.
+#[must_use]
+pub fn main_file_name(kind: ArtifactKind) -> Option<&'static str> {
+    match kind {
+        ArtifactKind::Skills => Some("SKILL.md"),
+        ArtifactKind::Commands => Some("COMMAND.md"),
+        ArtifactKind::Agents => Some("AGENT.md"),
+        ArtifactKind::Config => None,
+    }
+}
+
+/// `name` in `namespace`: `namespace.name`.
+#[must_use]
+pub fn full_name(namespace: Option<&ArtifactName>, name: &ArtifactName) -> ArtifactName {
+    let Some(namespace) = namespace else {
+        return name.clone();
+    };
+    format!("{namespace}.{name}")
+        .parse()
+        .unwrap_or_else(|_| unreachable!("dot-joined artifact names are an artifact name"))
+}
+
+/// An artifact found in a package's file listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Discovered {
+    kind: ArtifactKind,
+    main: PathBuf,
+    resources: Vec<RelPath>,
+}
+
+/// A directory artifact's main file, once listed, and the entries beside it.
+type DirectoryListing<'a> = (Option<&'a PathBuf>, BTreeSet<&'a str>);
+
+/// The artifacts of `kinds` among `files`, the listing of the package at
+/// `root`: `<kind>/<name>.md` files and `<kind>/<name>/` directories that
+/// hold their main file, with the entries beside it.
+#[must_use]
+pub fn discover(root: &Path, files: &[PathBuf], kinds: &[ArtifactKind]) -> Vec<Discovered> {
+    let mut found = Vec::new();
+    let mut directories: BTreeMap<(ArtifactKind, &str), DirectoryListing<'_>> = BTreeMap::new();
+    for file in files {
+        let Ok(path) = file.strip_prefix(root) else {
+            continue;
+        };
+        let Some(kind) = kind_from_path(path).filter(|kind| kinds.contains(kind)) else {
+            continue;
+        };
+        let Some(segments) = path.iter().map(OsStr::to_str).collect::<Option<Vec<_>>>() else {
+            continue;
+        };
+        match segments[..] {
+            [_, name] if Path::new(name).extension() == Some(OsStr::new("md")) => {
+                found.push(Discovered {
+                    kind,
+                    main: file.clone(),
+                    resources: Vec::new(),
+                });
+            }
+            [_, name, entry, ref deeper @ ..] => {
+                let (main, entries) = directories.entry((kind, name)).or_default();
+                if deeper.is_empty() && main_file_name(kind) == Some(entry) {
+                    *main = Some(file);
+                } else {
+                    entries.insert(entry);
+                }
+            }
+            _ => {}
+        }
+    }
+    found.extend(
+        directories
+            .into_iter()
+            .filter_map(|((kind, _), (main, entries))| {
+                Some(Discovered {
+                    kind,
+                    main: main?.clone(),
+                    resources: entries
+                        .into_iter()
+                        .filter_map(|entry| entry.parse().ok())
+                        .collect(),
+                })
+            }),
+    );
+    found
+}
+
+impl SkillResources {
+    /// The package path that `path`, inside the skill, maps to.
+    #[must_use]
+    pub fn package_source(&self, path: &RelPath) -> Option<RelPath> {
+        self.package
+            .iter()
+            .find_map(|(at, resource)| match resource {
+                PackageResource::File(source) | PackageResource::Directory(source)
+                    if at == path =>
+                {
+                    Some(source.clone())
+                }
+                PackageResource::Directory(source) => {
+                    let below = path.as_str().strip_prefix(at.as_str())?.strip_prefix('/')?;
+                    format!("{source}/{below}").parse().ok()
+                }
+                PackageResource::File(_) => None,
+            })
+    }
+}
+
+impl TryFrom<wire::Frontmatter> for SkillFrontmatter {
+    type Error = Vec<ArtifactError>;
+
+    fn try_from(mut rest: wire::Frontmatter) -> Result<Self, Vec<ArtifactError>> {
+        let mut errors = Vec::new();
+        let name = match rest.remove("name") {
+            Some(Value::String(name)) if !name.is_empty() => Some(CanonicalName(name)),
+            _ => {
+                errors.push(ArtifactError::CanonicalName);
+                None
+            }
+        };
+        let description = take(&mut rest, &mut errors, "description", |value| {
+            string(value, "description").map(Description)
+        });
+        let model_tier = take(&mut rest, &mut errors, "model_tier", |value| {
+            string(value, "model_tier").map(ModelTier)
+        });
+        let tools = take(&mut rest, &mut errors, "tools", tools);
+        let tools_policy = take(
+            &mut rest,
+            &mut errors,
+            "tools_policy",
+            |value| match value {
+                Value::Object(policy) => Ok(ToolsPolicy(policy.into_iter().collect())),
+                _ => Err(ArtifactError::ToolsPolicy),
+            },
+        );
+        let enabled = take(&mut rest, &mut errors, "enabled", |value| match value {
+            Value::Bool(true) => Ok(Enabled::Yes),
+            Value::Bool(false) => Ok(Enabled::No),
+            _ => Err(ArtifactError::CanonicalBoolean("enabled")),
+        });
+        let package = package_resources(&rest).unwrap_or_else(|problems| {
+            errors.extend(problems);
+            BTreeMap::new()
+        });
+        let rest = rest_frontmatter(rest)
+            .map_err(|problems| errors.extend(problems))
+            .ok();
+        let (Some(name), Some(rest), true) = (name, rest, errors.is_empty()) else {
+            return Err(errors);
+        };
+        Ok(Self {
+            canonical: Canonical {
+                name,
+                description,
+                model_tier,
+                tools,
+                tools_policy,
+                enabled,
+            },
+            // shortcut: only henia.resources.package parses here; profile compile (HRS-011) parses the other henia keys.
+            henia: HeniaTable {
+                model_invocation: ModelInvocation::Auto,
+                user_invocation: UserInvocation::Invocable,
+                variables: BTreeMap::new(),
+                slots: BTreeMap::new(),
+                provides: BTreeMap::new(),
+                resources: SkillResources {
+                    disclosure: None,
+                    package,
+                },
+                lint: LintOverrides::default(),
+                targets: BTreeMap::new(),
+            },
+            rest,
+        })
+    }
+}
+
+impl From<SkillFrontmatter> for wire::Frontmatter {
+    fn from(frontmatter: SkillFrontmatter) -> Self {
+        let SkillFrontmatter {
+            canonical, rest, ..
+        } = frontmatter;
+        let mut map: Self = serde_json::from_str(&rest.text)
+            .unwrap_or_else(|_| unreachable!("rest holds the JSON it was built from"));
+        map.insert("name".to_owned(), Value::String(canonical.name.0));
+        if let Some(description) = canonical.description {
+            map.insert("description".to_owned(), Value::String(description.0));
+        }
+        if let Some(tier) = canonical.model_tier {
+            map.insert("model_tier".to_owned(), Value::String(tier.0));
+        }
+        if let Some(tools) = canonical.tools {
+            let tools = tools
+                .iter()
+                .map(|tool| Value::String(tool.to_string()))
+                .collect();
+            map.insert("tools".to_owned(), Value::Array(tools));
+        }
+        if let Some(policy) = canonical.tools_policy {
+            map.insert(
+                "tools_policy".to_owned(),
+                Value::Object(policy.0.into_iter().collect()),
+            );
+        }
+        if let Some(enabled) = canonical.enabled {
+            map.insert("enabled".to_owned(), Value::Bool(enabled == Enabled::Yes));
+        }
+        map
+    }
+}
+
+/// Removes `key` from `rest` and parses its value, recording why it does not
+/// parse in `errors`.
+fn take<T>(
+    rest: &mut wire::Frontmatter,
+    errors: &mut Vec<ArtifactError>,
+    key: &str,
+    parse: impl FnOnce(Value) -> Result<T, ArtifactError>,
+) -> Option<T> {
+    parse(rest.remove(key)?)
+        .map_err(|error| errors.push(error))
+        .ok()
+}
+
+fn string(value: Value, key: &'static str) -> Result<String, ArtifactError> {
+    match value {
+        Value::String(text) => Ok(text),
+        _ => Err(ArtifactError::CanonicalString(key)),
+    }
+}
+
+fn tools(value: Value) -> Result<Vec<ToolName>, ArtifactError> {
+    let Value::Array(tools) = value else {
+        return Err(ArtifactError::ToolsList);
+    };
+    tools
+        .into_iter()
+        .map(|tool| match tool {
+            Value::String(tool) => tool.parse().map_err(|source| ArtifactError::Name {
+                key: "tools".to_owned(),
+                source,
+            }),
+            _ => Err(ArtifactError::ToolsStrings),
+        })
+        .collect()
+}
+
+/// `rest` as frontmatter whose text is its JSON, which YAML reads and which
+/// converts back without loss.
+fn rest_frontmatter(rest: wire::Frontmatter) -> Result<Frontmatter, Vec<ArtifactError>> {
+    let json = Value::Object(rest.into_iter().collect());
+    let parsed = Frontmatter::parse("frontmatter", &format!("---\n{json}\n---\n"));
+    match parsed.value {
+        Some(frontmatter) if parsed.problems.is_empty() => Ok(frontmatter),
+        _ => Err(parsed
+            .problems
+            .into_iter()
+            .map(|problem| ArtifactError::Frontmatter(problem.message))
+            .collect()),
+    }
+}
+
+/// `henia.resources.package`, keyed by the path in the skill.
+fn package_resources(
+    frontmatter: &wire::Frontmatter,
+) -> Result<BTreeMap<RelPath, PackageResource>, Vec<ArtifactError>> {
+    let Some(declared) = frontmatter
+        .get("henia")
+        .and_then(|henia| henia.get("resources"))
+        .and_then(|resources| resources.get("package"))
+    else {
+        return Ok(BTreeMap::new());
+    };
+    let Value::Object(table) = declared else {
+        return Err(vec![ArtifactError::PackageTable]);
+    };
+    let mut errors = Vec::new();
+    let mut package = BTreeMap::new();
+    for (at, source) in table {
+        match package_resource(at, source) {
+            Ok((path, resource)) => {
+                package.entry(path).or_insert(resource);
+            }
+            Err(error) => errors.push(error),
+        }
+    }
+    for (at, resource) in &package {
+        let text = at.as_str();
+        let outer = text
+            .match_indices('/')
+            .map(|(end, _)| &text[..end])
+            .find(|outer| {
+                outer.parse().is_ok_and(|outer: RelPath| {
+                    matches!(package.get(&outer), Some(PackageResource::Directory(_)))
+                })
+            });
+        if let Some(outer) = outer {
+            let inner = match resource {
+                PackageResource::Directory(_) => format!("{at}/"),
+                PackageResource::File(_) => at.to_string(),
+            };
+            errors.push(ArtifactError::PackageNested {
+                inner,
+                outer: outer.to_owned(),
+            });
+        }
+    }
+    if errors.is_empty() {
+        Ok(package)
+    } else {
+        Err(errors)
+    }
+}
+
+/// One `henia.resources.package` entry: a trailing slash on both sides maps
+/// a directory, on neither a file.
+fn package_resource(at: &str, source: &Value) -> Result<(RelPath, PackageResource), ArtifactError> {
+    let Value::String(source) = source else {
+        return Err(ArtifactError::PackageString(at.to_owned()));
+    };
+    let directory = at.ends_with('/');
+    if directory != source.ends_with('/') {
+        return Err(ArtifactError::PackageMix {
+            at: at.to_owned(),
+            package: source.clone(),
+        });
+    }
+    let relative = |text: &str| {
+        text.strip_suffix('/')
+            .unwrap_or(text)
+            .parse::<RelPath>()
+            .map_err(|_| ArtifactError::PackagePath(text.to_owned()))
+    };
+    let path = relative(at)?;
+    let source = relative(source)?;
+    if path.as_str().starts_with('.') || at == "SKILL.md" {
+        return Err(ArtifactError::PackageHolder(at.to_owned()));
+    }
+    let resource = if directory {
+        PackageResource::Directory(source)
+    } else {
+        PackageResource::File(source)
+    };
+    Ok((path, resource))
+}
+
+#[cfg(test)]
+mod tests;

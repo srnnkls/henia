@@ -36,20 +36,20 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 |---|---|---|---|---|---|---|
 | internal/artifact | TestArtifactFullName | ported | `artifact` | `artifact::tests::artifact_full_name` |  | open |
 | internal/artifact | TestArtifactNamespaceField | ported | `artifact` | `artifact::tests::artifact_namespace_field` |  | open |
-| internal/artifact | TestArtifactRender | ported | `artifact` | `artifact::tests::artifact_render` |  | open |
-| internal/artifact | TestArtifactRenderEmptyFrontmatter | ported | `artifact` | `artifact::tests::artifact_render_empty_frontmatter` |  | open |
-| internal/artifact | TestDiscoverArtifacts | ported | `artifact` | `artifact::tests::discover_artifacts` |  | open |
-| internal/artifact | TestDiscoverLinkedArtifactDirectory | ported | `artifact` | `artifact::tests::discover_linked_artifact_directory` |  | open |
-| internal/artifact | TestFilesAppliesFiltersToRoot | ported | `host` | `host::tests::files_applies_filters_to_root` |  | open |
-| internal/artifact | TestFilesSkipsDotAndToolingDirsBelowRoot | ported | `host` | `host::tests::files_skips_dot_and_tooling_dirs_below_root` |  | open |
-| internal/artifact | TestFilesSkipsGitIgnoredBelowRoot | ported | `host` | `host::tests::files_skips_git_ignored_below_root` |  | open |
+| internal/artifact | TestArtifactRender | ported | `build` | `build::tests::artifact_render` | render belongs to profile compile and build (domain.md) | open |
+| internal/artifact | TestArtifactRenderEmptyFrontmatter | ported | `build` | `build::tests::artifact_render_empty_frontmatter` | render belongs to profile compile and build (domain.md) | open |
+| internal/artifact | TestDiscoverArtifacts | ported | `artifact` | `artifact::tests::discover_artifacts` | AD-14: discovery is pure over `Host::tree`'s listing for builds (domain.md) | open |
+| internal/artifact | TestDiscoverLinkedArtifactDirectory | ported | `artifact` | `artifact::tests::discover_linked_artifact_directory` | AD-14: discovery is pure over `Host::tree`'s listing for builds (domain.md) | open |
+| internal/artifact | TestFilesAppliesFiltersToRoot | ported | `host` | `host::tests::files_applies_filters_to_root` | AD-14: the walk is `host::System::walk`; dir and file filters run in pure discovery over its listing (domain.md) | open |
+| internal/artifact | TestFilesSkipsDotAndToolingDirsBelowRoot | ported | `host` | `host::tests::files_skips_dot_and_tooling_dirs_below_root` | AD-14: the walk is `host::System::walk`; dir and file filters run in pure discovery over its listing (domain.md) | open |
+| internal/artifact | TestFilesSkipsGitIgnoredBelowRoot | ported | `host` | `host::tests::files_skips_git_ignored_below_root` | AD-14: the walk is `host::System::walk`; dir and file filters run in pure discovery over its listing (domain.md) | open |
 | internal/artifact | TestFrontmatterBoundaries | ported | `artifact` | `artifact::tests::frontmatter_boundaries` |  | open |
 | internal/artifact | TestMainFileName | ported | `artifact` | `artifact::tests::main_file_name` |  | open |
 | internal/artifact | TestPackageResources | ported | `artifact` | `artifact::tests::package_resources` |  | open |
 | internal/artifact | TestParseFrontmatter | ported | `artifact` | `artifact::tests::parse_frontmatter` |  | open |
 | internal/artifact | TestParseNoFrontmatter | ported | `artifact` | `artifact::tests::parse_no_frontmatter` |  | open |
 | internal/artifact | TestTypeFromPath | ported | `artifact` | `artifact::tests::type_from_path` |  | open |
-| internal/artifact | TestWalkRejectsSymlinkCycle | ported | `artifact` | `artifact::tests::walk_rejects_symlink_cycle` |  | open |
+| internal/artifact | TestWalkRejectsSymlinkCycle | ported | `host` | `host::tests::walk_rejects_symlink_cycle` | AD-14: the walk is `host::System::walk`; dir and file filters run in pure discovery over its listing (domain.md) | open |
 
 ## internal/build
 
@@ -181,7 +181,7 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/config | TestBuildOnlyConfigKeepsProfiles | ported | `config` | `config::tests::build_only_config_keeps_profiles` |  | open |
 | internal/config | TestConfigDataReplacesArraysAcrossLayers | ported | `config` | `config::tests::config_data_replaces_arrays_across_layers` |  | open |
 | internal/config | TestExplicitHarnessKeepsItsPreset | ported | `config` | `config::tests::explicit_harness_keeps_its_preset` |  | open |
-| internal/config | TestFindRejectsTwoProjectConfigs | ported | `config` | `config::tests::find_rejects_two_project_configs` |  | open |
+| internal/config | TestFindRejectsTwoProjectConfigs | ported | `host` | `host::tests::find_rejects_two_project_configs` | AD-14: finding henia.toml is a host effect | open |
 | internal/config | TestHarnessConfigErrors | ported | `config` | `config::tests::harness_config_errors` |  | open |
 | internal/config | TestHarnessTablesResolveStatusLineAgainstTheirFile | ported | `config` | `config::tests::harness_tables_resolve_status_line_against_their_file` |  | open |
 | internal/config | TestHarnessesRejectsUnknownKeys | ported | `config` | `config::tests::harnesses_rejects_unknown_keys` |  | open |
@@ -189,9 +189,9 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/config | TestLayeredConfigPreservesFalseAndMergesTables | ported | `config` | `config::tests::layered_config_preserves_false_and_merges_tables` |  | open |
 | internal/config | TestLinksResourcesLayersTheLocalFileOverThePackage | ported | `config` | `config::tests::links_resources_layers_the_local_file_over_the_package` |  | open |
 | internal/config | TestLoadConfig | ported | `config` | `config::tests::load_config` |  | open |
-| internal/config | TestLoadConfigMissing | ported | `config` | `config::tests::load_config_missing` |  | open |
+| internal/config | TestLoadConfigMissing | ported | `host` | `host::tests::load_config_missing` | AD-14: finding henia.toml is a host effect | open |
 | internal/config | TestLocalHarnessOverProjectWithoutHarness | ported | `config` | `config::tests::local_harness_over_project_without_harness` |  | open |
-| internal/config | TestPerTypeProfilesValidateAtLoad | ported | `config` | `config::tests::per_type_profiles_validate_at_load` |  | open |
+| internal/config | TestPerTypeProfilesValidateAtLoad | ported | `profile` | `profile::tests::per_type_profiles_validate_at_load` | HRS-011: harness tables parse to profiles in `profile::HarnessConfig::try_from` | open |
 | internal/config | TestPresetDirectivesSurviveACustomProfile | ported | `config` | `config::tests::preset_directives_survive_a_custom_profile` |  | open |
 | internal/config | TestProfileExtendedArraysKeepEveryLayersItemsOnce | ported | `config` | `config::tests::profile_extended_arrays_keep_every_layers_items_once` |  | open |
 | internal/config | TestRuleConfigRejectsUnknownKeys | ported | `config` | `config::tests::rule_config_rejects_unknown_keys` |  | open |

@@ -117,16 +117,18 @@ fn env() -> Environment {
 }
 
 fn merged(layers: &[Layer]) -> Config {
-    config::merge(layers, &env()).unwrap_or_else(|problems| {
-        panic!(
-            "layers merge: {:#?}",
-            problems.iter().map(ToString::to_string).collect::<Vec<_>>()
-        )
-    })
+    config::merge(layers, &env(), &henia::profile::Extensions::embedded()).unwrap_or_else(
+        |problems| {
+            panic!(
+                "layers merge: {:#?}",
+                problems.iter().map(ToString::to_string).collect::<Vec<_>>()
+            )
+        },
+    )
 }
 
 fn problems(layers: &[Layer]) -> Vec<Problem<ConfigError>> {
-    config::merge(layers, &env())
+    config::merge(layers, &env(), &henia::profile::Extensions::embedded())
         .err()
         .unwrap_or_else(|| panic!("the layers do not merge"))
 }

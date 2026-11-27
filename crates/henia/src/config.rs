@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 
-use satz::Origin;
+use satz::{Origin, Position};
 use serde_json::{Map, Value};
 
 use crate::library::SkillRef;
@@ -65,6 +65,9 @@ pub enum ConfigError {
     /// Merged tables whose values have the wrong types.
     #[error("henia.toml")]
     Malformed(#[source] Arc<serde_json::Error>),
+    /// A layer that is not TOML or whose values have the wrong types.
+    #[error("{0}")]
+    Toml(String),
 }
 
 fn join(keys: &[DottedPath]) -> String {
@@ -87,6 +90,55 @@ impl Layer {
     pub fn new(origin: LayerOrigin, table: wire::HeniaToml) -> Self {
         Self { origin, table }
     }
+
+    /// henia's embedded defaults: the harness presets.
+    #[must_use]
+    pub fn defaults() -> Self {
+        match Self::parse(LayerOrigin::Defaults, DEFAULTS) {
+            Ok(layer) => layer,
+            Err(_) => unreachable!("the embedded defaults parse"),
+        }
+    }
+
+    /// A layer from the TOML `text` read from `origin`.
+    ///
+    /// # Errors
+    ///
+    /// The TOML error, at its line and column.
+    pub fn parse(origin: LayerOrigin, text: &str) -> Result<Self, Vec<Problem<ConfigError>>> {
+        match toml::from_str(text) {
+            Ok(table) => Ok(Self::new(origin, table)),
+            Err(error) => {
+                let position = error.span().and_then(|span| position(text, span));
+                Err(vec![Problem::new(
+                    origin.origin().with_position(position),
+                    ConfigError::Toml(error.message().to_owned()),
+                )])
+            }
+        }
+    }
+}
+
+/// The embedded defaults henia.toml.
+const DEFAULTS: &str = include_str!("../defaults/henia.toml");
+
+/// The embedded henia skill, a minijinja template over the `skills` a
+/// harness lacks.
+pub const HENIA_SKILL: &str = include_str!("../defaults/henia/SKILL.md");
+
+/// The 1-based lines and column of the byte `span` of `text`.
+fn position(text: &str, span: std::ops::Range<usize>) -> Option<Position> {
+    let before = text.get(..span.start)?;
+    let line = |text: &str| u32::try_from(text.matches('\n').count() + 1).ok();
+    let first = line(before)?;
+    let last = line(text.get(..span.end)?)?;
+    let column = before
+        .rsplit_once('\n')
+        .map_or(before, |(_, column)| column)
+        .chars()
+        .count()
+        + 1;
+    Position::new(span, first..=last, u32::try_from(column).ok()?).ok()
 }
 
 /// Where a layer comes from.
@@ -165,7 +217,7 @@ pub struct Config {
     slots: BTreeMap<SlotName, SlotSettings>,
     #[expect(dead_code, reason = "read in HRS-016")]
     install: BTreeMap<HarnessName, InstallTarget>,
-    #[expect(dead_code, reason = "read in HRS-016")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "read in HRS-016"))]
     catalog_skill: CatalogSkill,
 }
 
@@ -211,6 +263,7 @@ impl Config {
 #[derive(Debug, Clone)]
 pub struct Harnesses {
     tables: BTreeMap<HarnessName, profile::wire::HarnessTable>,
+    user_files: BTreeMap<HarnessName, BTreeSet<String>>,
     selection: Selection,
 }
 
@@ -219,6 +272,12 @@ impl Harnesses {
     #[must_use]
     pub fn tables(&self) -> &BTreeMap<HarnessName, profile::wire::HarnessTable> {
         &self.tables
+    }
+
+    /// The `[harness.<name>.files]` keys only the user layer declares.
+    #[must_use]
+    pub fn user_files(&self) -> &BTreeMap<HarnessName, BTreeSet<String>> {
+        &self.user_files
     }
 
     /// Which harnesses a build renders.
@@ -433,16 +492,24 @@ impl Environment {
 /// Merges layers in order and parses the result: tables merge, arrays
 /// concatenate and scalars replace, except that `artifacts`,
 /// `harness.*.artifacts` and `harness.*.statusline` replace whole, `[shared]`
-/// and `harness.*.config` replace arrays, and a layer naming a semantic model
-/// drops the earlier layers' model. Paths resolve in their declaring layer,
+/// and `harness.*.config` replace arrays except at the profile's `extend`
+/// paths `extensions` gives the harness's profile, and a layer naming a
+/// semantic model drops the earlier layers' model. Paths resolve in their
+/// declaring layer,
 /// `~/` and `$VAR` through `env`; slot entries and semantic settings report
 /// the file that sets them.
 ///
 /// # Errors
 ///
 /// Every problem of every layer and of the merged table.
-pub fn merge(layers: &[Layer], env: &Environment) -> Result<Config, Vec<Problem<ConfigError>>> {
+pub fn merge(
+    layers: &[Layer],
+    env: &Environment,
+    extensions: &profile::Extensions,
+) -> Result<Config, Vec<Problem<ConfigError>>> {
+    let presets = preset_profiles();
     let mut problems = Vec::new();
+    let mut user_files: BTreeMap<HarnessName, BTreeSet<String>> = BTreeMap::new();
     let mut merged = Map::new();
     let mut named = BTreeSet::new();
     let mut set_by: BTreeMap<String, Origin> = BTreeMap::new();
@@ -466,6 +533,7 @@ pub fn merge(layers: &[Layer], env: &Environment) -> Result<Config, Vec<Problem<
         if layer.origin != LayerOrigin::Defaults {
             named.extend(layer.table.harness.iter().flat_map(BTreeMap::keys).cloned());
         }
+        track_user_files(layer, &mut user_files, &mut report);
         let table = resolve_paths(layer.table.clone(), layer.origin.root(), env);
         let mut value = match serde_json::to_value(table) {
             Ok(Value::Object(value)) => value,
@@ -511,18 +579,12 @@ pub fn merge(layers: &[Layer], env: &Environment) -> Result<Config, Vec<Problem<
         for key in value.keys() {
             set_by.insert(key.clone(), origin.clone());
         }
-        merge_layer(&mut merged, value);
+        merge_layer(&mut merged, value, &|harness, table| {
+            extend_paths(extensions, &presets, harness, table)
+        });
     }
-    if !named.is_empty()
-        && let Some(Value::Object(harnesses)) = merged.get_mut("harness")
-    {
-        harnesses.retain(|name, _| named.contains(name));
-    }
-    let selection = if named.is_empty() {
-        Selection::AllPresets
-    } else {
-        Selection::Named
-    };
+    user_files.retain(|_, files| !files.is_empty());
+    let selection = select(&mut merged, &named);
     let origin_of = |key: &str| set_by.get(key).cloned().unwrap_or_else(|| last.clone());
     let table: wire::HeniaToml = match serde_json::from_value(Value::Object(merged)) {
         Ok(table) => table,
@@ -534,7 +596,12 @@ pub fn merge(layers: &[Layer], env: &Environment) -> Result<Config, Vec<Problem<
             return Err(problems);
         }
     };
-    let config = parse(table, selection, slots, &origin_of, &mut problems);
+    let harnesses = Harnesses {
+        tables: BTreeMap::new(),
+        user_files,
+        selection,
+    };
+    let config = parse(table, harnesses, slots, &origin_of, &mut problems);
     if problems.is_empty() {
         Ok(config)
     } else {
@@ -544,7 +611,7 @@ pub fn merge(layers: &[Layer], env: &Environment) -> Result<Config, Vec<Problem<
 
 fn parse(
     table: wire::HeniaToml,
-    selection: Selection,
+    harnesses: Harnesses,
     slots: BTreeMap<SlotName, SlotSettings>,
     origin_of: &dyn Fn(&str) -> Origin,
     problems: &mut Vec<Problem<ConfigError>>,
@@ -586,10 +653,18 @@ fn parse(
         });
     let lint = LintSettings::new(lint_table, semantic);
     let install = parse_install(table.install.unwrap_or_default(), &mut report);
-    let tables = parse_harnesses(table.harness.unwrap_or_default(), &mut report);
+    let tables = table
+        .harness
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(harness, table)| Some((harness.parse().ok()?, table)))
+        .collect();
     Config {
         artifacts,
-        harnesses: Harnesses { tables, selection },
+        harnesses: Harnesses {
+            tables,
+            ..harnesses
+        },
         shared: SharedTable(table.shared.unwrap_or_default()),
         build,
         lint,
@@ -635,26 +710,38 @@ fn parse_install(
     install
 }
 
-fn parse_harnesses(
-    tables: BTreeMap<String, profile::wire::HarnessTable>,
-    report: &mut impl FnMut(&str, ConfigError),
-) -> BTreeMap<HarnessName, profile::wire::HarnessTable> {
-    let mut named = BTreeMap::new();
-    for (harness, table) in tables {
-        match harness.parse::<HarnessName>() {
-            Ok(name) => {
-                named.insert(name, table);
-            }
-            Err(source) => report(
-                "harness",
-                ConfigError::Name {
+/// Parses a layer's harness names, reporting those that do not parse, and
+/// tracks the `[harness.X.files]` keys only user layers declare: a user layer
+/// adds its keys, a later layer redeclaring one removes it.
+fn track_user_files(
+    layer: &Layer,
+    user_files: &mut BTreeMap<HarnessName, BTreeSet<String>>,
+    report: &mut impl FnMut(ConfigError),
+) {
+    let user = matches!(
+        layer.origin,
+        LayerOrigin::User(_) | LayerOrigin::Local(LocalOf::User(_))
+    );
+    for (harness, table) in layer.table.harness.iter().flatten() {
+        let name = match harness.parse::<HarnessName>() {
+            Ok(name) => name,
+            Err(source) => {
+                report(ConfigError::Name {
                     key: format!("harness.{harness}"),
                     source,
-                },
-            ),
+                });
+                continue;
+            }
+        };
+        let files = table.files.iter().flat_map(BTreeMap::keys);
+        if user {
+            user_files.entry(name).or_default().extend(files.cloned());
+        } else if let Some(owned) = user_files.get_mut(&name) {
+            files.for_each(|file| {
+                owned.remove(file);
+            });
         }
     }
-    named
 }
 
 fn parse_slot(slot: &str, options: &Value) -> Result<(SlotName, SlotSettings), Vec<ConfigError>> {
@@ -941,8 +1028,16 @@ fn names_model(layer: &Map<String, Value>) -> bool {
         })
 }
 
+/// The config paths of a harness, given its merged table, whose arrays
+/// later layers extend.
+type Extender<'a> = dyn Fn(&str, &Map<String, Value>) -> &'a [DottedPath] + 'a;
+
 /// Merges a later layer into the merged tables.
-fn merge_layer(merged: &mut Map<String, Value>, mut layer: Map<String, Value>) {
+fn merge_layer(
+    merged: &mut Map<String, Value>,
+    mut layer: Map<String, Value>,
+    extend: &Extender<'_>,
+) {
     let artifacts = layer.remove("artifacts");
     let shared = layer.remove("shared");
     let mut harness_overrides = BTreeMap::new();
@@ -973,19 +1068,121 @@ fn merge_layer(merged: &mut Map<String, Value>, mut layer: Map<String, Value>) {
             continue;
         };
         let target = harnesses
-            .entry(name)
+            .entry(name.clone())
             .or_insert_with(|| Value::Object(Map::new()));
         let Value::Object(target) = target else {
             continue;
         };
         for (key, value) in overrides {
             if key == "config" {
-                merge_value(target, key, value, false);
+                merge_config(target, extend(&name, target), value);
             } else {
                 target.insert(key.to_owned(), value);
             }
         }
     }
+}
+
+/// Merges a later layer's `config` into a harness table: arrays replace,
+/// except at the `extend` paths, where they keep the earlier items and add
+/// the later ones not among them.
+fn merge_config(harness: &mut Map<String, Value>, extend: &[DottedPath], config: Value) {
+    let before = harness.get("config").and_then(Value::as_object).cloned();
+    let later = config.as_object().cloned();
+    merge_value(harness, "config", config, false);
+    if let Some(Value::Object(merged)) = harness.get_mut("config") {
+        for path in extend {
+            let path: Vec<&str> = path.as_str().split('.').collect();
+            extend_arrays(merged, before.as_ref(), later.as_ref(), &path);
+        }
+    }
+}
+
+/// Sets the array at `path` of `merged`, or each array of the table there,
+/// to the `left` items followed by the `right` items not among them.
+fn extend_arrays(
+    merged: &mut Map<String, Value>,
+    left: Option<&Map<String, Value>>,
+    right: Option<&Map<String, Value>>,
+    path: &[&str],
+) {
+    let Some((key, parents)) = path.split_last() else {
+        return;
+    };
+    let (mut merged, mut left, mut right) = (Some(merged), left, right);
+    for parent in parents {
+        merged = merged
+            .and_then(|table| table.get_mut(*parent))
+            .and_then(Value::as_object_mut);
+        left = left
+            .and_then(|table| table.get(*parent))
+            .and_then(Value::as_object);
+        right = right
+            .and_then(|table| table.get(*parent))
+            .and_then(Value::as_object);
+    }
+    let Some(merged) = merged else { return };
+    match (
+        left.and_then(|table| table.get(*key)),
+        right.and_then(|table| table.get(*key)),
+    ) {
+        (Some(Value::Object(left)), Some(Value::Object(right))) => {
+            if let Some(Value::Object(table)) = merged.get_mut(*key) {
+                for name in right.keys() {
+                    extend_arrays(table, Some(left), Some(right), &[name]);
+                }
+            }
+        }
+        (Some(Value::Array(left)), Some(Value::Array(right))) => {
+            let mut items = left.clone();
+            for item in right {
+                if !items.contains(item) {
+                    items.push(item.clone());
+                }
+            }
+            merged.insert((*key).to_owned(), Value::Array(items));
+        }
+        _ => {}
+    }
+}
+
+/// Keeps only the `named` harnesses of `merged`, when a layer names any.
+fn select(merged: &mut Map<String, Value>, named: &BTreeSet<String>) -> Selection {
+    if named.is_empty() {
+        return Selection::AllPresets;
+    }
+    if let Some(Value::Object(harnesses)) = merged.get_mut("harness") {
+        harnesses.retain(|name, _| named.contains(name));
+    }
+    Selection::Named
+}
+
+/// The profile the embedded defaults give each harness.
+fn preset_profiles() -> BTreeMap<String, String> {
+    Layer::defaults()
+        .table
+        .harness
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(harness, table)| Some((harness, table.profile?)))
+        .collect()
+}
+
+/// The paths `extensions` gives the profile `table` names, or else the
+/// profile of the harness's preset.
+fn extend_paths<'a>(
+    extensions: &'a profile::Extensions,
+    presets: &BTreeMap<String, String>,
+    harness: &str,
+    table: &Map<String, Value>,
+) -> &'a [DottedPath] {
+    table
+        .get("profile")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .or_else(|| presets.get(harness).map(String::as_str))
+        .and_then(|name| name.parse().ok())
+        .map_or(&[], |name| extensions.paths(&name))
 }
 
 fn merge_value(table: &mut Map<String, Value>, key: &str, value: Value, concat: bool) {
@@ -1095,3 +1292,6 @@ pub fn runtime(sources: RuntimeSources) -> RuntimeSettings {
         },
     }
 }
+
+#[cfg(test)]
+mod tests;
