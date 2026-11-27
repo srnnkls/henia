@@ -13,6 +13,8 @@ name = "henia"
 path = "src/main.rs"
 
 [dependencies]
+clap.workspace = true
+clap_complete.workspace = true
 henia = { path = "../henia", version = "0.1.0" }
 
 [lints]

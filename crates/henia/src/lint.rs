@@ -119,6 +119,14 @@ pub struct Finding {
     notes: Vec<Note>,
 }
 
+impl Finding {
+    /// How the finding counts toward failing lint.
+    #[must_use]
+    pub fn severity(&self) -> Severity {
+        self.severity
+    }
+}
+
 /// A note on a finding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note(String);
