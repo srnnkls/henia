@@ -409,7 +409,12 @@ name = "henia"
 version = "0.1.0"
 dependencies = [
  "meros",
+ "regex",
  "satz",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

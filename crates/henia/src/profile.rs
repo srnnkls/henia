@@ -1,0 +1,410 @@
+//! Harness profiles and harness configuration.
+
+pub mod wire;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde_json::Value;
+
+use crate::artifact::{Artifact, SupportFile};
+use crate::build::{DocumentOutcome, RenderContext};
+use crate::config::ArtifactKinds;
+use crate::name::{
+    ArtifactName, CommandLine, DottedPath, FieldName, FileMode, FileName, HarnessName, NonEmpty,
+    ProfileName, RelPath, SkillName, ToolName, VarName,
+};
+use crate::reference::RefKindTag;
+use crate::template::Template;
+
+/// Why a harness table or profile does not parse.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProfileError {}
+
+/// A harness as henia renders for it.
+#[derive(Debug, Clone)]
+#[expect(dead_code, reason = "read in HRS-011")]
+pub struct HarnessConfig {
+    name: HarnessName,
+    profiling: Profiling,
+    strictness: Strictness,
+    directives: DirectiveFormat,
+    artifacts: ArtifactKinds,
+    skills: SkillTarget,
+    agents: ArtifactTarget,
+    commands: ArtifactTarget,
+    frontmatter: FrontmatterMapping,
+    variables: BTreeMap<VarName, String>,
+    tools: BTreeMap<ToolName, String>,
+    references: BTreeMap<RefKindTag, Template>,
+    files: BTreeMap<RelPath, SupportFile>,
+}
+
+impl TryFrom<(HarnessName, wire::HarnessTable)> for HarnessConfig {
+    type Error = Vec<ProfileError>;
+
+    #[expect(clippy::todo, reason = "ported in HRS-011")]
+    fn try_from(
+        (name, table): (HarnessName, wire::HarnessTable),
+    ) -> Result<Self, Vec<ProfileError>> {
+        let _ = (name, table);
+        todo!()
+    }
+}
+
+/// `[harness.X.frontmatter]`: key renames and value maps.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FrontmatterMapping {
+    rename: BTreeMap<FieldName, FieldName>,
+    values: BTreeMap<FieldName, BTreeMap<String, String>>,
+}
+
+/// Whether a harness renders through a profile.
+#[derive(Debug, Clone)]
+pub enum Profiling {
+    /// Through a profile.
+    Profiled {
+        /// The profile.
+        profile: Box<HarnessProfile>,
+        /// `[harness.X.config]`.
+        config: NativeConfig,
+        /// `[harness.X.default_config]`.
+        default_config: DefaultConfig,
+        /// The status line.
+        statusline: Option<Statusline>,
+    },
+    /// Without a profile; config and status line need one.
+    Unprofiled,
+}
+
+/// Native config by profile config file.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NativeConfig(BTreeMap<FileName, Value>);
+
+/// Defaults for keys a merged config file lacks.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DefaultConfig(BTreeMap<FileName, Value>);
+
+/// Whether frontmatter problems fail the build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Strictness {
+    /// They warn.
+    Warn,
+    /// They fail.
+    Fail,
+}
+
+/// How directives render.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectiveFormat {
+    /// As XML tags.
+    Xml,
+    /// As Markdown; `md` parses to this.
+    Markdown,
+    /// As written.
+    Keep,
+}
+
+/// How a harness takes skills.
+#[derive(Debug, Clone)]
+pub enum SkillTarget {
+    /// Through a skill profile, in the nested layout.
+    Profiled {
+        /// The profile.
+        profile: ArtifactProfile,
+        /// Static, dynamic or hybrid per skill.
+        modes: SkillModes,
+        /// Whether the catalog renders.
+        catalog: Catalog,
+    },
+    /// Without a profile.
+    Unprofiled {
+        /// The output layout.
+        layout: Layout,
+        /// Static, dynamic or hybrid per skill.
+        modes: SkillModes,
+        /// Whether the catalog renders.
+        catalog: Catalog,
+    },
+}
+
+/// How a harness takes commands or agents.
+#[derive(Debug, Clone)]
+#[expect(dead_code, reason = "read in HRS-011")]
+pub struct ArtifactTarget {
+    layout: Layout,
+    modes: ArtifactModes,
+    profile: Option<ArtifactProfile>,
+}
+
+/// The output layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    /// `<name>.md`.
+    Flat,
+    /// `<name>/<MAIN>.md`.
+    Nested,
+}
+
+/// Skill modes: a default and the listed exceptions, one mode per name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillModes {
+    default: SkillMode,
+    listed: BTreeMap<SkillName, SkillMode>,
+}
+
+/// How a skill reaches a harness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillMode {
+    /// Built in full.
+    Static,
+    /// Served by `henia show`.
+    Dynamic,
+    /// Built with a head that `henia show` completes.
+    Hybrid,
+}
+
+/// Command or agent modes: a default and the listed exceptions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactModes {
+    default: ArtifactMode,
+    listed: BTreeMap<ArtifactName, ArtifactMode>,
+}
+
+/// How a command or agent reaches a harness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtifactMode {
+    /// Built in full.
+    Static,
+    /// Served by `henia show`.
+    Dynamic,
+}
+
+/// Whether the skill catalog renders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Catalog {
+    /// It renders.
+    Generate,
+    /// It does not.
+    Skip,
+}
+
+/// A harness status line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Statusline {
+    source: StatuslineSource,
+    padding: Option<u32>,
+    refresh_interval: Option<u32>,
+    hide_vim_mode: Option<bool>,
+}
+
+/// What a status line runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatuslineSource {
+    /// A command line.
+    Command(CommandLine),
+    /// An inline script.
+    Script(String),
+    /// A script file.
+    File(PathBuf),
+}
+
+/// The built-in commands and agents a profile names.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Builtins {
+    commands: Vec<String>,
+    agents: Vec<String>,
+}
+
+/// The invocation controls a harness maps.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Controls {
+    auto_invoke: bool,
+    user_invocable: bool,
+}
+
+/// A merged harness profile.
+#[derive(Debug, Clone)]
+#[expect(dead_code, reason = "read in HRS-011")]
+pub struct HarnessProfile {
+    name: ProfileName,
+    directives: DirectiveFormat,
+    builtin: Builtins,
+    skill: Option<ArtifactProfile>,
+    agent: AgentProfile,
+    config_files: BTreeMap<FileId, ConfigFile>,
+}
+
+/// How a profile maps agents; `[command]` is reserved.
+#[derive(Debug, Clone)]
+pub enum AgentProfile {
+    /// Its own `[agent]` section.
+    Own(ArtifactProfile),
+    /// The `[skill]` section.
+    SkillProfile,
+    /// Agents are not mapped.
+    Unmapped,
+}
+
+/// How an artifact's metadata maps to a harness.
+#[derive(Debug, Clone)]
+#[expect(dead_code, reason = "read in HRS-011")]
+pub struct ArtifactProfile {
+    fields: NonEmpty<FieldName>,
+    consume: Vec<FieldName>,
+    controls: Controls,
+    aliases: Vec<(FieldName, FieldName)>,
+    computed: BTreeMap<FieldName, ProfileValue>,
+    sidecars: BTreeMap<FileName, Sidecar>,
+    preloads: PreloadSupport,
+}
+
+/// A file an artifact profile emits beside the artifact.
+#[derive(Debug, Clone)]
+#[expect(dead_code, reason = "read in HRS-011")]
+pub struct Sidecar {
+    path: NamePattern,
+    format: StructuredFormat,
+    value: ProfileValue,
+}
+
+/// A relative path with `{name}` placeholders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamePattern(String);
+
+/// What computes a value: the profile's embedded Rust or a template.
+#[derive(Debug, Clone)]
+pub enum ProfileValue {
+    /// Typed Rust of an embedded profile; `Err` is `require`'s message.
+    Embedded(fn(&ComputeInput) -> Result<Option<Value>, String>),
+    /// A template of a user or project profile layer.
+    Expression(Template),
+}
+
+/// What a computed value reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComputeInput {
+    input: Value,
+    settings: Value,
+    native: Value,
+    ctx: Value,
+}
+
+/// Whether a harness runs `!` preloads itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreloadSupport {
+    /// It runs them.
+    Native,
+    /// henia projects their output.
+    Projected,
+}
+
+/// A profile config file id.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FileId {
+    /// `main`, which receives native keys that name no other file.
+    Main,
+    /// Another file.
+    Named(FileName),
+}
+
+/// A JSON Schema URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaUrl(String);
+
+/// A harness config file a profile writes.
+#[derive(Debug, Clone)]
+#[expect(dead_code, reason = "read in HRS-011")]
+pub struct ConfigFile {
+    path: RelPath,
+    root: ConfigRoot,
+    schema: Option<SchemaUrl>,
+    mode: FileMode,
+    value: Option<ProfileValue>,
+    arrays: Arrays,
+    extend: Vec<DottedPath>,
+    content: ConfigContent,
+}
+
+/// The directory a config file's path is relative to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigRoot {
+    /// The harness directory.
+    Harness,
+    /// The project root.
+    Project,
+    /// The home directory.
+    Home,
+}
+
+/// Whether install owns a config file whole or by units.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConfigContent {
+    /// The whole file.
+    Whole {
+        /// The file format.
+        format: FileFormat,
+    },
+    /// Units inside a structured file.
+    Merged {
+        /// The file format.
+        format: StructuredFormat,
+        /// The paths whose members are units, with their identity.
+        entries: BTreeMap<DottedPath, EntryIdentity>,
+    },
+}
+
+/// A config file format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileFormat {
+    /// JSON.
+    Json,
+    /// TOML.
+    Toml,
+    /// YAML.
+    Yaml,
+    /// Plain text.
+    Text,
+}
+
+/// A format meros can merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StructuredFormat {
+    /// JSON.
+    Json,
+    /// TOML.
+    Toml,
+    /// YAML.
+    Yaml,
+}
+
+/// How later layers' arrays combine with earlier ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrays {
+    /// Later arrays replace earlier ones.
+    Replace,
+    /// Later arrays append.
+    Concat,
+}
+
+/// How the members of an entries path are told apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryIdentity {
+    /// By the shape of the value.
+    ByShape,
+    /// By a field of each member.
+    Keyed(FieldName),
+}
+
+/// Renders an artifact for a harness.
+#[must_use]
+#[expect(clippy::todo, reason = "ported in HRS-012")]
+pub fn project(
+    artifact: &Artifact,
+    harness: &HarnessConfig,
+    context: RenderContext,
+) -> DocumentOutcome {
+    let _ = (artifact, harness, context);
+    todo!()
+}
