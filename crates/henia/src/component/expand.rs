@@ -1,0 +1,778 @@
+//! Expands the component calls of documents to a fixpoint, following
+//! includes across documents.
+
+use std::collections::BTreeMap;
+
+use satz::markdown::{Call, Document, Item, Markdown};
+use satz::{Frontend as _, Origin, Position};
+use serde_json::Value;
+
+use super::{
+    AttrName, AttrValue, BodySpec, Builtin, DeclOrigin, Declaration, Diagnostic, DiagnosticId,
+    Expansion, Form, by_name, directive_name, dissolve, sort, validate,
+};
+use crate::library::SkillId;
+use crate::name::{Anchor, HarnessName, NonEmpty, VarName};
+use crate::reference::DocAddress;
+use crate::template::{self, Binding, Rendered, Scope, Site};
+
+/// A document to expand with the components and values of its skill's
+/// package.
+#[derive(Clone)]
+pub struct Unit {
+    /// The skill the document belongs to.
+    pub skill: SkillId,
+    /// The parsed body.
+    pub document: Document,
+    /// The components in effect for its package.
+    pub declarations: Vec<Declaration>,
+    /// The values its templates read.
+    pub scope: Scope,
+}
+
+/// The harness expanded for and every harness's variables.
+#[derive(Debug, Clone)]
+pub struct Targets {
+    /// The harness.
+    pub target: HarnessName,
+    /// Each harness's variables.
+    pub harnesses: BTreeMap<HarnessName, BTreeMap<VarName, String>>,
+}
+
+/// Resolves the document an `include{ref}` names.
+pub trait Includes {
+    /// The skill and section `target` names from the skill `from`.
+    ///
+    /// # Errors
+    ///
+    /// Why `target` names no document.
+    fn resolve(
+        &self,
+        from: &SkillId,
+        target: &DocAddress,
+    ) -> Result<(SkillId, Option<Anchor>), String>;
+}
+
+/// Expands every unit for `targets`: a unit an include names expands first,
+/// with its own components and values.
+#[must_use]
+pub fn expand(
+    units: &[Unit],
+    targets: &Targets,
+    includes: &impl Includes,
+) -> Vec<(SkillId, Expansion)> {
+    let mut graph = Graph {
+        units,
+        targets,
+        includes,
+        states: units.iter().map(|_| State::Pending).collect(),
+        trail: Vec::new(),
+    };
+    for at in 0..units.len() {
+        graph.expand(at);
+    }
+    graph
+        .states
+        .into_iter()
+        .zip(units)
+        .map(|(state, unit)| {
+            let expansion = match state {
+                State::Done(document, diagnostics) => match NonEmpty::new(diagnostics) {
+                    Some(diagnostics) => Expansion::Diagnostics(diagnostics),
+                    None => Expansion::Expanded(document),
+                },
+                State::Pending | State::Expanding => Expansion::Expanded(unit.document.clone()),
+            };
+            (unit.skill.clone(), expansion)
+        })
+        .collect()
+}
+
+enum State {
+    Pending,
+    Expanding,
+    Done(Document, Vec<Diagnostic>),
+}
+
+struct Graph<'a, I> {
+    units: &'a [Unit],
+    targets: &'a Targets,
+    includes: &'a I,
+    states: Vec<State>,
+    /// The units expanding through an include, with their include call.
+    trail: Vec<(usize, Origin)>,
+}
+
+impl<I: Includes> Graph<'_, I> {
+    fn expand(&mut self, at: usize) {
+        if !matches!(self.states[at], State::Pending) {
+            return;
+        }
+        self.states[at] = State::Expanding;
+        let units = self.units;
+        let unit = &units[at];
+        let mut expander = Expander {
+            graph: self,
+            unit: at,
+            table: by_name(&unit.declarations),
+            diagnostics: Vec::new(),
+        };
+        let mut document = unit.document.clone();
+        document.children = expander.items(std::mem::take(&mut document.children), None);
+        let mut diagnostics = expander.diagnostics;
+        sort(&mut diagnostics);
+        self.states[at] = State::Done(document, diagnostics);
+    }
+}
+
+struct Expander<'g, 'a, I> {
+    graph: &'g mut Graph<'a, I>,
+    unit: usize,
+    table: BTreeMap<&'a str, &'a Declaration>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl<I: Includes> Expander<'_, '_, I> {
+    /// Expands `items`; `body` is what `::body` places in a template's output.
+    fn items(&mut self, items: Vec<Item>, body: Option<&[Item]>) -> Vec<Item> {
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            out.extend(self.item(item, body));
+        }
+        out
+    }
+
+    fn item(&mut self, mut item: Item, body: Option<&[Item]>) -> Vec<Item> {
+        if item.kind != "directive" {
+            item.children = self.items(std::mem::take(&mut item.children), body);
+            return vec![item];
+        }
+        let name = directive_name(&item).to_owned();
+        if let (Some(body), "body", Form::Leaf) = (body, name.as_str(), Form::of(&item)) {
+            return item.replace(body.iter().cloned());
+        }
+        let Some(&declaration) = self.table.get(name.as_str()) else {
+            self.report(
+                DiagnosticId::UnknownComponent,
+                &item,
+                format!("unknown component {name}"),
+            );
+            return self.keep(item, body);
+        };
+        match declaration.origin {
+            DeclOrigin::Builtin(Builtin::When | Builtin::Unless) => {
+                return self.condition(item, declaration, body);
+            }
+            DeclOrigin::Builtin(Builtin::Include) => return self.include(item, declaration, body),
+            _ => {}
+        }
+        if !declaration.expands() {
+            let kept = self.keep(item, body);
+            for item in &kept {
+                self.validate(item, declaration);
+            }
+            return kept;
+        }
+        self.call(item, declaration, body)
+    }
+
+    /// `item` as written, its children expanded unless they are text.
+    fn keep(&mut self, mut item: Item, body: Option<&[Item]>) -> Vec<Item> {
+        let text = self
+            .table
+            .get(directive_name(&item))
+            .is_some_and(|declaration| matches!(declaration.body, BodySpec::Text { .. }));
+        if !text {
+            item.children = self.items(std::mem::take(&mut item.children), body);
+        }
+        vec![item]
+    }
+
+    /// Renders a call of a component with a template, its body expanded
+    /// first.
+    fn call(
+        &mut self,
+        mut item: Item,
+        declaration: &Declaration,
+        body: Option<&[Item]>,
+    ) -> Vec<Item> {
+        let form = Form::of(&item);
+        let grafted = match declaration.body {
+            BodySpec::Text { .. } => Vec::new(),
+            BodySpec::Markdown { .. } if form != Form::Container => {
+                if item.text.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    let label = label_items(&item, form);
+                    self.items(label, body)
+                }
+            }
+            BodySpec::Markdown { .. } => {
+                item.children = self.items(std::mem::take(&mut item.children), body);
+                item.children.clone()
+            }
+            BodySpec::None => {
+                item.children = self.items(std::mem::take(&mut item.children), body);
+                Vec::new()
+            }
+        };
+        let Some(values) = self.validate(&item, declaration) else {
+            return vec![item];
+        };
+        let text = matches!(declaration.body, BodySpec::Text { .. }).then(|| content(&item, form));
+        let Some(output) = self.output(&item, declaration, &values, text, &grafted) else {
+            return vec![item];
+        };
+        if let DeclOrigin::OverriddenHead(_) = declaration.origin {
+            item.children = output;
+            return vec![item];
+        }
+        let inline = match output.as_slice() {
+            [] => true,
+            [only] => only.kind == "paragraph",
+            _ => false,
+        };
+        if form == Form::Text && !inline {
+            self.report(
+                DiagnosticId::WrongForm,
+                &item,
+                format!(
+                    "text component {} must produce inline Markdown",
+                    declaration.name
+                ),
+            );
+            if let Some(last) = output.last() {
+                self.note(&last.origin);
+            }
+            return vec![item];
+        }
+        item.replace(output)
+    }
+
+    /// The template output of `call` with its `::body` replaced by
+    /// `grafted`, stamped with the call and expanded.
+    fn output(
+        &mut self,
+        call: &Item,
+        declaration: &Declaration,
+        values: &BTreeMap<AttrName, AttrValue>,
+        text: Option<String>,
+        grafted: &[Item],
+    ) -> Option<Vec<Item>> {
+        let file = declaration.origin.path()?.to_string_lossy().into_owned();
+        let name = &declaration.name;
+        if call
+            .expansion
+            .iter()
+            .any(|step| step.definition.file() == file)
+        {
+            self.report(
+                DiagnosticId::ComponentCycle,
+                call,
+                format!("component {name} reaches its own call again"),
+            );
+            return None;
+        }
+        let scope = self.scope(values, text);
+        let rendered =
+            match template::render(&declaration.template, &scope, Site::Component(name.clone())) {
+                Rendered::Text(text) => text,
+                Rendered::Undefined { names, .. } => {
+                    let names: Vec<&str> = names.iter().map(VarName::as_str).collect();
+                    self.report(
+                        DiagnosticId::InvalidTemplate,
+                        call,
+                        format!("component {name}: {} is undefined", names.join(", ")),
+                    );
+                    return None;
+                }
+                Rendered::Failed { message, .. } => {
+                    self.report(
+                        DiagnosticId::InvalidTemplate,
+                        call,
+                        format!("component {name}: {message}"),
+                    );
+                    return None;
+                }
+            };
+        let parsed = Document::parse(&file, &rendered);
+        if !parsed.problems.is_empty() {
+            let problems: Vec<String> = parsed.problems.iter().map(ToString::to_string).collect();
+            self.report(
+                DiagnosticId::InvalidMarkup,
+                call,
+                format!("component {name} output: {}", problems.join("; ")),
+            );
+            return None;
+        }
+        let mut items = parsed.value.children;
+        stamp(&mut items, &file, declaration.offset, call);
+        let first_line = || {
+            let line = declaration.offset + 1;
+            Origin::new(file.as_str(), Position::new(0..0, line..=line, 1).ok())
+        };
+        let grafts = body_calls(&items);
+        let head = matches!(declaration.origin, DeclOrigin::OverriddenHead(_));
+        let placed = grafts > 0
+            || head
+            || grafted.is_empty()
+            || !matches!(declaration.body, BodySpec::Markdown { .. });
+        if grafts > 1 || !placed {
+            let message = if grafts > 1 {
+                format!("component {name} places ::body {grafts} times")
+            } else {
+                format!("component {name} does not place its body with ::body")
+            };
+            self.report(DiagnosticId::InvalidBody, call, message);
+            if let Ok(origin) = first_line() {
+                self.note(&origin);
+            }
+            return None;
+        }
+        Some(self.items(items, Some(grafted)))
+    }
+
+    /// What a template reads: harness variables, the unit's values, the
+    /// call's attributes and a text body.
+    fn scope(&self, values: &BTreeMap<AttrName, AttrValue>, text: Option<String>) -> Scope {
+        let targets = self.graph.targets;
+        let absent = targets
+            .harnesses
+            .values()
+            .flat_map(BTreeMap::keys)
+            .map(|name| (name.clone(), Binding::Absent));
+        let current = targets
+            .harnesses
+            .get(&targets.target)
+            .into_iter()
+            .flatten()
+            .map(|(name, value)| (name.clone(), Binding::Value(Value::String(value.clone()))));
+        let attributes = values
+            .iter()
+            .filter_map(|(name, value)| Some((name.0.parse().ok()?, Binding::Value(value.data()))));
+        let body =
+            text.and_then(|text| Some(("body".parse().ok()?, Binding::Value(Value::String(text)))));
+        absent
+            .chain(current)
+            .chain(self.graph.units[self.unit].scope.clone())
+            .chain(attributes)
+            .chain(body)
+            .collect()
+    }
+
+    /// The call's values when it is valid against `declaration`.
+    fn validate(
+        &mut self,
+        item: &Item,
+        declaration: &Declaration,
+    ) -> Option<BTreeMap<AttrName, AttrValue>> {
+        let before = self.diagnostics.len();
+        let values = validate::call(item, declaration, &mut |id, item, message| {
+            self.report(id, item, message);
+        });
+        (self.diagnostics.len() == before).then_some(values)
+    }
+
+    /// `when` keeps its body where its condition holds, `unless` where it
+    /// does not.
+    fn condition(
+        &mut self,
+        mut item: Item,
+        declaration: &Declaration,
+        body: Option<&[Item]>,
+    ) -> Vec<Item> {
+        let valid = self.validate(&item, declaration).is_some();
+        let holds = self.holds(&item);
+        let (true, Some(holds)) = (valid, holds) else {
+            return self.keep(item, body);
+        };
+        if holds != matches!(declaration.origin, DeclOrigin::Builtin(Builtin::When)) {
+            return Vec::new();
+        }
+        let children = self.items(std::mem::take(&mut item.children), body);
+        item.replace(children)
+    }
+
+    /// Whether the condition of `item` holds for the target; none when it
+    /// names an unknown target or variable.
+    fn holds(&mut self, item: &Item) -> Option<bool> {
+        let targets = self.graph.targets;
+        let (mut holds, mut known) = (true, true);
+        for (key, raw) in &item.attrs {
+            match key.as_str() {
+                "name" => {}
+                "target" => {
+                    let mut listed = false;
+                    for target in raw.split_whitespace() {
+                        let harness = target
+                            .parse::<HarnessName>()
+                            .ok()
+                            .filter(|harness| targets.harnesses.contains_key(harness));
+                        if let Some(harness) = harness {
+                            listed = listed || harness == targets.target;
+                            continue;
+                        }
+                        let names: Vec<&str> =
+                            targets.harnesses.keys().map(HarnessName::as_str).collect();
+                        self.report(
+                            DiagnosticId::UnknownTarget,
+                            item,
+                            format!("unknown target {target}; want one of {}", names.join(", ")),
+                        );
+                        known = false;
+                    }
+                    holds = holds && listed;
+                }
+                _ => {
+                    let variable = key.parse::<VarName>().ok().filter(|variable| {
+                        targets
+                            .harnesses
+                            .values()
+                            .any(|variables| variables.contains_key(variable))
+                    });
+                    let Some(variable) = variable else {
+                        self.report(
+                            DiagnosticId::UnknownVariable,
+                            item,
+                            format!("no harness declares variable {key}"),
+                        );
+                        known = false;
+                        continue;
+                    };
+                    let value = targets
+                        .harnesses
+                        .get(&targets.target)
+                        .and_then(|variables| variables.get(&variable));
+                    holds = holds && value == Some(raw);
+                }
+            }
+        }
+        known.then_some(holds)
+    }
+
+    fn include(
+        &mut self,
+        item: Item,
+        declaration: &Declaration,
+        body: Option<&[Item]>,
+    ) -> Vec<Item> {
+        if self.validate(&item, declaration).is_none() {
+            return self.keep(item, body);
+        }
+        match (item.attrs.get("ref"), item.attrs.get("component")) {
+            (Some(reference), None) => {
+                let reference = reference.clone();
+                self.include_ref(item, &reference, body)
+            }
+            (None, Some(component)) => {
+                let component = component.clone();
+                self.include_component(item, &component, body)
+            }
+            _ => {
+                self.report(
+                    DiagnosticId::InvalidInclude,
+                    &item,
+                    "include takes exactly one of ref and component".to_owned(),
+                );
+                self.keep(item, body)
+            }
+        }
+    }
+
+    fn include_component(&mut self, item: Item, name: &str, body: Option<&[Item]>) -> Vec<Item> {
+        let Some(&target) = self.table.get(name) else {
+            self.report(
+                DiagnosticId::MissingInclude,
+                &item,
+                format!("include names unknown component {name}"),
+            );
+            return self.keep(item, body);
+        };
+        if target.origin.path().is_none() || target.body != BodySpec::None {
+            self.report(
+                DiagnosticId::InvalidInclude,
+                &item,
+                format!(
+                    "include component {name} must be a declared component whose body kind is none"
+                ),
+            );
+            return self.keep(item, body);
+        }
+        let mut args = item.attrs.clone();
+        args.remove("component");
+        let before = self.diagnostics.len();
+        let values = validate::arguments(&item, target, &args, &mut |id, item, message| {
+            self.report(id, item, message);
+        });
+        if self.diagnostics.len() > before {
+            return self.keep(item, body);
+        }
+        match self.output(&item, target, &values, None, &[]) {
+            Some(output) => item.replace(output),
+            None => self.keep(item, body),
+        }
+    }
+
+    /// Grafts the section of the document `reference` names, after that
+    /// document has expanded.
+    fn include_ref(&mut self, item: Item, reference: &str, body: Option<&[Item]>) -> Vec<Item> {
+        let Ok(address) = reference.parse::<DocAddress>() else {
+            return self.keep(item, body);
+        };
+        let units = self.graph.units;
+        let resolved = self
+            .graph
+            .includes
+            .resolve(&units[self.unit].skill, &address);
+        let (skill, anchor) = match resolved {
+            Ok(found) => found,
+            Err(message) => {
+                self.report(
+                    DiagnosticId::MissingInclude,
+                    &item,
+                    format!("include {reference}: {message}"),
+                );
+                return self.keep(item, body);
+            }
+        };
+        let Some(target) = units.iter().position(|unit| unit.skill == skill) else {
+            self.report(
+                DiagnosticId::MissingInclude,
+                &item,
+                format!("include names unknown {skill}"),
+            );
+            return self.keep(item, body);
+        };
+        if let State::Expanding = self.graph.states[target] {
+            self.cycle(&item, target);
+            return self.keep(item, body);
+        }
+        self.graph.trail.push((self.unit, call_site(&item)));
+        self.graph.expand(target);
+        self.graph.trail.pop();
+        let selected = match &self.graph.states[target] {
+            State::Done(document, _) => match &anchor {
+                None => Some(document.children.clone()),
+                Some(anchor) => section(document, anchor),
+            },
+            State::Pending | State::Expanding => None,
+        };
+        let Some(selected) = selected else {
+            if let Some(anchor) = &anchor {
+                self.report(
+                    DiagnosticId::MissingInclude,
+                    &item,
+                    format!("{skill} has no section {anchor}"),
+                );
+            }
+            return self.keep(item, body);
+        };
+        let grafted = transplant(&item, &selected);
+        item.replace(grafted)
+    }
+
+    fn cycle(&mut self, item: &Item, target: usize) {
+        let skill = &self.graph.units[target].skill;
+        self.report(
+            DiagnosticId::IncludeCycle,
+            item,
+            format!("include of {skill} closes an include cycle"),
+        );
+        let trail = &self.graph.trail;
+        let Some(from) = trail.iter().position(|(unit, _)| *unit == target) else {
+            return;
+        };
+        let notes: Vec<String> = trail[from..]
+            .iter()
+            .map(|(_, site)| format!("included from {site}"))
+            .collect();
+        if let Some(last) = self.diagnostics.last_mut() {
+            last.notes.extend(notes);
+        }
+    }
+
+    /// Reports `id` at the call site of `item`, noting each component that
+    /// produced it.
+    fn report(&mut self, id: DiagnosticId, item: &Item, message: String) {
+        let mut diagnostic = Diagnostic::error(id, call_site(item), message);
+        diagnostic.notes = item
+            .expansion
+            .iter()
+            .map(|step| {
+                let line = step.definition.line().unwrap_or_default();
+                format!("expanded from component {}:{line}", step.definition.file())
+            })
+            .collect();
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// Notes the component line behind the last diagnostic.
+    fn note(&mut self, component: &Origin) {
+        if let Some(last) = self.diagnostics.last_mut() {
+            let line = component.line().unwrap_or_default();
+            last.notes
+                .push(format!("produced by component {}:{line}", component.file()));
+        }
+    }
+}
+
+/// Where a node is reported: the outermost call that produced it.
+fn call_site(item: &Item) -> Origin {
+    item.expansion
+        .first()
+        .map_or_else(|| item.origin.clone(), |step| step.directive.clone())
+}
+
+/// Places template output in its declaration file and records `call` as the
+/// step that produced it.
+// shortcut: output line n maps to template line n, exact for templates whose
+// tags consume no lines; upgrade when minijinja exposes output spans.
+fn stamp(items: &mut [Item], file: &str, offset: u32, call: &Item) {
+    for item in items {
+        let position = item.origin.position().map(|at| at.shifted(offset));
+        let origin = Origin::new(file, position).unwrap_or_else(|_| item.origin.clone());
+        item.expansion = call
+            .expansion
+            .iter()
+            .cloned()
+            .chain([Call::new(call.origin.clone(), origin.clone())])
+            .collect();
+        item.origin = origin;
+        stamp(&mut item.children, file, offset, call);
+    }
+}
+
+/// The `::body` calls of template output.
+fn body_calls(items: &[Item]) -> usize {
+    items
+        .iter()
+        .map(|item| {
+            if directive_name(item) == "body" && Form::of(item) == Form::Leaf {
+                1
+            } else {
+                body_calls(&item.children)
+            }
+        })
+        .sum()
+}
+
+/// The label of a leaf or text call as Markdown items at its place.
+fn label_items(call: &Item, form: Form) -> Vec<Item> {
+    let mut items = Document::parse(call.origin.file(), &call.text)
+        .value
+        .children;
+    if let Some(at) = call.origin.position() {
+        let colons = if form == Form::Text { 1 } else { 2 };
+        let name = u32::try_from(directive_name(call).len()).unwrap_or_default();
+        relocate(&mut items, at.line() - 1, at.column() + colons + name);
+    }
+    items
+}
+
+/// Moves items down `lines` lines, those on their first line `columns` right.
+fn relocate(items: &mut [Item], lines: u32, columns: u32) {
+    for item in items {
+        if let Some(at) = item.origin.position() {
+            let column = at.column() + if at.line() == 1 { columns } else { 0 };
+            let position =
+                Position::new(at.span(), at.line() + lines..=at.end_line() + lines, column).ok();
+            item.origin = item.origin.with_position(position);
+        }
+        relocate(&mut item.children, lines, columns);
+    }
+}
+
+/// The text body of a call: its label, or a container's Markdown.
+fn content(item: &Item, form: Form) -> String {
+    if form != Form::Container {
+        return item.text.clone();
+    }
+    let mut document = Document::new(item.origin.file());
+    document.children.clone_from(&item.children);
+    document.to_string()
+}
+
+/// The items of the section `anchor` of `document`: its heading and what
+/// follows up to the next heading of its level or above.
+fn section(document: &Document, anchor: &Anchor) -> Option<Vec<Item>> {
+    let tree = Markdown::new().parse(&document.file, &document.to_string());
+    let mut sections: Vec<(String, String)> = tree
+        .root()
+        .descendants()
+        .map(satz::NodeRef::node)
+        .filter(|node| node.kind == "section")
+        .map(|node| {
+            let attr = |key: &str| node.attrs.get(key).cloned().unwrap_or_default();
+            (attr("id"), attr("title"))
+        })
+        .collect();
+    sections.reverse();
+    find_section(&document.children, &mut sections, anchor.as_str())
+}
+
+/// Walks `items` in document order, pairing each heading with the next
+/// unclaimed section of its title; `sections` is in reverse order.
+fn find_section(
+    items: &[Item],
+    sections: &mut Vec<(String, String)>,
+    anchor: &str,
+) -> Option<Vec<Item>> {
+    let items = dissolve(items);
+    for (at, item) in items.iter().enumerate() {
+        if item.kind != "heading" {
+            if let Some(found) = find_section(&item.children, sections, anchor) {
+                return Some(found);
+            }
+            continue;
+        }
+        let Some(index) = sections.iter().rposition(|(_, title)| *title == item.text) else {
+            continue;
+        };
+        let (id, _) = sections[index].clone();
+        sections.truncate(index);
+        if id == anchor {
+            let level = heading_level(item);
+            let end = items[at + 1..]
+                .iter()
+                .position(|next| next.kind == "heading" && heading_level(next) <= level)
+                .map_or(items.len(), |offset| at + 1 + offset);
+            return Some(items[at..end].iter().map(|item| (*item).clone()).collect());
+        }
+    }
+    None
+}
+
+fn heading_level(item: &Item) -> u32 {
+    item.attrs
+        .get("level")
+        .and_then(|level| level.parse().ok())
+        .unwrap_or_default()
+}
+
+/// Copies of included `items`, each recording the include `call` and the
+/// place it came from.
+fn transplant(call: &Item, items: &[Item]) -> Vec<Item> {
+    items
+        .iter()
+        .map(|item| {
+            let trace: Vec<Call> = call
+                .expansion
+                .iter()
+                .cloned()
+                .chain([Call::new(call.origin.clone(), call_site(item))])
+                .collect();
+            replica(item, &trace)
+        })
+        .collect()
+}
+
+fn replica(item: &Item, trace: &[Call]) -> Item {
+    let mut copy = item.clone();
+    copy.expansion = trace.iter().chain(&item.expansion).cloned().collect();
+    copy.children = item
+        .children
+        .iter()
+        .map(|child| replica(child, trace))
+        .collect();
+    copy
+}

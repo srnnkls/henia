@@ -72,6 +72,7 @@ pub struct PolicyRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyResponse {
     /// `allow` or `deny`.
+    #[serde(default)]
     pub decision: String,
     /// A replacement command.
     #[serde(default, skip_serializing_if = "Option::is_none")]

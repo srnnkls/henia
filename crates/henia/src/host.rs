@@ -3,6 +3,7 @@
 
 mod packages;
 pub mod phora;
+mod policy;
 mod schema;
 pub mod wire;
 
@@ -14,10 +15,11 @@ use schema::cache_name;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use std::{fs, io};
 
 use crate::artifact::ArtifactError;
+use crate::name::NonEmpty;
 
 /// Why an effect failed.
 #[derive(Debug, thiserror::Error)]
@@ -47,6 +49,27 @@ pub enum HostError {
         /// What it printed on standard error.
         stderr: String,
     },
+    /// A program that exited unsuccessfully, with its exit status.
+    #[error("{program} failed: {status}: {stderr}")]
+    Status {
+        /// The program.
+        program: String,
+        /// How it exited, as `exit status 3` or `signal: 9`.
+        status: String,
+        /// What it printed on standard error, trimmed.
+        stderr: String,
+    },
+    /// A program killed when it ran out of time.
+    #[error("{program} timed out after {after:?}")]
+    TimedOut {
+        /// The program.
+        program: String,
+        /// Its time limit.
+        after: Duration,
+    },
+    /// An effect this host does not provide.
+    #[error("this host cannot {0}")]
+    Unsupported(&'static str),
     /// A project configured by both of its henia.toml files.
     #[error("both {} and {} configure the project; keep one", first.display(), second.display())]
     TwoConfigs {
@@ -179,6 +202,34 @@ pub trait Host {
     ///
     /// When phora cannot be found, cannot start or fails.
     fn phora(&self, dir: &Path, args: &[String]) -> Result<wire::PhoraOutput, HostError>;
+
+    /// The absolute form of `path` with every symlink resolved.
+    ///
+    /// # Errors
+    ///
+    /// When the path does not exist or cannot be resolved.
+    fn canonicalize(&self, path: &Path) -> Result<PathBuf, HostError> {
+        let _ = path;
+        Err(HostError::Unsupported("canonicalize paths"))
+    }
+
+    /// Runs the preload policy `argv` in `cwd` with `request` on its
+    /// standard input and returns its standard output; at `timeout` its
+    /// process group is killed.
+    ///
+    /// # Errors
+    ///
+    /// When the policy cannot start, exits unsuccessfully or times out.
+    fn policy(
+        &self,
+        cwd: &Path,
+        argv: &NonEmpty<String>,
+        request: &[u8],
+        timeout: Duration,
+    ) -> Result<Vec<u8>, HostError> {
+        let _ = (cwd, argv, request, timeout);
+        Err(HostError::Unsupported("run a preload policy"))
+    }
 }
 
 /// The real host.
@@ -304,6 +355,20 @@ impl Host for System {
                 stderr: phora::detail(&ran),
             })
         }
+    }
+
+    fn canonicalize(&self, path: &Path) -> Result<PathBuf, HostError> {
+        fs::canonicalize(path).map_err(|source| io_error(path, source))
+    }
+
+    fn policy(
+        &self,
+        cwd: &Path,
+        argv: &NonEmpty<String>,
+        request: &[u8],
+        timeout: Duration,
+    ) -> Result<Vec<u8>, HostError> {
+        policy::run(cwd, argv, request, timeout)
     }
 }
 

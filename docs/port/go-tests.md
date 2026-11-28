@@ -241,7 +241,7 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/library | TestCountsMalformedFrontmatterCRLF | ported | `library` | `library::tests::counts_malformed_frontmatter_crlf` |  | open |
 | internal/library | TestCountsMalformedFrontmatterClosedAtEOF | ported | `library` | `library::tests::counts_malformed_frontmatter_closed_at_eof` |  | open |
 | internal/library | TestCountsRendered | ported | `library` | `library::tests::counts_rendered` |  | open |
-| internal/library | TestDependencyPackages | ported | `library` | `library::tests::dependency_packages` |  | open |
+| internal/library | TestDependencyPackages | ported | `library` | `library::tests::dependency_packages` | HRS-008: package-config detection ported as `slots::tests::dependency_package_config` (a configured dependency's provide selects its skill, a project repeat counts once, a broken henia.toml is invalid at `<package>/henia.toml`); another project's store staying invisible moves to HRS-022, CLI package discovery, as no library seam lists `<data>/packages/<store key>` | open |
 | internal/library | TestDirectiveBooleanAttributeTypedByDeclaration | ported | `component` | `component::tests::directive_boolean_attribute_typed_by_declaration` | needs component declarations (HRS-009) | open |
 | internal/library | TestDirectiveNumberAndListAttributesTypedByDeclaration | ported | `component` | `component::tests::directive_number_and_list_attributes_typed_by_declaration` | needs component declarations (HRS-009) | open |
 | internal/library | TestDocumentsIDKeysSkillOnlyByID | ported | `library` | `library::tests::documents_id_keys_skill_only_by_id` |  | open |
@@ -426,14 +426,14 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/preload | TestCheck | ported | `preload` | `preload::tests::check` |  | open |
 | internal/preload | TestCheckConfiguredRules | ported | `preload` | `preload::tests::check_configured_rules` |  | open |
 | internal/preload | TestDeclares | ported | `preload` | `preload::tests::declares` |  | open |
-| internal/preload | TestExpand | ported | `preload` | `preload::tests::expand` |  | open |
+| internal/preload | TestExpand | ported | `runtime` | `runtime::tests::expand` | HRS-021: splicing preload output into a shown body belongs to `show` | open |
 | internal/preload | TestFind | ported | `preload` | `preload::tests::find` |  | open |
 | internal/preload | TestFindSpans | ported | `preload` | `preload::tests::find_spans` |  | open |
 | internal/preload | TestGraphQLMutation | ported | `preload` | `preload::tests::graph_ql_mutation` |  | open |
 | internal/preload | TestNewRunner | ported | `preload` | `preload::tests::new_runner` |  | open |
 | internal/preload | TestPolicySettings | ported | `preload` | `preload::tests::policy_settings` |  | open |
-| internal/preload | TestProject | ported | `preload` | `preload::tests::project` |  | open |
-| internal/preload | TestRunLimits | ported | `preload` | `preload::tests::run_limits` |  | open |
+| internal/preload | TestProject | ported | `profile` | `profile::tests::project` | HRS-012: projecting preloads for a harness belongs to `profile::project` | open |
+| internal/preload | TestRunLimits | ported | `preload` | `preload::sandbox::tests::run_limits` | HRS-020: running a checked command belongs to the sandbox | open |
 | internal/preload | TestRunPolicy | ported | `preload` | `preload::tests::run_policy` |  | open |
 | internal/preload | TestRunPolicyTimeout | ported | `preload` | `preload::tests::run_policy_timeout` |  | open |
 | internal/preload | TestRunSandbox | ported | `preload` | `preload::sandbox::tests::run_sandbox` |  | open |
@@ -512,23 +512,23 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/slots | TestApplicationsInline | ported | `slots` | `slots::tests::applications_inline` |  | open |
-| internal/slots | TestDisabledProviders | ported | `slots` | `slots::tests::disabled_providers` |  | open |
-| internal/slots | TestExpand | ported | `slots` | `slots::tests::expand` |  | open |
-| internal/slots | TestExpandNestedApplication | ported | `slots` | `slots::tests::expand_nested_application` |  | open |
-| internal/slots | TestExplicitPriorityBeatsTier | ported | `slots` | `slots::tests::explicit_priority_beats_tier` |  | open |
-| internal/slots | TestInlineDedupesProviders | ported | `slots` | `slots::tests::inline_dedupes_providers` |  | open |
-| internal/slots | TestMarkdown | ported | `slots` | `slots::tests::markdown` |  | open |
-| internal/slots | TestParseType | ported | `slots` | `slots::tests::parse_type` |  | open |
-| internal/slots | TestProvide | ported | `slots` | `slots::tests::provide` |  | open |
-| internal/slots | TestProvideOnceAcrossConfigLayers | ported | `slots` | `slots::tests::provide_once_across_config_layers` |  | open |
-| internal/slots | TestRead | ported | `slots` | `slots::tests::read` |  | open |
-| internal/slots | TestResolveUniquePerKey | ported | `slots` | `slots::tests::resolve_unique_per_key` |  | open |
-| internal/slots | TestTiersRank | ported | `slots` | `slots::tests::tiers_rank` |  | open |
+| internal/slots | TestApplicationsInline | ported | `slots` | `slots::tests::applications_inline` |  | done |
+| internal/slots | TestDisabledProviders | ported | `slots` | `slots::tests::disabled_providers` |  | done |
+| internal/slots | TestExpand | ported | `slots` | `slots::tests::expand` |  | done |
+| internal/slots | TestExpandNestedApplication | ported | `slots` | `slots::tests::expand_nested_application` |  | done |
+| internal/slots | TestExplicitPriorityBeatsTier | ported | `slots` | `slots::tests::explicit_priority_beats_tier` |  | done |
+| internal/slots | TestInlineDedupesProviders | ported | `slots` | `slots::tests::inline_dedupes_providers` |  | done |
+| internal/slots | TestMarkdown | ported | `slots` | `slots::tests::markdown` |  | done |
+| internal/slots | TestParseType | ported | `slots` | `slots::tests::parse_type` |  | done |
+| internal/slots | TestProvide | ported | `slots` | `slots::tests::provide` | D2a: the `bad..slot` rows are a config load error, `ConfigError::Name` at key `slots.bad..slot` | done |
+| internal/slots | TestProvideOnceAcrossConfigLayers | ported | `slots` | `slots::tests::provide_once_across_config_layers` |  | done |
+| internal/slots | TestRead | ported | `slots` | `slots::tests::read` | the declare and provide roles are not modelled: problems port as `SlotKey` and `ProblemSite` | done |
+| internal/slots | TestResolveUniquePerKey | ported | `slots` | `slots::tests::resolve_unique_per_key` |  | done |
+| internal/slots | TestTiersRank | ported | `slots` | `slots::tests::tiers_rank` |  | done |
 | internal/slots | TestUniqueMostSpecificWins | ported | `slots` | `slots::tests::unique_most_specific_wins` |  | open |
-| internal/slots | TestUniqueSupersededExplained | ported | `slots` | `slots::tests::unique_superseded_explained` |  | open |
-| internal/slots | TestValueOffers | ported | `slots` | `slots::tests::value_offers` |  | open |
-| internal/slots | TestWithin | ported | `slots` | `slots::tests::within` |  | open |
+| internal/slots | TestUniqueSupersededExplained | ported | `slots` | `slots::tests::unique_superseded_explained` |  | done |
+| internal/slots | TestValueOffers | ported | `slots` | `slots::tests::value_offers` |  | done |
+| internal/slots | TestWithin | ported | `slots` | `slots::tests::within` |  | done |
 
 ## internal/target
 

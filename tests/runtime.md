@@ -436,7 +436,7 @@ henia: blocked by henia/privilege: sudo runs a command with other privileges
 henia: blocked by henia/uninspectable: bash reads commands Henia cannot inspect
 henia: blocked by henia/uninspectable: eval runs a command that is not literal
 henia: blocked by henia/dynamic-command: the command name is not literal
-henia: blocked by henia/unparseable: cannot parse the command: 1:6: reached EOF without closing quote `'`
+henia: blocked by henia/unparseable: cannot parse the command: unterminated single quote at 1,6 (detected near line 1 col 19)
 ```
 
 POST reads: GraphQL queries and search endpoints run; GraphQL mutations do not.

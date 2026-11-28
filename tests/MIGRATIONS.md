@@ -66,7 +66,7 @@ build.md and filtering.md build fixtures/simple-source through fixtures/henia-cl
 
 ## Engine migrations
 
-Blocks whose expected output asserted Go template engine output or authored reference text now assert minijinja's or the sugar's.
+Blocks whose expected output asserted Go template engine output, authored reference text or mvdan/sh's parse errors now assert minijinja's, the sugar's or brush-parser's.
 
 | Block | Cause | henia-go expected | Port expected |
 |---|---|---|---|
@@ -74,6 +74,7 @@ Blocks whose expected output asserted Go template engine output or authored refe
 | components.md:277 (273) | AD-4: the unknown-field column is the undeclared variable's, `.typo` in Go and `typo` in minijinja | `.henia/components/typo.md:6:15` | `.henia/components/typo.md:6:18` |
 | components.md:298 (292) | AD-4: the parse error is minijinja's | `parse template: template: content:1: unclosed action` | `parse template: syntax error: unexpected end of input, expected expression (in content:1)` |
 | runtime.md:670 (668) | AD-13: a `--canonical` read echoes the authored reference sugar | ``:flavor[See `$style-guide` and `$code`.]`` | `:flavor[See :$style-guide and :$code.]` |
+| runtime.md:408 | AD-19: an unparseable preload's reason is brush-parser's message (domain.md divergence) | ``cannot parse the command: 1:6: reached EOF without closing quote `'` `` | `cannot parse the command: unterminated single quote at 1,6 (detected near line 1 col 19)` |
 
 ## Exit changes
 

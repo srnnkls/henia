@@ -65,6 +65,24 @@ pub struct Scope {
     bindings: BTreeMap<VarName, Binding>,
 }
 
+/// Later bindings of a name replace earlier ones.
+impl FromIterator<(VarName, Binding)> for Scope {
+    fn from_iter<I: IntoIterator<Item = (VarName, Binding)>>(bindings: I) -> Self {
+        Self {
+            bindings: bindings.into_iter().collect(),
+        }
+    }
+}
+
+impl IntoIterator for Scope {
+    type Item = (VarName, Binding);
+    type IntoIter = std::collections::btree_map::IntoIter<VarName, Binding>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.bindings.into_iter()
+    }
+}
+
 /// A name in scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Binding {
@@ -162,6 +180,11 @@ impl Template {
     /// The names it reads that are no helper.
     pub(crate) fn undeclared(&self) -> &BTreeSet<VarName> {
         &self.undeclared
+    }
+
+    /// The template text.
+    pub(crate) fn source(&self) -> &str {
+        &self.source
     }
 }
 

@@ -463,6 +463,12 @@ impl SlotSettings {
         &self.provide
     }
 
+    /// The providers the config disables for the slot and its sub-slots.
+    #[must_use]
+    pub fn disable(&self) -> &[SkillRef] {
+        &self.disable
+    }
+
     /// Adds a later layer's entries: provides not yet present, then disables.
     fn extend(&mut self, later: Self) {
         for provision in later.provide {

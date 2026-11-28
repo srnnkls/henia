@@ -83,8 +83,29 @@ pub struct Package {
     name: PackageName,
     tier: Tier,
     root: PackageRoot,
-    #[expect(dead_code, reason = "read in HRS-008")]
     settings: PackageSettings,
+}
+
+impl Package {
+    /// The package `name` of `tier` at `root`, with its own henia.toml's
+    /// `settings`.
+    #[must_use]
+    pub fn new(name: PackageName, tier: Tier, root: PathBuf, settings: PackageSettings) -> Self {
+        Self {
+            name,
+            tier,
+            root: PackageRoot(root),
+            settings,
+        }
+    }
+
+    pub(crate) fn tier(&self) -> Tier {
+        self.tier
+    }
+
+    pub(crate) fn settings(&self) -> &PackageSettings {
+        &self.settings
+    }
 }
 
 /// A package's own henia.toml.
@@ -105,13 +126,44 @@ pub enum PackageSettings {
 
 /// A dependency's config as the workflows that read it need it.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-008")]
 pub struct PackageConfig {
     path: PathBuf,
+    #[expect(dead_code, reason = "read in HRS-013")]
     build: Config,
+    #[expect(dead_code, reason = "read in HRS-016")]
     harnesses: BTreeMap<HarnessName, profile::wire::HarnessTable>,
     slots: BTreeMap<SlotName, SlotSettings>,
+    #[expect(dead_code, reason = "read in HRS-013")]
     components: Vec<Declaration>,
+}
+
+impl PackageConfig {
+    /// The config at `path`: its `build`, `harnesses`, `slots` and
+    /// `components`.
+    #[must_use]
+    pub fn new(
+        path: PathBuf,
+        build: Config,
+        harnesses: BTreeMap<HarnessName, profile::wire::HarnessTable>,
+        slots: BTreeMap<SlotName, SlotSettings>,
+        components: Vec<Declaration>,
+    ) -> Self {
+        Self {
+            path,
+            build,
+            harnesses,
+            slots,
+            components,
+        }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn slots(&self) -> &BTreeMap<SlotName, SlotSettings> {
+        &self.slots
+    }
 }
 
 /// A skill's identity: its package and directory name.
@@ -122,10 +174,28 @@ pub struct SkillId {
 }
 
 impl SkillId {
+    /// The skill `name` of `package`.
+    #[must_use]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the Library Includes builds skill ids in HRS-010")
+    )]
+    pub(crate) fn new(package: PackageName, name: SkillName) -> Self {
+        Self { package, name }
+    }
+
     /// The skill's directory name.
     #[must_use]
     pub fn name(&self) -> &SkillName {
         &self.name
+    }
+
+    /// The reference naming the skill with its package.
+    pub(crate) fn to_ref(&self) -> SkillRef {
+        SkillRef {
+            package: Some(self.package.clone()),
+            name: self.name.clone(),
+        }
     }
 }
 
@@ -143,8 +213,17 @@ pub struct Library {
 }
 
 impl Library {
+    /// The packages in precedence order.
+    pub(crate) fn packages(&self) -> &[Package] {
+        &self.packages
+    }
+
+    pub(crate) fn skill(&self, id: &SkillId) -> Option<&LibrarySkill> {
+        self.skills.get(id)
+    }
+
     /// The skills in package precedence order, each with its package.
-    fn ordered(&self) -> impl Iterator<Item = (&Package, &SkillId, &LibrarySkill)> {
+    pub(crate) fn ordered(&self) -> impl Iterator<Item = (&Package, &SkillId, &LibrarySkill)> {
         self.packages.iter().flat_map(move |package| {
             self.skills
                 .iter()
@@ -177,6 +256,10 @@ impl LibrarySkill {
 
     pub(crate) fn files(&self) -> &[Source] {
         &self.files
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
     }
 
     /// The package holding the skill: the directory above `skills/`.
