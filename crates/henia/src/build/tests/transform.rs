@@ -382,16 +382,44 @@ fn render_document() {
     ];
     let builds = built(
         &format!(
-            "{}{}",
+            "{}{}{}{}",
             harness("xml", "directives = \"xml\"\n", &tables),
             harness("keep", "directives = \"keep\"\n", &tables),
+            harness(
+                "markdown",
+                "directives = \"markdown\"\n",
+                &[tables[0], tables[1], ("skills", "hybrid = [\"scope\"]\n")]
+            ),
+            harness(
+                "native",
+                "profile = \"claude\"\n",
+                &[("skills", "hybrid = [\"scope\"]\n")]
+            ),
         ),
         &[
             skill("scope", "", source),
             skill("review", "", "# Review\n"),
+            file("skills/scope/reference/review.md", "# Review notes\n"),
         ],
         &[("instruction", INSTRUCTION), ("term", TERM)],
     );
+    assert_eq!(
+        body(super::emitted(&builds, "markdown", "skills/scope/SKILL.md")),
+        "## Routes\n\nSee review (`henia show scope.reference.review`), up (`henia show 'scope#routes'`) and **term abbr=\"time to live\":** TTL.\n\n**instruction priority=\"high\"**\nUse `henia show review` with `read_file`.\n\nrun first: `henia show scope --toc`\n\nrun first: `henia context scope`\n",
+        "a hybrid skill renders its head with library links and its listings"
+    );
+    let native = super::emitted(&builds, "native", "skills/scope/SKILL.md");
+    assert_eq!(body(native), "!`henia show scope --head`\n");
+    assert_eq!(frontmatter(native)["allowed-tools"], "Bash(henia show *)");
+    for (harness, kept) in [("xml", true), ("markdown", false), ("native", false)] {
+        assert_eq!(
+            super::harness_build(&builds, harness)
+                .files
+                .contains_key(&parsed::<RelPath>("skills/scope/reference/review.md")),
+            kept,
+            "{harness}: a hybrid head leaves its resources to henia show"
+        );
+    }
     let detail = "## Detail\n\nMore in [the protocol](../dispatch/protocol.md), `/skill:review` and [site](https://example.test/x).\n\n```md\n:::head\n[x](reference/x.md) `$review`\n:::\n```\n";
     for (harness, routes) in [
         (
@@ -415,13 +443,31 @@ fn render_document() {
 fn render_links() {
     let source = "See [reference/review.md](reference/review.md), [the protocol](../dispatch/protocol.md), [`worktree`](../git/reference/worktree.md#steps), [slots](../git/SKILL.md#slots), [up](#routes), [site](https://example.test/x), ![img](reference/a.png) and `[code](reference/x.md)`.\n";
     let builds = built(
-        &harness("t", "", &[("skills", "dynamic = [\"dispatch\"]\n")]),
+        &format!(
+            "{}{}",
+            harness("t", "", &[("skills", "dynamic = [\"dispatch\"]\n")]),
+            harness(
+                "head",
+                "",
+                &[("skills", "hybrid = [\"links\"]\nstatic = [\"dispatch\"]\n")]
+            ),
+        ),
         &[
             skill("scope", "", source),
+            skill(
+                "links",
+                "",
+                &format!("# Links\n\n:::head\n## Routes\n\n{source}:::\n"),
+            ),
             skill("dispatch", "", "# Dispatch\n"),
             file("skills/dispatch/protocol.md", "# Protocol\n"),
         ],
         &[],
+    );
+    assert_eq!(
+        body(super::emitted(&builds, "head", "skills/links/SKILL.md")),
+        "## Routes\n\nSee `henia show links.reference.review`, the protocol (`henia show dispatch.protocol`), `worktree` (`henia show 'git.reference.worktree#steps'`), slots (`henia show 'git#slots'`), up (`henia show 'links#routes'`), [site](https://example.test/x), ![img](reference/a.png) and `[code](reference/x.md)`.\n\nrun first: `henia show links --toc`\n\nrun first: `henia context links`\n",
+        "a hybrid head renders every relative link as its library address"
     );
     assert_eq!(
         body(super::emitted(&builds, "t", "skills/scope/SKILL.md")),
@@ -436,9 +482,13 @@ fn transform_related_forms() {
     let builds = built(
         &format!(
             "{}{}{}",
-            harness("keep", "directives = \"keep\"\n", &[]),
-            harness("markdown", "directives = \"markdown\"\n", &[]),
-            harness("xml", "directives = \"xml\"\n", &[]),
+            harness("keep", "profile = \"claude\"\ndirectives = \"keep\"\n", &[]),
+            harness(
+                "markdown",
+                "profile = \"claude\"\ndirectives = \"markdown\"\n",
+                &[]
+            ),
+            harness("xml", "profile = \"claude\"\ndirectives = \"xml\"\n", &[]),
         ),
         &[skill("code", "", source)],
         &[],
@@ -467,7 +517,7 @@ fn transform_related_forms() {
 fn transform_listings_byte_identical() {
     let source = "# Route\n\n:slot[code.style code.check]\n\nUse :slot[code.check]{.inline} now.\n\nSections:\n\n:contents[]\n\nChecks: :contents[checks]\n\nRelated:\n\n:related[]\n\n- see :related[git]\n\nLiteral `:related[git]` stays.\n";
     let builds = built(
-        &harness("t", "directives = \"keep\"\n", &[]),
+        &harness("t", "profile = \"claude\"\ndirectives = \"keep\"\n", &[]),
         &[skill("route", "", source)],
         &[],
     );

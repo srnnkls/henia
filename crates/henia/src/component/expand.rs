@@ -56,6 +56,8 @@ pub struct Unit {
     pub declarations: Vec<Declaration>,
     /// The values its templates read.
     pub scope: Scope,
+    /// Its package harness's variables; empty reads the target's.
+    pub variables: BTreeMap<VarName, String>,
 }
 
 /// The harness expanded for and every harness's variables.
@@ -369,9 +371,8 @@ impl<I: Includes> Expander<'_, '_, I> {
             .values()
             .flat_map(BTreeMap::keys)
             .map(|name| (name.clone(), Binding::Absent));
-        let current = targets
-            .harnesses
-            .get(&targets.target)
+        let current = self
+            .variables()
             .into_iter()
             .flatten()
             .map(|(name, value)| (name.clone(), Binding::Value(Value::String(value.clone()))));
@@ -421,6 +422,17 @@ impl<I: Includes> Expander<'_, '_, I> {
         item.replace(children)
     }
 
+    /// The variables conditions and templates read: the unit's, else the
+    /// target's.
+    fn variables(&self) -> Option<&BTreeMap<VarName, String>> {
+        let unit = &self.graph.units[self.unit];
+        if !unit.variables.is_empty() {
+            return Some(&unit.variables);
+        }
+        let targets = self.graph.targets;
+        targets.harnesses.get(&targets.target)
+    }
+
     /// Whether the condition of `item` holds for the target; none when it
     /// names an unknown target or variable.
     fn holds(&mut self, item: &Item) -> Option<bool> {
@@ -467,11 +479,11 @@ impl<I: Includes> Expander<'_, '_, I> {
                         known = false;
                         continue;
                     };
-                    let value = targets
-                        .harnesses
-                        .get(&targets.target)
-                        .and_then(|variables| variables.get(&variable));
-                    holds = holds && value == Some(raw);
+                    holds = holds
+                        && self
+                            .variables()
+                            .and_then(|variables| variables.get(&variable))
+                            == Some(raw);
                 }
             }
         }

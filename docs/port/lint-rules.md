@@ -103,6 +103,8 @@ satz's std modules carry no `stage` key: the frontmatter of crates/satz/std/dupl
 
 henia-go v0.1.0-alpha.37 has no `deprecated-reference`: no file of the repository names it. The rule comes from the reference design (design.md, References), so it has no henia-go fixture; HRS-014 states its expected findings.
 
+The port reports it as a Rust check at the source stage: a warning per backticked sigil of a project Markdown document, at its code span, naming the directive that replaces it, the sugar when it reads back as the same reference, else the long form. `[lint] disable` accepts the id.
+
 ## Custom modules
 
 Lint loads modules from these layers, in order: std (internal/lint/module.go:65-73); each skill package's `.henia/lint/`, named `<package>/<module>` (internal/cli/lint.go:147-151); `$XDG_CONFIG_HOME/henia/lint/` and the project's `.henia/lint/` (internal/cli/lint.go:192); inline `[[lint.rules]]`, at the source stage (internal/lint/module.go:130-142). A module name defined twice is an error (internal/lint/module.go:95-97), as is a rule id defined twice (internal/lint/module.go:111-114). The custom fixture covers a project module, a module without a stage, an inline rule, `[lint] disable` and a skill's `henia.lint.disable`.

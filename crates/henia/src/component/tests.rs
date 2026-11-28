@@ -254,6 +254,7 @@ fn doc_unit(doc: DocId, path: &str, text: &str, declarations: &[Declaration]) ->
         document: parsed.value,
         declarations: declarations.to_vec(),
         scope: scope(&[]),
+        variables: BTreeMap::new(),
     }
 }
 

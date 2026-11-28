@@ -71,6 +71,26 @@ pub struct Discovered {
     span: Range<usize>,
 }
 
+impl Discovered {
+    /// The command it runs.
+    #[must_use]
+    pub fn command(&self) -> &CommandLine {
+        &self.command
+    }
+
+    /// How it is written.
+    #[must_use]
+    pub fn shape(&self) -> &Shape {
+        &self.shape
+    }
+
+    /// Where it is written in the body.
+    #[must_use]
+    pub fn span(&self) -> Range<usize> {
+        self.span.clone()
+    }
+}
+
 /// How a preload is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shape {
@@ -100,6 +120,14 @@ pub enum Placement {
 /// The whitespace before a preload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Indent(String);
+
+impl Indent {
+    /// The whitespace.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// What a preload command runs.
 #[derive(Debug, Clone, PartialEq, Eq)]

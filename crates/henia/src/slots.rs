@@ -939,14 +939,14 @@ fn declarations(library: &Library) -> Vec<(SlotName, SlotType, SkillId)> {
 }
 
 /// A `:slot[…]` application found in a text.
-struct Found {
-    span: Range<usize>,
-    words: Vec<String>,
+pub(crate) struct Found {
+    pub(crate) span: Range<usize>,
+    pub(crate) words: Vec<String>,
     presentation: Presentation,
 }
 
 /// The applications of `text` outside code, outermost first, in source order.
-fn found(text: &str) -> Vec<Found> {
+pub(crate) fn found(text: &str) -> Vec<Found> {
     let tree = Markdown::new().parse("", text);
     let root = tree.root();
     let body = root.node().body.as_str();

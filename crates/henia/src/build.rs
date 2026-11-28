@@ -1,6 +1,9 @@
 //! Building canonical artifacts into per-harness output trees.
 
 mod harness;
+mod publish;
+
+pub(crate) use self::harness::{Plan, harness_config, plan, targets};
 pub(crate) mod text;
 
 use std::collections::BTreeMap;
@@ -52,6 +55,58 @@ pub enum BuildError {
         "skill \"henia\" collides with the generated catalog skill; rename it or set catalog = false in [harness.{0}.skills]"
     )]
     CatalogCollision(HarnessName),
+    /// Two outputs resolve to one file.
+    #[error("output collision at {}", path.display())]
+    OutputCollision {
+        /// The resolved file.
+        path: PathBuf,
+    },
+    /// An output is both a file and the directory of another.
+    #[error("output file/directory collision between {} and {}", file.display(), path.display())]
+    FileDirectoryCollision {
+        /// The file.
+        file: PathBuf,
+        /// The output below it.
+        path: PathBuf,
+    },
+    /// An output lies inside a canonical skill directory.
+    #[error("output {} is inside canonical skill directory {}", output.display(), skill.display())]
+    InsideSkill {
+        /// The output.
+        output: PathBuf,
+        /// The skill directory.
+        skill: PathBuf,
+    },
+    /// An output resolves onto a canonical source.
+    #[error("output {} would overwrite canonical source {}", output.display(), canonical.display())]
+    OverwritesSource {
+        /// The output.
+        output: PathBuf,
+        /// The canonical source.
+        canonical: PathBuf,
+    },
+    /// An output resolves outside its harness directory.
+    #[error("output {} escapes build output {}", output.display(), root.display())]
+    EscapesOutput {
+        /// The output.
+        output: PathBuf,
+        /// The harness directory.
+        root: PathBuf,
+    },
+    /// A clean output holds a canonical source.
+    #[error("clean output {} contains canonical source {}", output.display(), canonical.display())]
+    CleanContainsSource {
+        /// The output.
+        output: PathBuf,
+        /// The canonical source.
+        canonical: PathBuf,
+    },
+    /// A clean output that is a symlink or a file.
+    #[error("clean output must be a real directory: {}", .0.display())]
+    CleanNotDirectory(PathBuf),
+    /// A read or write of the publish failed.
+    #[error("{0}")]
+    Host(String),
 }
 
 /// What a render is for.
@@ -266,6 +321,38 @@ pub fn build(
     context: RenderContext,
 ) -> Result<Vec<HarnessBuild>, BuildError> {
     harness::build(library, config, layers, declarations, &context)
+}
+
+/// What a publish wrote and which documents it left out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Published {
+    /// The artifacts published per harness.
+    pub written: BTreeMap<HarnessName, usize>,
+    /// The documents that failed or stopped, by harness.
+    pub failures: Vec<(HarnessName, ArtifactId, DocumentOutcome)>,
+    /// The files a keep-mode publish failed to write, and why; the rest
+    /// were written.
+    pub write_errors: Vec<(PathBuf, BuildError)>,
+}
+
+/// Writes `builds` below `config`'s output through `host`: in place, a
+/// failed write recorded and the rest written, or, for a clean build, into
+/// a staging sibling swapped in whole, and only when no document failed. Copied resources keep their mode; support files are
+/// read from the project and passed through [`expand_support`].
+///
+/// # Errors
+///
+/// When an output collides, leaves its harness directory or replaces a
+/// canonical source, a clean output is unsafe, or a clean build's read or
+/// write fails.
+pub fn publish(
+    host: &impl crate::host::Host,
+    library: &Library,
+    config: &Config,
+    layers: &ProfileLayers,
+    builds: &[HarnessBuild],
+) -> Result<Published, BuildError> {
+    publish::publish(host, library, config, layers, builds)
 }
 
 /// A support file's `bytes`, read from `path`: a Markdown file's references

@@ -126,8 +126,9 @@ const DEFAULTS: &str = include_str!("../defaults/henia.toml");
 /// harness lacks.
 pub const HENIA_SKILL: &str = include_str!("../defaults/henia/SKILL.md");
 
-/// The 1-based lines and column of the byte `span` of `text`.
-fn position(text: &str, span: std::ops::Range<usize>) -> Option<Position> {
+/// The 1-based lines and column of the byte `span` of `text`, the column
+/// counted in characters.
+pub(crate) fn position(text: &str, span: std::ops::Range<usize>) -> Option<Position> {
     let before = text.get(..span.start)?;
     let line = |text: &str| u32::try_from(text.matches('\n').count() + 1).ok();
     let first = line(before)?;
@@ -664,6 +665,7 @@ fn parse(
                     LintError::ModelAndPath | LintError::RepoId(_) => "lint.semantic.model",
                     LintError::RevisionWithoutModel => "lint.semantic.revision",
                     LintError::ModelRequired => "lint.semantic.enabled",
+                    LintError::Rules(_) => "lint",
                 };
                 report(key, ConfigError::Lint(error));
             }

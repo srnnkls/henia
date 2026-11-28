@@ -7,6 +7,7 @@ use std::ops::Range;
 use satz::Frontend as _;
 
 use crate::name::ModuleSegment;
+use crate::preload::{Command, Placement, Shape};
 use crate::reference::MARKDOWN;
 
 /// `text` with each `:contents[…]` and `:related[…]` rendered as its
@@ -97,8 +98,9 @@ fn apply(text: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
 
 /// `text` with each link into a `served` skill rendered as its
 /// `henia show` command: alone when the link text only repeats the target,
-/// else after the link text.
-pub(crate) fn links(text: &str, served: &BTreeSet<String>) -> String {
+/// else after the link text. In the head of the hybrid skill `head`, every
+/// relative link renders as its library address.
+pub(crate) fn links(text: &str, served: &BTreeSet<String>, head: Option<&str>) -> String {
     if !text.contains("](") {
         return text.to_owned();
     }
@@ -117,7 +119,7 @@ pub(crate) fn links(text: &str, served: &BTreeSet<String>) -> String {
         let Some(end) = link_end(text, start, label) else {
             continue;
         };
-        let Some(target) = library_target(dest, served) else {
+        let Some(target) = library_target(dest, served, head) else {
             continue;
         };
         let link_text = &text[start..label];
@@ -162,8 +164,8 @@ fn link_end(text: &str, start: usize, label: usize) -> Option<usize> {
 }
 
 /// The library address a relative link destination names in another,
-/// served skill.
-fn library_target(dest: &str, served: &BTreeSet<String>) -> Option<String> {
+/// served skill; in the head of `head`, in any skill.
+fn library_target(dest: &str, served: &BTreeSet<String>, head: Option<&str>) -> Option<String> {
     if dest.is_empty()
         || dest.contains("://")
         || dest.starts_with('/')
@@ -177,10 +179,16 @@ fn library_target(dest: &str, served: &BTreeSet<String>) -> Option<String> {
     } else {
         format!("#{anchor}")
     };
+    if file.is_empty() {
+        return head.map(|own| format!("{own}{suffix}"));
+    }
     let cleaned = crate::library::clean(file);
-    let other = cleaned.strip_prefix("../")?;
-    let (owner, rest) = other.split_once('/').unwrap_or((other, ""));
-    if owner.is_empty() || owner == ".." || !served.contains(owner) {
+    let (owner, rest) = match (cleaned.strip_prefix("../"), head) {
+        (Some(other), _) => other.split_once('/').unwrap_or((other, "")),
+        (None, Some(own)) if cleaned != ".." => (own, cleaned.as_str()),
+        (None, _) => return None,
+    };
+    if owner.is_empty() || owner == ".." || head.is_none() && !served.contains(owner) {
         return None;
     }
     Some(if rest.is_empty() || rest == "SKILL.md" {
@@ -220,4 +228,70 @@ pub(crate) fn replace(bytes: &[u8], replacements: &[(String, String)]) -> Vec<u8
         }
     }
     out
+}
+
+/// `body` with each preload of the document `name` in the form the harness
+/// takes: run as written by a harness with `native` preloads, else as an
+/// instruction to run it first; a foreign command through `henia preload`.
+/// Also the tools the preloads need, in order of first use.
+pub(crate) fn preloads(body: &str, name: &str, native: bool) -> (String, Vec<String>) {
+    let mut tools: Vec<String> = Vec::new();
+    let mut edits = Vec::new();
+    for preload in crate::preload::find(body) {
+        let command = preload.command().as_str();
+        let (invocation, tool) = match crate::preload::classify(preload.command()) {
+            Command::Own(_) => {
+                let word = command.split_whitespace().nth(1).unwrap_or_default();
+                (command.to_owned(), format!("Bash(henia {word} *)"))
+            }
+            Command::Foreign(_) => (
+                format!(
+                    "henia preload --skill {name} -- '{}'",
+                    command.replace('\'', r"'\''")
+                ),
+                "Bash(henia preload *)".to_owned(),
+            ),
+        };
+        if !tools.contains(&tool) {
+            tools.push(tool);
+        }
+        let replacement = match preload.shape() {
+            Shape::Block { indent } => {
+                let indent = indent.as_str();
+                let invocation = invocation.replace('\n', &format!("\n{indent}"));
+                if native {
+                    format!("{indent}```!\n{indent}{invocation}\n{indent}```\n")
+                } else {
+                    format!(
+                        "{indent}Run first:\n\n{indent}```bash\n{indent}{invocation}\n{indent}```\n"
+                    )
+                }
+            }
+            Shape::Inline { placement, indent } => {
+                let invocation = invocation.replace('\n', &format!("\n{}", indent.as_str()));
+                let span = code_span(&invocation);
+                match (native, placement) {
+                    (true, _) => format!("!{span}"),
+                    (false, Placement::MidSentence) => format!("the output of {span}"),
+                    (false, Placement::OwnLine) => format!("run first: {span}"),
+                }
+            }
+        };
+        edits.push((preload.span(), replacement));
+    }
+    (apply(body, edits), tools)
+}
+
+/// `text` as an inline code span, its fence longer than any backtick run
+/// inside.
+fn code_span(text: &str) -> String {
+    let mut ticks = "`".to_owned();
+    while text.contains(&ticks) {
+        ticks.push('`');
+    }
+    if ticks.len() == 1 {
+        format!("`{text}`")
+    } else {
+        format!("{ticks} {text} {ticks}")
+    }
 }

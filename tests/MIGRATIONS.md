@@ -74,6 +74,7 @@ Blocks whose expected output asserted Go template engine output, authored refere
 | components.md:277 (273) | AD-4: the unknown-field column is the undeclared variable's, `.typo` in Go and `typo` in minijinja | `.henia/components/typo.md:6:15` | `.henia/components/typo.md:6:18` |
 | components.md:298 (292) | AD-4: the parse error is minijinja's | `parse template: template: content:1: unclosed action` | `parse template: syntax error: unexpected end of input, expected expression (in content:1)` |
 | runtime.md:670 (668) | AD-13: a `--canonical` read echoes the authored reference sugar | ``:flavor[See `$style-guide` and `$code`.]`` | `:flavor[See :$style-guide and :$code.]` |
+| fixtures/lint/parity.md:153 | AD-13: a backticked sigil lints as `deprecated-reference`, a source-stage warning henia-go lacks | six findings | the six and a `deprecated-reference` warning at skills/guide/SKILL.md:10:5, :10:27, :10:38 and :10:54, naming `:$helper`, `:$absent`, `:/vanished` and `:@ghost` |
 | runtime.md:408 | AD-19: an unparseable preload's reason is brush-parser's message (domain.md divergence) | ``cannot parse the command: 1:6: reached EOF without closing quote `'` `` | `cannot parse the command: unterminated single quote at 1,6 (detected near line 1 col 19)` |
 
 ## Exit changes

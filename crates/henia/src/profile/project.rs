@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 
 use super::compile::yaml;
 use super::{
-    ArtifactMode, ConfigInput, DirectiveFormat, FileId, HarnessConfig, Layout, Profiling, Schemas,
-    SkillMode, SkillTarget, Statusline, StatuslineSource, Strictness,
+    ArtifactMode, ConfigInput, DirectiveFormat, FileId, HarnessConfig, Layout, PreloadSupport,
+    Profiling, Schemas, SkillMode, SkillTarget, Statusline, StatuslineSource, Strictness,
 };
 use crate::artifact::{Artifact, SupportFile, SupportOrigin};
 use crate::build::{
@@ -113,6 +113,10 @@ type Prepared = (
 /// Problems that omit a field or break a schema.
 type Warnings = Vec<String>;
 
+/// A harness's config files, their schema warnings, and the harness inputs
+/// its profile reads none of.
+pub(crate) type RenderedConfig = (Vec<(RelPath, OutputFile)>, Warnings, Vec<String>);
+
 /// An artifact's kind, name and identity.
 struct Identity {
     kind: ArtifactKind,
@@ -143,6 +147,79 @@ impl HarnessConfig {
             &self.skills;
         self.artifacts.contains(ArtifactKind::Skills)
             && modes.listed.get(name).copied().unwrap_or(modes.default) != SkillMode::Dynamic
+    }
+
+    /// Whether the skill `name` is built as its head, the rest served by
+    /// `henia show`.
+    pub(crate) fn hybrid_skill(&self, name: &SkillName) -> bool {
+        let (SkillTarget::Profiled { modes, .. } | SkillTarget::Unprofiled { modes, .. }) =
+            &self.skills;
+        modes.listed.get(name).copied().unwrap_or(modes.default) == SkillMode::Hybrid
+    }
+
+    fn hybrid(&self, identity: &Identity) -> bool {
+        identity.kind == ArtifactKind::Skills
+            && identity
+                .name
+                .parse()
+                .is_ok_and(|name| self.hybrid_skill(&name))
+    }
+
+    /// `body` of a skill or command with its preloads in the form the
+    /// harness takes, a hybrid skill's head given its listings, and the
+    /// tools native preloads need added to `frontmatter`'s allowed tools.
+    fn preloaded(
+        &self,
+        identity: &Identity,
+        mut body: String,
+        frontmatter: &mut Map<String, Value>,
+    ) -> String {
+        let profile = match (identity.kind, &self.skills) {
+            (ArtifactKind::Skills, SkillTarget::Profiled { profile, .. }) => Some(profile),
+            (ArtifactKind::Skills, SkillTarget::Unprofiled { .. }) => None,
+            (ArtifactKind::Commands, _) => self.commands.preloads.as_ref(),
+            _ => return body,
+        };
+        let native = profile.is_some_and(|profile| profile.preloads == PreloadSupport::Native);
+        let name = &identity.name;
+        if self.hybrid(identity) && native {
+            body = format!("!`henia show {name} --head`\n");
+        } else if self.hybrid(identity) {
+            for command in [
+                format!("henia show {name} --toc"),
+                format!("henia context {name}"),
+            ] {
+                let listed = crate::preload::find(&body)
+                    .iter()
+                    .any(|preload| preload.command().as_str() == command);
+                if !listed {
+                    body = format!("{}\n\n!`{command}`\n", body.trim_end_matches('\n'));
+                }
+            }
+        }
+        let (body, tools) = text::preloads(&body, name, native);
+        let field = profile.is_some_and(|profile| {
+            profile
+                .fields
+                .iter()
+                .any(|field| field.as_str() == "allowed-tools")
+        });
+        for tool in tools.into_iter().filter(|_| native) {
+            match frontmatter.get_mut("allowed-tools") {
+                None if field => {
+                    frontmatter.insert("allowed-tools".to_owned(), Value::String(tool));
+                }
+                Some(Value::String(allowed)) if !allowed.is_empty() && !allowed.contains(&tool) => {
+                    allowed.push_str(", ");
+                    allowed.push_str(&tool);
+                }
+                Some(Value::Array(allowed)) if !allowed.contains(&Value::String(tool.clone())) => {
+                    allowed.push(Value::String(tool));
+                }
+                _ => {}
+            }
+        }
+        body
     }
 
     /// Whether the command or agent `name` of `kind` is built.
@@ -252,8 +329,10 @@ impl HarnessConfig {
             file: body.file.clone(),
             message,
         };
-        let (frontmatter, sidecars, warnings) = self.frontmatter(&identity, &raw).map_err(fail)?;
+        let (mut frontmatter, sidecars, warnings) =
+            self.frontmatter(&identity, &raw).map_err(fail)?;
         let (rendered, references) = self.body(&identity, body, served, library).map_err(fail)?;
+        let rendered = self.preloaded(&identity, rendered, &mut frontmatter);
         let (text, spans) = unmarked(&rendered);
         let (document, shift) = document(&frontmatter, &text).map_err(fail)?;
         let spans = spans
@@ -321,20 +400,22 @@ impl HarnessConfig {
                 *value = Value::String(mapped.clone());
             }
         }
+        let mut ctx = self.context("");
         let profile = match (identity.kind, &self.skills) {
             (ArtifactKind::Skills, SkillTarget::Profiled { profile, .. }) => Some(profile),
-            (ArtifactKind::Agents, _) => self.agents.profile.as_ref(),
+            (ArtifactKind::Agents, _) => {
+                if let (Value::Object(ctx), Some(name)) = (&mut ctx, &self.agents.profile_name) {
+                    ctx.insert("profile".to_owned(), Value::String(name.to_string()));
+                }
+                self.agents.profile.as_ref()
+            }
             _ => None,
         };
         let Some(profile) = profile else {
             return Ok((frontmatter, BTreeMap::new(), Vec::new()));
         };
         let compiled = profile
-            .compile(
-                &identity.name,
-                &Value::Object(frontmatter),
-                &self.context(""),
-            )
+            .compile(&identity.name, &Value::Object(frontmatter), &ctx)
             .map_err(|error| error.to_string())?;
         if self.strictness == Strictness::Fail && !compiled.warnings.is_empty() {
             return Err(format!(
@@ -390,10 +471,11 @@ impl HarnessConfig {
             text = text::listings(&text, Some(&identity.name));
         }
         let mut document = Document::parse(&body.file, &text).value;
-        let _head = document.unwrap_directive("head");
-        let mut text = document.to_string();
+        let head = document.unwrap_directive("head");
+        let hybrid = self.hybrid(identity);
+        let mut text = if hybrid { head } else { document }.to_string();
         if skill {
-            text = text::links(&text, served);
+            text = text::links(&text, served, hybrid.then_some(identity.name.as_str()));
         }
         let own = skill.then_some(identity.name.as_str());
         let (text, references) = self.references(&text, own, served, library);
@@ -589,13 +671,14 @@ impl HarnessConfig {
     }
 
     /// The config files the profile renders for `context`, with `shared`
-    /// and the harness's native config, and their schema warnings.
+    /// and the harness's native config, their schema warnings, and the
+    /// harness inputs the profile reads none of.
     pub(crate) fn config_files(
         &self,
         shared: &Map<String, Value>,
         context: &RenderContext,
         output: &str,
-    ) -> Result<(Vec<(RelPath, OutputFile)>, Warnings), String> {
+    ) -> Result<RenderedConfig, String> {
         let Profiling::Profiled {
             profile,
             config,
@@ -603,10 +686,10 @@ impl HarnessConfig {
             ..
         } = &self.profiling
         else {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
         };
         if !self.artifacts.contains(ArtifactKind::Config) {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
         }
         let (install, install_dir) = match context {
             RenderContext::Build => (Value::Null, Value::Null),
@@ -638,6 +721,19 @@ impl HarnessConfig {
         let rendered = profile
             .render_config(&input, &Schemas::pinned(), self.strictness)
             .map_err(|error| error.to_string())?;
+        let mut omitted = Vec::new();
+        if statusline.is_some() {
+            let unread = ConfigInput {
+                harness: Value::Null,
+                ..input
+            };
+            let without = profile
+                .render_config(&unread, &Schemas::pinned(), self.strictness)
+                .map_err(|error| error.to_string())?;
+            if without.files == rendered.files {
+                omitted.push("statusline".to_owned());
+            }
+        }
         let files = rendered
             .files
             .into_iter()
@@ -653,7 +749,27 @@ impl HarnessConfig {
                 (path, file)
             })
             .collect();
-        Ok((files, rendered.warnings))
+        Ok((files, rendered.warnings, omitted))
+    }
+
+    /// The warnings a build gives for the harness inputs `omitted`.
+    ///
+    /// # Errors
+    ///
+    /// When the harness is strict and omits any.
+    pub(crate) fn omissions(&self, omitted: &[String]) -> Result<Warnings, String> {
+        let profile = match &self.profiling {
+            Profiling::Profiled { profile, .. } => profile.name.to_string(),
+            Profiling::Unprofiled => String::new(),
+        };
+        let warnings: Warnings = omitted
+            .iter()
+            .map(|input| format!("profile {profile} has no status line; config.{input} omitted"))
+            .collect();
+        if self.strictness == Strictness::Fail && !warnings.is_empty() {
+            return Err(format!("invalid config: {}", warnings.join("; ")));
+        }
+        Ok(warnings)
     }
 }
 

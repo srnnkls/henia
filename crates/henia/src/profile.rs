@@ -212,6 +212,12 @@ pub struct ArtifactTarget {
     layout: Layout,
     modes: ArtifactModes,
     profile: Option<ArtifactProfile>,
+    /// The harness profile `profile` comes from, which its render context
+    /// names.
+    profile_name: Option<ProfileName>,
+    /// The skill section of a per-type profile, whose preload support a
+    /// command's preloads follow.
+    preloads: Option<ArtifactProfile>,
 }
 
 /// The output layout.
@@ -302,7 +308,6 @@ pub struct Controls {
 
 /// A merged harness profile.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-012")]
 pub struct HarnessProfile {
     name: ProfileName,
     directives: DirectiveFormat,
@@ -310,6 +315,24 @@ pub struct HarnessProfile {
     skill: Option<ArtifactProfile>,
     agent: AgentProfile,
     config_files: BTreeMap<FileId, ConfigFile>,
+}
+
+impl HarnessProfile {
+    /// The commands and agents built into the harness, as `command:<name>`
+    /// and `agent:<name>`.
+    pub(crate) fn builtins(&self) -> Vec<String> {
+        let commands = self
+            .builtin
+            .commands
+            .iter()
+            .map(|name| format!("command:{name}"));
+        let agents = self
+            .builtin
+            .agents
+            .iter()
+            .map(|name| format!("agent:{name}"));
+        commands.chain(agents).collect()
+    }
 }
 
 /// How a profile maps agents; `[command]` is reserved.
@@ -325,7 +348,6 @@ pub enum AgentProfile {
 
 /// How an artifact's metadata maps to a harness.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-012")]
 pub struct ArtifactProfile {
     fields: NonEmpty<FieldName>,
     consume: Vec<FieldName>,

@@ -36,8 +36,8 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 |---|---|---|---|---|---|---|
 | internal/artifact | TestArtifactFullName | ported | `artifact` | `artifact::tests::artifact_full_name` |  | open |
 | internal/artifact | TestArtifactNamespaceField | ported | `artifact` | `artifact::tests::artifact_namespace_field` |  | open |
-| internal/artifact | TestArtifactRender | ported | `build` | `build::tests::artifact_render` | render belongs to profile compile and build (domain.md) | open |
-| internal/artifact | TestArtifactRenderEmptyFrontmatter | ported | `build` | `build::tests::artifact_render_empty_frontmatter` | render belongs to profile compile and build (domain.md) | open |
+| internal/artifact | TestArtifactRender | ported | `build` | `build::tests::artifact_render` | render belongs to profile compile and build (domain.md) | done |
+| internal/artifact | TestArtifactRenderEmptyFrontmatter | ported | `build` | `build::tests::artifact_render_empty_frontmatter` | render belongs to profile compile and build (domain.md) | done |
 | internal/artifact | TestDiscoverArtifacts | ported | `artifact` | `artifact::tests::discover_artifacts` | AD-14: discovery is pure over `Host::tree`'s listing for builds (domain.md) | open |
 | internal/artifact | TestDiscoverLinkedArtifactDirectory | ported | `artifact` | `artifact::tests::discover_linked_artifact_directory` | AD-14: discovery is pure over `Host::tree`'s listing for builds (domain.md) | open |
 | internal/artifact | TestFilesAppliesFiltersToRoot | ported | `host` | `host::tests::files_applies_filters_to_root` | AD-14: the walk is `host::System::walk`; dir and file filters run in pure discovery over its listing (domain.md) | open |
@@ -55,28 +55,28 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/build | TestBuildConfigArtifact | ported | `build` | `build::tests::build_config_artifact` |  | open |
-| internal/build | TestBuildFiltersByHarnessArtifacts | ported | `build` | `build::tests::build_filters_by_harness_artifacts` |  | open |
-| internal/build | TestBuildLocalSource | ported | `build` | `build::tests::build_local_source` |  | open |
-| internal/build | TestBuildMultipleLocalSourcesAndHarnesses | ported | `build` | `build::tests::build_multiple_local_sources_and_harnesses` |  | open |
-| internal/build | TestBuildRejectsInvalidHarnessAndCancellation | ported | `build` | `build::tests::build_rejects_invalid_harness_and_cancellation` |  | open |
-| internal/build | TestBuildTransformApplied | ported | `build` | `build::tests::build_transform_applied` |  | open |
-| internal/build | TestCatalog | ported | `build` | `build::tests::catalog` |  | open |
-| internal/build | TestCleanBuildCannotReplaceCanonicalSource | ported | `build` | `build::tests::clean_build_cannot_replace_canonical_source` |  | open |
-| internal/build | TestCleanBuildPrunesAndKeepsPreviousOutputOnFailure | ported | `build` | `build::tests::clean_build_prunes_and_keeps_previous_output_on_failure` |  | open |
-| internal/build | TestDependencyComponents | ported | `build` | `build::tests::dependency_components` |  | open |
-| internal/build | TestDependencyHarnessDefaults | ported | `build` | `build::tests::dependency_harness_defaults` |  | open |
-| internal/build | TestLinkedSourceTreeBuildsLikeRealTree | ported | `build` | `build::tests::linked_source_tree_builds_like_real_tree` |  | open |
-| internal/build | TestNativeAgentsAndSupportingDocuments | ported | `build` | `build::tests::native_agents_and_supporting_documents` |  | open |
-| internal/build | TestOutputAliasCannotOverwriteSource | ported | `build` | `build::tests::output_alias_cannot_overwrite_source` |  | open |
-| internal/build | TestOutputCollision | ported | `build` | `build::tests::output_collision` |  | open |
-| internal/build | TestOutputInsideSource | ported | `build` | `build::tests::output_inside_source` |  | open |
-| internal/build | TestSupportFileLinkedOutsideSourceBuilds | ported | `build` | `build::tests::support_file_linked_outside_source_builds` |  | open |
-| internal/build | TestSupportFileReadsFromItsRoot | ported | `build` | `build::tests::support_file_reads_from_its_root` |  | open |
-| internal/build | TestSupportFileSourceCannotLeaveSource | ported | `build` | `build::tests::support_file_source_cannot_leave_source` |  | open |
-| internal/build | TestSupportingDocumentsRenderReferences | ported | `build` | `build::tests::supporting_documents_render_references` |  | open |
-| internal/build | TestSupportingDocumentsResolveDirectives | ported | `build` | `build::tests::supporting_documents_resolve_directives` |  | open |
-| internal/build | TestSupportingFilesParticipateInPreflight | ported | `build` | `build::tests::supporting_files_participate_in_preflight` |  | open |
+| internal/build | TestBuildConfigArtifact | ported | `build` | `build::tests::build_config_artifact` | the `[statusline] file` half belongs to henia-cli (HRS-022), which reads the file through `Host` into the script before build | done |
+| internal/build | TestBuildFiltersByHarnessArtifacts | ported | `build` | `build::tests::build_filters_by_harness_artifacts` |  | done |
+| internal/build | TestBuildLocalSource | ported | `build` | `build::tests::build_local_source` |  | done |
+| internal/build | TestBuildMultipleLocalSourcesAndHarnesses | ported | `build` | `build::tests::build_multiple_local_sources_and_harnesses` |  | done |
+| internal/build | TestBuildRejectsInvalidHarnessAndCancellation | ported | `build` | `build::tests::build_rejects_invalid_harness_and_cancellation` | the cancellation half retires: a pure build has no cancellation | done |
+| internal/build | TestBuildTransformApplied | ported | `build` | `build::tests::build_transform_applied` |  | done |
+| internal/build | TestCatalog | ported | `build` | `build::tests::catalog` |  | done |
+| internal/build | TestCleanBuildCannotReplaceCanonicalSource | ported | `build` | `build::tests::clean_build_cannot_replace_canonical_source` |  | done |
+| internal/build | TestCleanBuildPrunesAndKeepsPreviousOutputOnFailure | ported | `build` | `build::tests::clean_build_prunes_and_keeps_previous_output_on_failure` |  | done |
+| internal/build | TestDependencyComponents | ported | `build` | `build::tests::dependency_components` | the removed-composition half is `component::tests::load_reports_removed_templates` | done |
+| internal/build | TestDependencyHarnessDefaults | ported | `build` | `build::tests::dependency_harness_defaults` |  | done |
+| internal/build | TestLinkedSourceTreeBuildsLikeRealTree | ported | `build` | `build::tests::linked_source_tree_builds_like_real_tree` |  | done |
+| internal/build | TestNativeAgentsAndSupportingDocuments | ported | `build` | `build::tests::native_agents_and_supporting_documents` |  | done |
+| internal/build | TestOutputAliasCannotOverwriteSource | ported | `build` | `build::tests::output_alias_cannot_overwrite_source` |  | done |
+| internal/build | TestOutputCollision | ported | `build` | `build::tests::output_collision` |  | done |
+| internal/build | TestOutputInsideSource | ported | `build` | `build::tests::output_inside_source` |  | done |
+| internal/build | TestSupportFileLinkedOutsideSourceBuilds | ported | `build` | `build::tests::support_file_linked_outside_source_builds` |  | done |
+| internal/build | TestSupportFileReadsFromItsRoot | ported | `build` | `build::tests::support_file_reads_from_its_root` |  | done |
+| internal/build | TestSupportFileSourceCannotLeaveSource | ported | `build` | `build::tests::support_file_source_cannot_leave_source` |  | done |
+| internal/build | TestSupportingDocumentsRenderReferences | ported | `build` | `build::tests::supporting_documents_render_references` |  | done |
+| internal/build | TestSupportingDocumentsResolveDirectives | ported | `build` | `build::tests::supporting_documents_resolve_directives` | the preload resolver belongs to henia-cli (HRS-022); `build::expand_support` leaves the preloads | done |
+| internal/build | TestSupportingFilesParticipateInPreflight | ported | `build` | `build::tests::supporting_files_participate_in_preflight` |  | done |
 
 ## internal/caller
 
@@ -265,64 +265,64 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/lint | TestBodyTemplates | ported | `lint` | `lint::tests::body_templates` |  | open |
-| internal/lint | TestConfigChecksOnlyHarnessesThatBuildConfig | ported | `lint` | `lint::tests::config_checks_only_harnesses_that_build_config` |  | open |
-| internal/lint | TestConfigKeysLocateInPrecedenceOrder | ported | `lint` | `lint::tests::config_keys_locate_in_precedence_order` |  | open |
-| internal/lint | TestConfigRenderFailureIsInvalid | ported | `lint` | `lint::tests::config_render_failure_is_invalid` |  | open |
-| internal/lint | TestConfigRulesCanBeDisabled | ported | `lint` | `lint::tests::config_rules_can_be_disabled` |  | open |
-| internal/lint | TestConfigSchemaAndUnusedInputsArePerHarness | ported | `lint` | `lint::tests::config_schema_and_unused_inputs_are_per_harness` |  | open |
-| internal/lint | TestConfigurationAndFailures | ported | `lint` | `lint::tests::configuration_and_failures` |  | open |
-| internal/lint | TestConfiguredProvidersAreLinted | ported | `lint` | `lint::tests::configured_providers_are_linted` |  | open |
-| internal/lint | TestDependencyAndBuiltinReferencesResolve | ported | `lint` | `lint::tests::dependency_and_builtin_references_resolve` |  | open |
-| internal/lint | TestDependencyProvidersCountForDeclaredSlots | ported | `lint` | `lint::tests::dependency_providers_count_for_declared_slots` |  | open |
-| internal/lint | TestDependencySlotDeclarationsCount | ported | `lint` | `lint::tests::dependency_slot_declarations_count` |  | open |
-| internal/lint | TestDistinctDiagnosticsAtOnePositionSurvive | ported | `lint` | `lint::tests::distinct_diagnostics_at_one_position_survive` |  | open |
-| internal/lint | TestDuplicateContentRetainsLinkDestinations | retired | — | — | AD-9: satz `std/duplicates` owns duplicate-content (Lint layers) | open |
-| internal/lint | TestDuplicateContentThresholdAndLiteralContexts | retired | — | — | AD-9: satz `std/duplicates` owns duplicate-content (Lint layers) | open |
-| internal/lint | TestDuplicateDirectiveContentAndRelatedLocations | retired | — | — | AD-9: satz `std/duplicates` owns duplicate-content (Lint layers) | open |
-| internal/lint | TestDuplicateNamesAndCrossFileContent | ported | `lint` | `lint::tests::duplicate_names_and_cross_file_content` |  | open |
-| internal/lint | TestEmptyHeadingsAreIgnored | ported | `lint` | `lint::tests::empty_headings_are_ignored` |  | open |
-| internal/lint | TestExpandedStageComponentDiagnostics | ported | `lint` | `lint::tests::expanded_stage_component_diagnostics` |  | open |
-| internal/lint | TestExpandedStageRulesSeeComponentOutput | ported | `lint` | `lint::tests::expanded_stage_rules_see_component_output` |  | open |
-| internal/lint | TestGitIgnoredPathsAreSkipped | ported | `lint` | `lint::tests::git_ignored_paths_are_skipped` |  | open |
-| internal/lint | TestGroupedModuleRuleReportsUnreferencedSkill | ported | `lint` | `lint::tests::grouped_module_rule_reports_unreferenced_skill` |  | open |
-| internal/lint | TestGroupedRuleLocatesCollectedCaptureWithConfiguredThreshold | ported | `lint` | `lint::tests::grouped_rule_locates_collected_capture_with_configured_threshold` |  | open |
-| internal/lint | TestHeadingReferences | ported | `lint` | `lint::tests::heading_references` |  | open |
-| internal/lint | TestHybridHeadRendersWithHarnessDirectives | ported | `lint` | `lint::tests::hybrid_head_renders_with_harness_directives` |  | open |
-| internal/lint | TestHybridHeadSizeIsCheckedPerHarness | ported | `lint` | `lint::tests::hybrid_head_size_is_checked_per_harness` |  | open |
-| internal/lint | TestIncludedDependencyErrorsSurface | ported | `lint` | `lint::tests::included_dependency_errors_surface` |  | open |
-| internal/lint | TestInlineRules | ported | `lint` | `lint::tests::inline_rules` |  | open |
-| internal/lint | TestInvalidRules | ported | `lint` | `lint::tests::invalid_rules` |  | open |
-| internal/lint | TestKnownValuesArePackageWide | ported | `lint` | `lint::tests::known_values_are_package_wide` |  | open |
-| internal/lint | TestLexicalParagraphs | retired | — | — | AD-9: satz `similarity` owns lexical scoring (INV-4) | open |
-| internal/lint | TestLexicalThresholdsAndDisabling | ported | `lint` | `lint::tests::lexical_thresholds_and_disabling` |  | open |
-| internal/lint | TestLinkedLeavesAreLinted | ported | `lint` | `lint::tests::linked_leaves_are_linted` |  | open |
-| internal/lint | TestLintExpandsDependenciesWithTheirHarnesses | ported | `lint` | `lint::tests::lint_expands_dependencies_with_their_harnesses` |  | open |
-| internal/lint | TestLintResolvesIncludesAsBuild | ported | `lint` | `lint::tests::lint_resolves_includes_as_build` |  | open |
-| internal/lint | TestMCPHeadersTakeOnlyFormsEveryHarnessCarries | ported | `lint` | `lint::tests::mcp_headers_take_only_forms_every_harness_carries` |  | open |
-| internal/lint | TestMCPTransportNeedsExactlyOneOfCommandAndURL | ported | `lint` | `lint::tests::mcp_transport_needs_exactly_one_of_command_and_url` |  | open |
-| internal/lint | TestModulesCompose | ported | `lint` | `lint::tests::modules_compose` |  | open |
-| internal/lint | TestReferencesResolveAndExamplesAreIgnored | ported | `lint` | `lint::tests::references_resolve_and_examples_are_ignored` |  | open |
-| internal/lint | TestRenderedPositionsFollowItemOrigins | ported | `lint` | `lint::tests::rendered_positions_follow_item_origins` |  | open |
-| internal/lint | TestRenderedReferencesComeFromRenderedBodies | ported | `lint` | `lint::tests::rendered_references_come_from_rendered_bodies` |  | open |
-| internal/lint | TestRenderedSkillReferencesFollowHarnessSyntax | ported | `lint` | `lint::tests::rendered_skill_references_follow_harness_syntax` |  | open |
-| internal/lint | TestRenderedSkillSyntaxYieldsToResolvingCommand | ported | `lint` | `lint::tests::rendered_skill_syntax_yields_to_resolving_command` |  | open |
-| internal/lint | TestRenderedStageCoversOnlyConfiguredHarnessesAndFullHybridBodies | ported | `lint` | `lint::tests::rendered_stage_covers_only_configured_harnesses_and_full_hybrid_bodies` |  | open |
-| internal/lint | TestRenderedStageUsesHarnessRendering | ported | `lint` | `lint::tests::rendered_stage_uses_harness_rendering` |  | open |
-| internal/lint | TestRuleWithoutStageFailsLintTest | ported | `lint` | `lint::tests::rule_without_stage_fails_lint_test` |  | open |
-| internal/lint | TestRulesAndPositions | ported | `lint` | `lint::tests::rules_and_positions` |  | open |
-| internal/lint | TestSemanticHubModel | ported | `lint` | `lint::tests::semantic_hub_model` |  | open |
-| internal/lint | TestSemanticLocalModel | ported | `lint` | `lint::tests::semantic_local_model` |  | open |
-| internal/lint | TestSemanticModelLoading | ported | `lint` | `lint::tests::semantic_model_loading` |  | open |
-| internal/lint | TestShownSectionLinks | ported | `lint` | `lint::tests::shown_section_links` |  | open |
-| internal/lint | TestSkillDisablesRule | ported | `lint` | `lint::tests::skill_disables_rule` |  | open |
-| internal/lint | TestSlotAttributesFollowSlotTypes | ported | `lint` | `lint::tests::slot_attributes_follow_slot_types` |  | open |
-| internal/lint | TestSourceStageComponentDiagnostics | ported | `lint` | `lint::tests::source_stage_component_diagnostics` |  | open |
-| internal/lint | TestStdlibExamples | ported | `lint` | `lint::tests::stdlib_examples` |  | open |
-| internal/lint | TestTableRulesThroughNegation | ported | `lint` | `lint::tests::table_rules_through_negation` |  | open |
-| internal/lint | TestUnusedSlotIsCheckedPerHarness | ported | `lint` | `lint::tests::unused_slot_is_checked_per_harness` |  | open |
-| internal/lint | TestVendorRootYieldsNothing | ported | `lint` | `lint::tests::vendor_root_yields_nothing` |  | open |
-| internal/lint | TestWalkLintsArtifactsAndSkillResources | ported | `lint` | `lint::tests::walk_lints_artifacts_and_skill_resources` |  | open |
+| internal/lint | TestBodyTemplates | ported | `lint` | `lint::tests::body_templates` |  | done |
+| internal/lint | TestConfigChecksOnlyHarnessesThatBuildConfig | ported | `lint` | `lint::tests::config_checks_only_harnesses_that_build_config` |  | done |
+| internal/lint | TestConfigKeysLocateInPrecedenceOrder | ported | `lint` | `lint::tests::config_keys_locate_in_precedence_order` |  | done |
+| internal/lint | TestConfigRenderFailureIsInvalid | ported | `lint` | `lint::tests::config_render_failure_is_invalid` |  | done |
+| internal/lint | TestConfigRulesCanBeDisabled | ported | `lint` | `lint::tests::config_rules_can_be_disabled` |  | done |
+| internal/lint | TestConfigSchemaAndUnusedInputsArePerHarness | ported | `lint` | `lint::tests::config_schema_and_unused_inputs_are_per_harness` |  | done |
+| internal/lint | TestConfigurationAndFailures | ported | `lint` | `lint::tests::configuration_and_failures` | the missing-path case belongs to henia-cli (HRS-021), whose path arguments name documents | done |
+| internal/lint | TestConfiguredProvidersAreLinted | ported | `lint` | `lint::tests::configured_providers_are_linted` |  | done |
+| internal/lint | TestDependencyAndBuiltinReferencesResolve | ported | `lint` | `lint::tests::dependency_and_builtin_references_resolve` |  | done |
+| internal/lint | TestDependencyProvidersCountForDeclaredSlots | ported | `lint` | `lint::tests::dependency_providers_count_for_declared_slots` |  | done |
+| internal/lint | TestDependencySlotDeclarationsCount | ported | `lint` | `lint::tests::dependency_slot_declarations_count` |  | done |
+| internal/lint | TestDistinctDiagnosticsAtOnePositionSurvive | ported | `lint` | `lint::tests::distinct_diagnostics_at_one_position_survive` |  | done |
+| internal/lint | TestDuplicateContentRetainsLinkDestinations | retired | — | — | AD-9: satz `std/duplicates` owns duplicate-content (Lint layers) | done |
+| internal/lint | TestDuplicateContentThresholdAndLiteralContexts | retired | — | — | AD-9: satz `std/duplicates` owns duplicate-content (Lint layers) | done |
+| internal/lint | TestDuplicateDirectiveContentAndRelatedLocations | retired | — | — | AD-9: satz `std/duplicates` owns duplicate-content (Lint layers) | done |
+| internal/lint | TestDuplicateNamesAndCrossFileContent | ported | `lint` | `lint::tests::duplicate_names_and_cross_file_content` |  | done |
+| internal/lint | TestEmptyHeadingsAreIgnored | ported | `lint` | `lint::tests::empty_headings_are_ignored` |  | done |
+| internal/lint | TestExpandedStageComponentDiagnostics | ported | `lint` | `lint::tests::expanded_stage_component_diagnostics` |  | done |
+| internal/lint | TestExpandedStageRulesSeeComponentOutput | ported | `lint` | `lint::tests::expanded_stage_rules_see_component_output` |  | done |
+| internal/lint | TestGitIgnoredPathsAreSkipped | ported | `host` | `host::tests::git_ignored_paths_are_skipped` | path collection is `host::System::walk` plus the CLI's path arguments (AD-14), not lint over a `Library` | open |
+| internal/lint | TestGroupedModuleRuleReportsUnreferencedSkill | ported | `lint` | `lint::tests::grouped_module_rule_reports_unreferenced_skill` |  | done |
+| internal/lint | TestGroupedRuleLocatesCollectedCaptureWithConfiguredThreshold | ported | `lint` | `lint::tests::grouped_rule_locates_collected_capture_with_configured_threshold` |  | done |
+| internal/lint | TestHeadingReferences | ported | `lint` | `lint::tests::heading_references` |  | done |
+| internal/lint | TestHybridHeadRendersWithHarnessDirectives | ported | `lint` | `lint::tests::hybrid_head_renders_with_harness_directives` |  | done |
+| internal/lint | TestHybridHeadSizeIsCheckedPerHarness | ported | `lint` | `lint::tests::hybrid_head_size_is_checked_per_harness` |  | done |
+| internal/lint | TestIncludedDependencyErrorsSurface | ported | `lint` | `lint::tests::included_dependency_errors_surface` |  | done |
+| internal/lint | TestInlineRules | ported | `lint` | `lint::tests::inline_rules` |  | done |
+| internal/lint | TestInvalidRules | ported | `lint` | `lint::tests::invalid_rules` |  | done |
+| internal/lint | TestKnownValuesArePackageWide | ported | `lint` | `lint::tests::known_values_are_package_wide` |  | done |
+| internal/lint | TestLexicalParagraphs | retired | — | — | AD-9: satz `similarity` owns lexical scoring (INV-4) | done |
+| internal/lint | TestLexicalThresholdsAndDisabling | ported | `lint` | `lint::tests::lexical_thresholds_and_disabling` |  | done |
+| internal/lint | TestLinkedLeavesAreLinted | ported | `host` | `host::tests::linked_leaves_are_linted` | path collection is `host::System::walk` plus the CLI's path arguments (AD-14), not lint over a `Library` | open |
+| internal/lint | TestLintExpandsDependenciesWithTheirHarnesses | ported | `lint` | `lint::tests::lint_expands_dependencies_with_their_harnesses` |  | done |
+| internal/lint | TestLintResolvesIncludesAsBuild | ported | `lint` | `lint::tests::lint_resolves_includes_as_build` |  | done |
+| internal/lint | TestMCPHeadersTakeOnlyFormsEveryHarnessCarries | ported | `lint` | `lint::tests::mcp_headers_take_only_forms_every_harness_carries` |  | done |
+| internal/lint | TestMCPTransportNeedsExactlyOneOfCommandAndURL | ported | `lint` | `lint::tests::mcp_transport_needs_exactly_one_of_command_and_url` |  | done |
+| internal/lint | TestModulesCompose | ported | `lint` | `lint::tests::modules_compose` |  | done |
+| internal/lint | TestReferencesResolveAndExamplesAreIgnored | ported | `lint` | `lint::tests::references_resolve_and_examples_are_ignored` |  | done |
+| internal/lint | TestRenderedPositionsFollowItemOrigins | ported | `lint` | `lint::tests::rendered_positions_follow_item_origins` |  | done |
+| internal/lint | TestRenderedReferencesComeFromRenderedBodies | ported | `lint` | `lint::tests::rendered_references_come_from_rendered_bodies` |  | done |
+| internal/lint | TestRenderedSkillReferencesFollowHarnessSyntax | ported | `lint` | `lint::tests::rendered_skill_references_follow_harness_syntax` |  | done |
+| internal/lint | TestRenderedSkillSyntaxYieldsToResolvingCommand | ported | `lint` | `lint::tests::rendered_skill_syntax_yields_to_resolving_command` |  | done |
+| internal/lint | TestRenderedStageCoversOnlyConfiguredHarnessesAndFullHybridBodies | ported | `lint` | `lint::tests::rendered_stage_covers_only_configured_harnesses_and_full_hybrid_bodies` |  | done |
+| internal/lint | TestRenderedStageUsesHarnessRendering | ported | `lint` | `lint::tests::rendered_stage_uses_harness_rendering` |  | done |
+| internal/lint | TestRuleWithoutStageFailsLintTest | ported | `lint` | `lint::tests::rule_without_stage_fails_lint_test` |  | done |
+| internal/lint | TestRulesAndPositions | ported | `lint` | `lint::tests::rules_and_positions` |  | done |
+| internal/lint | TestSemanticHubModel | ported | `lint` | `lint::tests::semantic_hub_model` |  | done |
+| internal/lint | TestSemanticLocalModel | ported | `lint` | `lint::tests::semantic_local_model` |  | done |
+| internal/lint | TestSemanticModelLoading | ported | `lint` | `lint::tests::semantic_model_loading` |  | done |
+| internal/lint | TestShownSectionLinks | ported | `lint` | `lint::tests::shown_section_links` |  | done |
+| internal/lint | TestSkillDisablesRule | ported | `lint` | `lint::tests::skill_disables_rule` |  | done |
+| internal/lint | TestSlotAttributesFollowSlotTypes | ported | `lint` | `lint::tests::slot_attributes_follow_slot_types` |  | done |
+| internal/lint | TestSourceStageComponentDiagnostics | ported | `lint` | `lint::tests::source_stage_component_diagnostics` |  | done |
+| internal/lint | TestStdlibExamples | ported | `lint` | `lint::tests::stdlib_examples` |  | done |
+| internal/lint | TestTableRulesThroughNegation | ported | `lint` | `lint::tests::table_rules_through_negation` |  | done |
+| internal/lint | TestUnusedSlotIsCheckedPerHarness | ported | `lint` | `lint::tests::unused_slot_is_checked_per_harness` |  | done |
+| internal/lint | TestVendorRootYieldsNothing | ported | `host` | `host::tests::vendor_root_yields_nothing` | path collection is `host::System::walk` plus the CLI's path arguments (AD-14), not lint over a `Library` | open |
+| internal/lint | TestWalkLintsArtifactsAndSkillResources | ported | `lint` | `lint::tests::walk_lints_artifacts_and_skill_resources` | the library-membership half; the explicit-document half belongs to henia-cli (HRS-021), whose path arguments name documents | done |
 
 ## internal/markup
 
@@ -534,11 +534,11 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/target | TestExists | ported | `build` | `build::tests::publish::exists` | HRS-013: a filesystem stat belongs to the staged publish | open |
+| internal/target | TestExists | ported | `build` | `build::tests::publish::exists` | HRS-013: a filesystem stat belongs to the staged publish | done |
 | internal/target | TestFlatTargetPath | ported | `build` | `build::tests::target::flat_target_path` |  | done |
 | internal/target | TestFlatWriteWithResources | ported | `build` | `build::tests::target::flat_write_with_resources` |  | done |
 | internal/target | TestGeneratedFileConflictsWithResource | ported | `build` | `build::tests::target::generated_file_conflicts_with_resource` |  | done |
-| internal/target | TestGeneratedFilesCannotEscapeRoot | ported | `build` | `build::tests::publish::generated_files_cannot_escape_root` | HRS-013: `RelPath` makes a lexical escape unrepresentable; the symlink escape belongs to the staged publish | open |
+| internal/target | TestGeneratedFilesCannotEscapeRoot | ported | `build` | `build::tests::publish::generated_files_cannot_escape_root` | HRS-013: `RelPath` makes a lexical escape unrepresentable; the symlink escape belongs to the staged publish | done |
 | internal/target | TestNewFromConfig | ported | `build` | `build::tests::target::new_from_config` |  | done |
 | internal/target | TestTargetPath | ported | `build` | `build::tests::target::target_path` |  | done |
 | internal/target | TestWrite | ported | `build` | `build::tests::target::write` |  | done |
@@ -568,8 +568,8 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/transform | TestMarkupPipeline | ported | `build` | `build::tests::transform::markup_pipeline` |  | done |
 | internal/transform | TestNestedFrontmatterTemplates | ported | `build` | `build::tests::transform::nested_frontmatter_templates` |  | done |
 | internal/transform | TestReferencesAfterCodeBlocks | ported | `build` | `build::tests::transform::references_after_code_blocks` |  | done |
-| internal/transform | TestRenderDocument | ported | `build` | `build::tests::transform::render_document` | the xml and keep cases; the markdown and head case ports with hybrid heads (HRS-013) and `runtime::show` (HRS-021) | done |
-| internal/transform | TestRenderLinks | ported | `build` | `build::tests::transform::render_links` | the static-build cases; the library-link and head cases port with `runtime::show` (HRS-021) and hybrid heads (HRS-013) | done |
+| internal/transform | TestRenderDocument | ported | `build` | `build::tests::transform::render_document` | the markdown case renders through the hybrid head; the full-body head case ports with `runtime::show` (HRS-021) | done |
+| internal/transform | TestRenderLinks | ported | `build` | `build::tests::transform::render_links` | the library-link cases render through the hybrid head; the full-body library-link case ports with `runtime::show` (HRS-021) | done |
 | internal/transform | TestTransformArtifact | ported | `build` | `build::tests::transform::transform_artifact` |  | done |
 | internal/transform | TestTransformKeyThenValueMapping | ported | `build` | `build::tests::transform::transform_key_then_value_mapping` |  | done |
 | internal/transform | TestTransformListingsByteIdentical | ported | `build` | `build::tests::transform::transform_listings_byte_identical` |  | done |

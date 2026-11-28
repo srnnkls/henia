@@ -1,15 +1,31 @@
 //! Lint: rules, stages, findings and the semantic model settings.
 
+mod components;
+mod configs;
+mod corpus;
+mod deprecated;
+mod rules;
+mod tomlpos;
+mod views;
 pub mod wire;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
+use satz::similarity::Embed;
+
+pub use self::rules::RuleSet;
+use crate::artifact::Source;
 use crate::build::HarnessBuild;
-use crate::config::Config;
-use crate::library::Library;
+use crate::component::{self, Declaration};
+use crate::config::{Config, LayerOrigin, LocalOf};
+use crate::library::{Library, Package, PackageSettings, Tier};
 use crate::name::{CommitId, HarnessName, NonEmpty, RuleId, grammar, text_name};
+use crate::profile::ProfileLayers;
 
 /// Why lint settings do not parse or lint cannot run.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -29,6 +45,10 @@ pub enum LintError {
         "semantic.model or semantic.model_path is required when semantic checks are enabled; name a Hugging Face repo id or a local Model2Vec model directory"
     )]
     ModelRequired,
+    /// A rule, module or rule config that does not compile, or a rule that
+    /// fails to run.
+    #[error("{0}")]
+    Rules(String),
 }
 
 text_name!(
@@ -119,6 +139,8 @@ pub struct Finding {
     rule: RuleId,
     severity: Severity,
     stage: Stage,
+    /// The rule declares no stage, so findings print none.
+    undeclared: bool,
     at: Location,
     message: String,
     evidence: Evidence,
@@ -333,34 +355,78 @@ impl LintSettings {
     }
 }
 
-/// A lint module.
-#[derive(Debug, Clone, PartialEq)]
+/// A lint module: its path below its lint directory and its Markdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Module {
-    path: PathBuf,
-    frontmatter: wire::ModuleFrontmatter,
-    source: String,
+    path: String,
+    text: String,
 }
 
-/// A `[[lint.rules]]` rule.
-#[derive(Debug, Clone, PartialEq)]
-pub struct InlineRule {
-    rule: wire::InlineRuleToml,
+/// Where a henia.toml layer comes from and its text, for locating config
+/// findings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerSource {
+    origin: LayerOrigin,
+    text: String,
 }
 
-/// A `[lint.config.<rule>]` table.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RuleConfig {
-    severity: Option<Severity>,
-    values: BTreeMap<String, serde_json::Value>,
+impl LayerSource {
+    /// The layer read from `origin` with `text`.
+    #[must_use]
+    pub fn new(origin: LayerOrigin, text: String) -> Self {
+        Self { origin, text }
+    }
+
+    /// The file the layer was read from.
+    fn path(&self) -> Option<&Path> {
+        match &self.origin {
+            LayerOrigin::Defaults => None,
+            LayerOrigin::User(path)
+            | LayerOrigin::Project(path)
+            | LayerOrigin::Package(_, path)
+            | LayerOrigin::ProjectOverride(path)
+            | LayerOrigin::Local(
+                LocalOf::User(path) | LocalOf::Project(path) | LocalOf::Package(_, path),
+            ) => Some(path),
+        }
+    }
 }
 
-/// The rules a lint run applies.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RuleSet {
-    modules: Vec<Module>,
-    inline: Vec<InlineRule>,
-    config: BTreeMap<RuleId, RuleConfig>,
-    disabled: BTreeSet<RuleId>,
+/// The semantic model the CLI loaded and the name findings report it by.
+#[derive(Debug, Clone)]
+pub struct SemanticModel {
+    name: ModelName,
+    embed: Arc<dyn Embed>,
+}
+
+impl SemanticModel {
+    /// `embed`, reported as `name`.
+    #[must_use]
+    pub fn new(name: ModelName, embed: Arc<dyn Embed>) -> Self {
+        Self { name, embed }
+    }
+}
+
+/// What a lint run reads besides its inputs: the day, the model and the
+/// harness profiles.
+#[derive(Debug, Clone)]
+pub struct LintEnv {
+    today: SystemTime,
+    model: Option<SemanticModel>,
+    profiles: ProfileLayers,
+}
+
+impl LintEnv {
+    /// Counting review ages from `today`, comparing meaning with `model`,
+    /// rendering harnesses with `profiles`.
+    #[must_use]
+    pub fn new(today: SystemTime, model: Option<SemanticModel>, profiles: ProfileLayers) -> Self {
+        Self {
+            today,
+            model,
+            profiles,
+        }
+    }
 }
 
 /// The result of a lint run.
@@ -372,18 +438,414 @@ pub enum LintOutcome {
     Findings(NonEmpty<Finding>),
 }
 
+/// A rule's example that does not hold, or a rule `lint test` rejects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExampleFailure {
+    rule: RuleId,
+    module: String,
+    fault: Fault,
+}
+
+/// What is wrong with a rule's examples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    /// The rule declares no stage.
+    NoStage,
+    /// A Matches example at this line reports nothing.
+    Silent(u32),
+    /// A Passes example at this line reports this many findings.
+    Reported(u32, usize),
+}
+
+impl fmt::Display for ExampleFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (rule, module) = (&self.rule, &self.module);
+        match self.fault {
+            Fault::NoStage => write!(
+                f,
+                "{module}: {rule} declares no stage; set stage: source, expanded, rendered in the module frontmatter"
+            ),
+            Fault::Silent(line) => write!(
+                f,
+                "{module}:{line}: {rule} should report this example, but did not"
+            ),
+            Fault::Reported(line, found) => write!(
+                f,
+                "{module}:{line}: {rule} should pass this example, but reported {found} diagnostics"
+            ),
+        }
+    }
+}
+
+/// A component diagnostic in a document's coordinates.
+#[derive(Debug, Clone)]
+struct Raised {
+    rule: String,
+    severity: Severity,
+    origin: satz::Origin,
+    message: String,
+    notes: Vec<String>,
+}
+
+impl From<&component::Diagnostic> for Raised {
+    fn from(diagnostic: &component::Diagnostic) -> Self {
+        Self {
+            rule: diagnostic.id().as_str().to_owned(),
+            severity: diagnostic.severity(),
+            origin: diagnostic.origin().clone(),
+            message: diagnostic.message().to_owned(),
+            notes: diagnostic.notes().to_vec(),
+        }
+    }
+}
+
+impl Raised {
+    fn finding(self, stage: Stage) -> Option<Finding> {
+        Some(Finding {
+            rule: self.rule.parse().ok()?,
+            severity: self.severity,
+            stage,
+            undeclared: false,
+            at: located(self.origin.file(), &self.origin),
+            message: self.message,
+            evidence: Evidence::None,
+            notes: self.notes.into_iter().map(Note).collect(),
+        })
+    }
+}
+
+/// The location of `origin`, reported in `file`: line and column 1 for a
+/// whole file.
+fn located(file: &str, origin: &satz::Origin) -> Location {
+    let one = NonZeroU32::MIN;
+    let (line, column) = origin.position().map_or((one, one), |at| {
+        (
+            NonZeroU32::new(at.line()).unwrap_or(one),
+            NonZeroU32::new(at.column()).unwrap_or(one),
+        )
+    });
+    Location::Point {
+        path: PathBuf::from(file),
+        line,
+        column,
+    }
+}
+
+impl Finding {
+    /// What identifies a finding across harnesses.
+    fn key(&self) -> FindingKey {
+        let (path, line, column) = match &self.at {
+            Location::Point { path, line, column } => (path.clone(), line.get(), column.get()),
+            Location::File(path) => (path.clone(), 0, 0),
+            Location::Nowhere => (PathBuf::new(), 0, 0),
+        };
+        (
+            self.rule.to_string(),
+            path,
+            line,
+            column,
+            self.message.clone(),
+        )
+    }
+
+    fn harness(&self) -> Option<&HarnessName> {
+        match &self.stage {
+            Stage::Source => None,
+            Stage::Expanded(reach) | Stage::Rendered(reach) | Stage::Config(reach) => match reach {
+                Reach::EveryHarness => None,
+                Reach::Harness(name) => Some(name),
+            },
+        }
+    }
+
+    fn reached(mut self, reach: Reach) -> Self {
+        self.stage = match self.stage {
+            Stage::Source => Stage::Source,
+            Stage::Expanded(_) => Stage::Expanded(reach),
+            Stage::Rendered(_) => Stage::Rendered(reach),
+            Stage::Config(_) => Stage::Config(reach),
+        };
+        self
+    }
+}
+
+/// What identifies a finding across harnesses: rule, path, line, column
+/// and message.
+type FindingKey = (String, PathBuf, u32, u32, String);
+
+/// Findings each harness reports, merged where every harness reports one.
+#[derive(Default)]
+struct PerHarness {
+    order: Vec<FindingKey>,
+    found: BTreeMap<FindingKey, (Finding, BTreeSet<HarnessName>)>,
+}
+
+impl PerHarness {
+    fn add(&mut self, harness: &HarnessName, findings: Vec<Finding>) {
+        for finding in findings {
+            let key = finding.key();
+            let entry = self.found.entry(key.clone()).or_insert_with(|| {
+                self.order.push(key);
+                (finding, BTreeSet::new())
+            });
+            entry.1.insert(harness.clone());
+        }
+    }
+
+    fn findings(mut self, harnesses: usize) -> Vec<Finding> {
+        let mut out = Vec::new();
+        for key in self.order {
+            let Some((finding, reached)) = self.found.remove(&key) else {
+                continue;
+            };
+            if reached.len() == harnesses {
+                out.push(finding.reached(Reach::EveryHarness));
+                continue;
+            }
+            for harness in reached {
+                out.push(finding.clone().reached(Reach::Harness(harness)));
+            }
+        }
+        out
+    }
+}
+
+/// The rules lint ran that component checks supersede in the files they
+/// check.
+const SUPERSEDED: [&str; 2] = ["invalid-markup", "invalid-template"];
+
 /// Lints the library, its config and the harness builds.
+///
+/// `builds` name the harnesses lint renders for, every preset when there
+/// are none; lint renders harness config itself, so they leave it out.
 ///
 /// # Errors
 ///
-/// When a rule cannot compile or a model cannot load.
-#[expect(clippy::todo, reason = "ported in HRS-014")]
+/// When a rule's query fails.
 pub fn lint(
     library: &Library,
     config: &Config,
+    texts: &[LayerSource],
+    declarations: &[Declaration],
     builds: &[HarnessBuild],
     rules: &RuleSet,
+    env: &LintEnv,
 ) -> Result<LintOutcome, LintError> {
-    let _ = (library, config, builds, rules);
-    todo!()
+    let names: Vec<HarnessName> = builds.iter().map(|build| build.harness().clone()).collect();
+    let tables = views::Tables::new(library, config, &names);
+    let (views, failed) = views::views(library, config, declarations, &tables, &env.profiles);
+    let project_config = texts
+        .iter()
+        .find(|text| matches!(text.origin, LayerOrigin::Project(_)))
+        .and_then(LayerSource::path)
+        .map_or_else(|| PathBuf::from("henia.toml"), Path::to_owned);
+    let base = corpus::Base {
+        docs: corpus::Base::documents(library),
+        known: corpus::Base::known(library),
+        slots: corpus::SlotFacts::new(library, config, &project_config),
+        builtin: configs::builtins(&tables, &env.profiles),
+        declarations,
+        today: env.today,
+        embed: env
+            .model
+            .as_ref()
+            .filter(|_| rules.semantic())
+            .map(|model| Arc::clone(&model.embed)),
+    };
+    let model = env.model.as_ref().map(|model| &model.name);
+    let (checks, checked) =
+        components::findings(library, declarations, &base, &tables, &views, rules);
+    let source = base.corpus(&BTreeMap::new());
+    let mut findings = run(rules, StageKind::Source, &source, &Stage::Source, model)?;
+    findings.extend(deprecated::findings(&base, rules));
+    for (kind, stage) in [
+        (StageKind::Expanded, Stage::Expanded as fn(Reach) -> Stage),
+        (StageKind::Rendered, Stage::Rendered),
+    ] {
+        if views.is_empty() {
+            findings.extend(run(
+                rules,
+                kind,
+                &source,
+                &stage(Reach::EveryHarness),
+                model,
+            )?);
+            continue;
+        }
+        let mut specific = PerHarness::default();
+        for view in &views {
+            let staged = match kind {
+                StageKind::Expanded => &view.expanded,
+                StageKind::Source | StageKind::Rendered => &view.rendered,
+            };
+            let built = base.corpus(staged);
+            let stage = stage(Reach::Harness(view.name.clone()));
+            specific.add(&view.name, run(rules, kind, &built, &stage, model)?);
+        }
+        findings.extend(specific.findings(views.len()));
+    }
+    findings.retain(|finding| {
+        !SUPERSEDED.contains(&finding.rule.as_str())
+            || !matches!(&finding.at, Location::Point { path, .. } if checked.contains(path))
+    });
+    findings.extend(checks);
+    findings.extend(configs::findings(
+        config,
+        texts,
+        &tables,
+        &env.profiles,
+        rules,
+    ));
+    findings.extend(configs::failed_plans(texts, failed, rules));
+    findings.sort_by(|a, b| {
+        let order = |finding: &Finding| {
+            let (rule, path, line, column, message) = finding.key();
+            (path, line, column, rule, message)
+        };
+        order(a)
+            .cmp(&order(b))
+            .then_with(|| a.harness().cmp(&b.harness()))
+    });
+    findings.dedup_by(|a, b| a.key() == b.key() && a.harness() == b.harness());
+    Ok(NonEmpty::new(findings).map_or(LintOutcome::Clean, LintOutcome::Findings))
 }
+
+/// The findings of the rules of stage `kind` over `built`.
+fn run(
+    rules: &RuleSet,
+    kind: StageKind,
+    built: &corpus::Built,
+    stage: &Stage,
+    model: Option<&ModelName>,
+) -> Result<Vec<Finding>, LintError> {
+    let selected = rules.at(kind);
+    if selected.is_empty() {
+        return Ok(Vec::new());
+    }
+    let diagnostics = rules
+        .plan()
+        .run(&built.corpus, &satz::lint::Selection::Only(selected))
+        .map_err(|error| LintError::Rules(format!("{error}: {}", source_text(&error))))?;
+    Ok(diagnostics
+        .iter()
+        .filter_map(|diagnostic| {
+            let file = built.file(diagnostic.origin());
+            if built.dependency(file) {
+                return None;
+            }
+            let related = diagnostic
+                .related()
+                .first()
+                .map(|origin| located(built.file(origin), origin));
+            let evidence = match (diagnostic.score(), related) {
+                (Some(score), related) => Evidence::Similarity {
+                    score: score.value(),
+                    method: match score {
+                        satz::lint::Score::Jaccard { .. } => Method::Jaccard,
+                        satz::lint::Score::Containment { .. } => Method::Containment,
+                        _ => Method::Cosine {
+                            model: model.cloned().or_else(|| match score {
+                                satz::lint::Score::Cosine { model, .. } => model.parse().ok(),
+                                _ => None,
+                            })?,
+                        },
+                    },
+                    shared: match score {
+                        satz::lint::Score::Jaccard { shared, .. }
+                        | satz::lint::Score::Containment { shared, .. } => shared.clone(),
+                        _ => Vec::new(),
+                    },
+                    related,
+                },
+                (None, Some(related)) => Evidence::Related(related),
+                (None, None) => Evidence::None,
+            };
+            Some(Finding {
+                rule: diagnostic.rule().clone(),
+                severity: diagnostic.severity(),
+                stage: stage.clone(),
+                undeclared: rules.stage(diagnostic.rule()) == StageDecl::Undeclared,
+                at: located(file, diagnostic.origin()),
+                message: diagnostic.message().to_owned(),
+                evidence,
+                notes: Vec::new(),
+            })
+        })
+        .collect())
+}
+
+fn source_text(error: &satz::lint::RunError) -> String {
+    std::error::Error::source(error).map_or_else(String::new, ToString::to_string)
+}
+
+/// Runs every rule's examples, and reports each rule without a stage.
+///
+/// # Errors
+///
+/// When an example's rule fails to run.
+pub fn test(rules: &RuleSet) -> Result<Vec<ExampleFailure>, LintError> {
+    let mut failures = Vec::new();
+    for meta in rules.plan().rules() {
+        if rules.stage(&meta.id) == StageDecl::Undeclared {
+            failures.push(ExampleFailure {
+                rule: meta.id.clone(),
+                module: meta.module.clone(),
+                fault: Fault::NoStage,
+            });
+        }
+    }
+    for example in rules.plan().examples() {
+        let built = example_corpus(&example.text, SystemTime::now());
+        let outcome = rules
+            .plan()
+            .run_example(example, &built.corpus)
+            .map_err(|error| LintError::Rules(format!("{error}: {}", source_text(&error))))?;
+        if let satz::lint::Outcome::Fail { found } = outcome {
+            failures.push(ExampleFailure {
+                rule: example.rule.clone(),
+                module: example.module.clone(),
+                fault: if example.expect == satz::lint::Expect::Matches {
+                    Fault::Silent(example.line)
+                } else {
+                    Fault::Reported(example.line, found)
+                },
+            });
+        }
+    }
+    Ok(failures)
+}
+
+/// The source-stage corpus of an example: a project holding the one skill
+/// `example` with `text` as its `SKILL.md`.
+fn example_corpus(text: &str, today: SystemTime) -> corpus::Built {
+    let root = PathBuf::from("/example");
+    let package = Package::new(
+        "example"
+            .parse()
+            .unwrap_or_else(|_| unreachable!("example is a package name")),
+        Tier::Project,
+        root.clone(),
+        PackageSettings::Unconfigured,
+    );
+    let main = Source::new(root.join("skills/example/SKILL.md"), text.to_owned());
+    let library = crate::library::open(vec![(package, vec![main])]);
+    let config = crate::config::merge(
+        &[],
+        &crate::config::Environment::default(),
+        &crate::profile::Extensions::embedded(),
+    )
+    .unwrap_or_else(|_| unreachable!("no layers merge"));
+    let base = corpus::Base {
+        docs: corpus::Base::documents(&library),
+        known: corpus::Base::known(&library),
+        slots: corpus::SlotFacts::new(&library, &config, &root.join("henia.toml")),
+        builtin: Vec::new(),
+        declarations: &[],
+        today,
+        embed: None,
+    };
+    base.corpus(&BTreeMap::new())
+}
+
+#[cfg(test)]
+mod tests;

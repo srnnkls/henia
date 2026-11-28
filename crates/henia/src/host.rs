@@ -13,13 +13,14 @@ pub use schema::SchemaCache;
 use schema::cache_name;
 
 use std::collections::BTreeSet;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
 
 use crate::artifact::ArtifactError;
-use crate::name::NonEmpty;
+use crate::name::{FileMode, NonEmpty};
 
 /// Why an effect failed.
 #[derive(Debug, thiserror::Error)]
@@ -224,6 +225,36 @@ pub trait Host {
         Err(HostError::Unsupported("inspect directories"))
     }
 
+    /// Moves `from` to `to`; an empty directory at `to` is replaced.
+    ///
+    /// # Errors
+    ///
+    /// When `from` is missing, `to`'s parent is missing or `to` is occupied.
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), HostError> {
+        let _ = (from, to);
+        Err(HostError::Unsupported("rename paths"))
+    }
+
+    /// A file's permissions, symlinks followed.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be inspected.
+    fn mode(&self, path: &Path) -> Result<FileMode, HostError> {
+        let _ = path;
+        Err(HostError::Unsupported("read file modes"))
+    }
+
+    /// Sets a file's permissions, symlinks followed.
+    ///
+    /// # Errors
+    ///
+    /// When the file's permissions cannot be set.
+    fn set_mode(&self, path: &Path, mode: FileMode) -> Result<(), HostError> {
+        let _ = (path, mode);
+        Err(HostError::Unsupported("set file modes"))
+    }
+
     /// The current time; a host without a clock reads the epoch.
     fn now(&self) -> SystemTime {
         SystemTime::UNIX_EPOCH
@@ -383,6 +414,22 @@ impl Host for System {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(source) => Err(io_error(path, source)),
         }
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), HostError> {
+        fs::rename(from, to).map_err(|source| io_error(to, source))
+    }
+
+    fn mode(&self, path: &Path) -> Result<FileMode, HostError> {
+        let metadata = fs::metadata(path).map_err(|source| io_error(path, source))?;
+        format!("{:o}", metadata.permissions().mode() & 0o777)
+            .parse()
+            .map_err(|_| unreachable!("permission bits are a file mode"))
+    }
+
+    fn set_mode(&self, path: &Path, mode: FileMode) -> Result<(), HostError> {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode.bits()))
+            .map_err(|source| io_error(path, source))
     }
 
     fn now(&self) -> SystemTime {

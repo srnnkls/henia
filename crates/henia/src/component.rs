@@ -1040,6 +1040,21 @@ impl Declaration {
         self.attributes.get(&AttrName(key.to_owned()))
     }
 
+    /// Whether the attribute `key` takes slot names.
+    pub(crate) fn takes_slots(&self, key: &str) -> bool {
+        self.attribute(key).is_some_and(|attribute| {
+            matches!(
+                attribute.ty,
+                AttrType::Slot | AttrType::List(ItemType::Slot)
+            )
+        })
+    }
+
+    /// Whether a call's body is plain text, its directives literal.
+    pub(crate) fn holds_text(&self) -> bool {
+        matches!(self.body, BodySpec::Text { .. })
+    }
+
     /// Whether calls may set attributes it does not declare.
     fn open(&self) -> bool {
         matches!(

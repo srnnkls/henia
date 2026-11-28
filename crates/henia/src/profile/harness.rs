@@ -318,6 +318,11 @@ impl Parse<'_> {
                 ArtifactMode::Static
             },
         );
+        let preloads = profile
+            .as_ref()
+            .filter(|_| per_type && kind == "commands")
+            .and_then(|profile| profile.skill.clone());
+        let profile_name = profile.as_ref().map(|profile| profile.name.clone());
         let profile = match kind {
             "agents" => profile.and_then(|profile| agent_section(profile, per_type)),
             _ => None,
@@ -325,7 +330,9 @@ impl Parse<'_> {
         Some(ArtifactTarget {
             layout,
             modes: ArtifactModes { default, listed },
+            profile_name: profile_name.filter(|_| profile.is_some()),
             profile,
+            preloads,
         })
     }
 

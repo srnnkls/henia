@@ -1,7 +1,7 @@
 //! A parse problem with the place it comes from.
 
 use std::error::Error;
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use satz::Origin;
 
@@ -45,4 +45,15 @@ impl<K: Error + 'static> Error for Problem<K> {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         self.kind.source()
     }
+}
+
+/// `error` and each of its causes, joined by `: `.
+pub(crate) fn chained(error: &dyn Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let _ = write!(text, ": {cause}");
+        source = cause.source();
+    }
+    text
 }

@@ -139,3 +139,71 @@ pub struct LocationJson {
     /// The column.
     pub column: u32,
 }
+
+impl From<&super::Finding> for FindingJson {
+    fn from(finding: &super::Finding) -> Self {
+        use super::{Evidence, Location, Method, Reach, Stage};
+        let place = |at: &Location| match at {
+            Location::Point { path, line, column } => (
+                path.to_string_lossy().into_owned(),
+                line.get(),
+                column.get(),
+            ),
+            Location::File(path) => (path.to_string_lossy().into_owned(), 0, 0),
+            Location::Nowhere => (String::new(), 0, 0),
+        };
+        let related = |at: &Location| {
+            let (path, line, column) = place(at);
+            vec![LocationJson { path, line, column }]
+        };
+        let (path, line, column) = place(&finding.at);
+        let (stage, reach) = match &finding.stage {
+            Stage::Source => ("source", None),
+            Stage::Expanded(reach) => ("expanded", Some(reach)),
+            Stage::Rendered(reach) => ("rendered", Some(reach)),
+            Stage::Config(reach) => ("config", Some(reach)),
+        };
+        let mut json = Self {
+            path,
+            line,
+            column,
+            severity: finding.severity.to_string(),
+            rule: finding.rule.to_string(),
+            message: finding.message.clone(),
+            related: None,
+            similarity: None,
+            method: None,
+            shared_phrases: None,
+            model: None,
+            stage: (!finding.undeclared).then(|| stage.to_owned()),
+            harness: match reach {
+                Some(Reach::Harness(name)) => Some(name.to_string()),
+                Some(Reach::EveryHarness) | None => None,
+            },
+            notes: (!finding.notes.is_empty())
+                .then(|| finding.notes.iter().map(|note| note.0.clone()).collect()),
+        };
+        match &finding.evidence {
+            Evidence::None => {}
+            Evidence::Related(at) => json.related = Some(related(at)),
+            Evidence::Similarity {
+                score,
+                method,
+                shared,
+                related: at,
+            } => {
+                json.related = at.as_ref().map(related);
+                json.similarity = Some(*score);
+                json.shared_phrases = (!shared.is_empty()).then(|| shared.clone());
+                let (name, model) = match method {
+                    Method::Jaccard => ("jaccard", None),
+                    Method::Containment => ("containment", None),
+                    Method::Cosine { model } => ("cosine", Some(model.to_string())),
+                };
+                json.method = Some(name.to_owned());
+                json.model = model;
+            }
+        }
+        json
+    }
+}

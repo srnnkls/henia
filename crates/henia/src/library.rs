@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use satz::Frontend as _;
+use satz::Origin;
 use satz::markdown::{Frontmatter, YamlNode, YamlValue};
 use serde_json::Value;
 
@@ -106,6 +107,10 @@ impl Package {
 
     pub(crate) fn tier(&self) -> Tier {
         self.tier
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root.0
     }
 
     pub(crate) fn settings(&self) -> &PackageSettings {
@@ -230,6 +235,7 @@ pub struct Library {
     skills: BTreeMap<SkillId, LibrarySkill>,
     commands: Vec<LibraryDocument>,
     agents: Vec<LibraryDocument>,
+    broken: Vec<LibrarySkill>,
 }
 
 /// A package's command or agent: its main file and the files beside it.
@@ -263,6 +269,12 @@ impl Library {
         self.skills.get(id)
     }
 
+    /// The skills whose frontmatter does not parse, with their problems;
+    /// only lint reads them.
+    pub(crate) fn broken(&self) -> &[LibrarySkill] {
+        &self.broken
+    }
+
     /// The skills in package precedence order, each with its package.
     pub(crate) fn ordered(&self) -> impl Iterator<Item = (&Package, &SkillId, &LibrarySkill)> {
         self.packages.iter().flat_map(move |package| {
@@ -281,7 +293,6 @@ pub struct LibrarySkill {
     dir: PathBuf,
     frontmatter: artifact::wire::Frontmatter,
     description: Option<String>,
-    #[expect(dead_code, reason = "read in HRS-013")]
     problems: Vec<Problem<ArtifactError>>,
     files: Vec<Source>,
     package_files: Vec<(RelPath, Source)>,
@@ -660,7 +671,7 @@ pub enum Miss {
     },
 }
 
-/// Builds the library from scanned packages, skipping skills whose
+/// Builds the library from scanned packages, setting aside skills whose
 /// frontmatter does not parse. Packages take precedence by tier, and a
 /// package whose name an earlier one holds is shadowed.
 #[must_use]
@@ -671,6 +682,7 @@ pub fn open(mut packages: Vec<(Package, Vec<Source>)>) -> Library {
         skills: BTreeMap::new(),
         commands: Vec::new(),
         agents: Vec::new(),
+        broken: Vec::new(),
     };
     for (package, sources) in packages {
         if library
@@ -681,13 +693,16 @@ pub fn open(mut packages: Vec<(Package, Vec<Source>)>) -> Library {
             continue;
         }
         let (commands, agents) = commands_and_agents(&package.name, &package.root.0, &sources);
-        let skills = scan(&package.name, &package.root.0, sources);
-        if skills.is_empty() && commands.is_empty() && agents.is_empty() {
+        let (skills, broken): (Vec<_>, Vec<_>) = scan(&package.name, &package.root.0, sources)
+            .into_iter()
+            .partition(|skill| skill.problems.is_empty());
+        if skills.is_empty() && broken.is_empty() && commands.is_empty() && agents.is_empty() {
             continue;
         }
         library
             .skills
             .extend(skills.into_iter().map(|skill| (skill.id.clone(), skill)));
+        library.broken.extend(broken);
         library.commands.extend(commands);
         library.agents.extend(agents);
         library.packages.push(package);
@@ -747,7 +762,8 @@ fn commands_and_agents(
     (commands, agents)
 }
 
-/// The skills below `<root>/skills`, each with the files of its directory.
+/// The skills below `<root>/skills`, each with the files of its directory;
+/// a skill whose frontmatter does not parse holds its problems.
 fn scan(package: &PackageName, root: &Path, sources: Vec<Source>) -> Vec<LibrarySkill> {
     let skills = root.join("skills");
     let mut dirs: BTreeMap<SkillName, Vec<Source>> = BTreeMap::new();
@@ -769,10 +785,20 @@ fn scan(package: &PackageName, root: &Path, sources: Vec<Source>) -> Vec<Library
         .filter_map(|(name, mut files)| {
             let dir = skills.join(name.as_str());
             let main = dir.join(MAIN);
-            let frontmatter = files
-                .iter()
-                .find(|file| file.path() == main)
-                .and_then(|file| frontmatter(&main, file.text()))?;
+            let (frontmatter, problems) = match parse_frontmatter(
+                &main,
+                files.iter().find(|file| file.path() == main)?.text(),
+            ) {
+                Ok(frontmatter) => (frontmatter, Vec::new()),
+                Err(errors) => {
+                    let origin = Origin::new(main.to_string_lossy(), None).ok()?;
+                    let problems = errors
+                        .into_iter()
+                        .map(|error| Problem::new(origin.clone(), error))
+                        .collect();
+                    (BTreeMap::new(), problems)
+                }
+            };
             let description = match frontmatter.get("description") {
                 Some(Value::String(text)) => Some(text.trim().to_owned()),
                 _ => None,
@@ -787,7 +813,7 @@ fn scan(package: &PackageName, root: &Path, sources: Vec<Source>) -> Vec<Library
                 dir,
                 frontmatter,
                 description,
-                problems: Vec::new(),
+                problems,
                 files,
                 package_files,
             };

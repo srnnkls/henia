@@ -11,12 +11,13 @@ use super::{
     ArtifactId, BuildError, DocumentOutcome, HarnessBuild, OutputContent, OutputFile, OutputOrigin,
     RenderContext, Warning,
 };
-use crate::artifact::{self, Artifact, Source};
+use crate::artifact::{self, Artifact, Source, SupportOrigin};
 use crate::component::{self, DeclOrigin, Declaration, DocId, Expansion, Targets, Unit};
-use crate::config::{ArtifactKind, Config};
-use crate::library::{self, Library, LibrarySkill, Package, PackageSettings, Tier};
-use crate::name::{ArtifactName, HarnessName, PackageName, RelPath};
-use crate::profile::{self, HarnessConfig, ProfileError, ProfileLayers};
+use crate::config::{ArtifactKind, Config, Environment, Layer};
+use crate::library::{self, Library, LibrarySkill, Package, PackageSettings, SkillId, Tier};
+use crate::name::{ArtifactName, HarnessName, PackageName, RelPath, VarName};
+use crate::profile::{self, Extensions, HarnessConfig, ProfileError, ProfileLayers};
+use crate::template::{Binding, Scope};
 
 /// Builds every harness `config` names.
 pub(super) fn build(
@@ -32,25 +33,17 @@ pub(super) fn build(
         .iter()
         .map(|(name, table)| harness_config(name, table, config, layers))
         .collect::<Result<Vec<_>, _>>()?;
-    let targets: BTreeMap<_, _> = harnesses
-        .iter()
-        .map(|harness| (harness.name().clone(), harness.variables().clone()))
-        .collect();
-    let packages = Packages::new(library, declarations, layers);
     harnesses
         .iter()
         .map(|harness| {
-            let targets = Targets {
-                target: harness.name().clone(),
-                harnesses: targets.clone(),
-            };
-            Build::new(library, config, &packages, harness, context).run(&targets)
+            let plan = plan(library, config, layers, declarations, harness)?;
+            Build::new(library, config, harness, context).run(plan)
         })
         .collect()
 }
 
 /// The harness `name` of `config` as `table` configures it.
-fn harness_config(
+pub(crate) fn harness_config(
     name: &HarnessName,
     table: &profile::wire::HarnessTable,
     config: &Config,
@@ -76,6 +69,155 @@ fn harness_config(
             .collect::<Vec<_>>()
             .join("; "),
     })
+}
+
+/// Each harness's variables as components read them: the presets', then
+/// each dependency's tables, then `config`'s.
+pub(crate) fn targets(
+    library: &Library,
+    config: &Config,
+) -> BTreeMap<HarnessName, BTreeMap<VarName, String>> {
+    let presets = crate::config::merge(
+        &[Layer::defaults()],
+        &Environment::default(),
+        &Extensions::embedded(),
+    )
+    .map(|defaults| defaults.harnesses().tables().clone())
+    .unwrap_or_default();
+    let dependencies = library
+        .packages()
+        .iter()
+        .filter_map(|package| match package.settings() {
+            PackageSettings::Configured(own) => Some(own.build().harnesses().tables().clone()),
+            _ => None,
+        });
+    let mut targets: BTreeMap<HarnessName, BTreeMap<VarName, String>> = BTreeMap::new();
+    for layer in std::iter::once(presets)
+        .chain(dependencies)
+        .chain(std::iter::once(config.harnesses().tables().clone()))
+    {
+        for (name, table) in layer {
+            let variables = targets.entry(name).or_default();
+            for (key, value) in table.variables.into_iter().flatten() {
+                if let Ok(key) = key.parse() {
+                    variables.insert(key, value);
+                }
+            }
+        }
+    }
+    targets
+}
+
+/// What one harness expands and renders, for build and lint alike.
+pub(crate) struct Plan<'a> {
+    /// A unit per document of the built packages, resources included.
+    pub(crate) units: Vec<Unit>,
+    /// The tier and source of each unit, by index.
+    pub(crate) sources: Vec<(Tier, Source)>,
+    /// The documents the harness renders.
+    pub(crate) pending: Vec<Pending<'a>>,
+    /// The skills the harness serves through `henia show`.
+    pub(crate) served: BTreeSet<String>,
+    /// The harness expanded for and every harness's variables.
+    pub(crate) targets: Targets,
+    /// The skills built into the harness.
+    pub(crate) projected: BTreeSet<SkillId>,
+    /// The documents that do not compile.
+    pub(crate) failures: Vec<(ArtifactId, DocumentOutcome)>,
+}
+
+/// A document the harness renders, with its package's harness and the
+/// files beside it.
+pub(crate) struct Pending<'a> {
+    pub(crate) doc: DocId,
+    pub(crate) id: ArtifactId,
+    pub(crate) artifact: Artifact,
+    pub(crate) harness: HarnessConfig,
+    pub(crate) files: &'a [(RelPath, Source)],
+}
+
+/// The plan of `harness` over the built packages of `library`.
+///
+/// # Errors
+///
+/// When a dependency's harness table does not parse, or a command or agent
+/// neither parses nor yields a name.
+pub(crate) fn plan<'a>(
+    library: &'a Library,
+    config: &Config,
+    layers: &ProfileLayers,
+    declarations: &[Declaration],
+    harness: &HarnessConfig,
+) -> Result<Plan<'a>, BuildError> {
+    let packages = Packages::new(library, declarations, layers);
+    let projected: BTreeSet<SkillId> = built_skills(library)
+        .filter(|skill| harness.projects_skill(skill.id().name()))
+        .map(|skill| skill.id().clone())
+        .collect();
+    let served = built_skills(library)
+        .filter(|skill| {
+            let manual = skill
+                .frontmatter()
+                .get("henia")
+                .and_then(|henia| henia.get("auto_invoke"))
+                == Some(&Value::Bool(false));
+            !projected.contains(skill.id()) || manual
+        })
+        .map(|skill| skill.id().name().to_string())
+        .collect();
+    let mut planner = Planner {
+        library,
+        packages: &packages,
+        harness,
+        known: known(library),
+        harnesses: BTreeMap::new(),
+        plan: Plan {
+            units: Vec::new(),
+            sources: Vec::new(),
+            pending: Vec::new(),
+            served,
+            targets: Targets {
+                target: harness.name().clone(),
+                harnesses: targets(library, config),
+            },
+            projected,
+            failures: Vec::new(),
+        },
+    };
+    planner.skills()?;
+    planner.documents()?;
+    Ok(planner.plan)
+}
+
+/// The skills of the packages a build renders: every one but the global
+/// packages'.
+fn built_skills(library: &Library) -> impl Iterator<Item = &LibrarySkill> {
+    library
+        .ordered()
+        .filter(|(package, _, _)| package.tier() != Tier::Global)
+        .map(|(_, _, skill)| skill)
+}
+
+/// The names each package's skills know: their frontmatter keys and
+/// `henia.variables`.
+fn known(library: &Library) -> BTreeMap<PackageName, BTreeSet<VarName>> {
+    let mut known: BTreeMap<PackageName, BTreeSet<VarName>> = BTreeMap::new();
+    for (package, _, skill) in library.ordered() {
+        let frontmatter = skill.frontmatter();
+        let variables = frontmatter
+            .get("henia")
+            .and_then(|henia| henia.get("variables"))
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(serde_json::Map::keys);
+        known.entry(package.name().clone()).or_default().extend(
+            frontmatter
+                .keys()
+                .chain(variables)
+                .filter_map(|key| key.parse().ok()),
+        );
+    }
+    known
 }
 
 /// What each built package renders with: its components and, for a
@@ -105,11 +247,6 @@ impl<'a> Packages<'a> {
             .packages()
             .iter()
             .find(|package| package.name() == name)
-    }
-
-    fn built(&self, name: &PackageName) -> bool {
-        self.package(name)
-            .is_some_and(|package| package.tier() != Tier::Global)
     }
 
     /// The harness a package's documents render for: its own config's
@@ -155,148 +292,30 @@ fn components(package: &Package, project: &[Declaration]) -> Vec<Declaration> {
     }
 }
 
-/// A document of the build, how it renders and the files beside it.
-struct Pending<'a> {
-    doc: DocId,
-    id: ArtifactId,
-    artifact: Artifact,
-    harness: HarnessConfig,
-    files: &'a [(RelPath, Source)],
-}
-
-/// One harness's build.
-struct Build<'a> {
+/// A plan in the making.
+struct Planner<'a, 'p> {
     library: &'a Library,
-    config: &'a Config,
-    packages: &'a Packages<'a>,
-    harness: &'a HarnessConfig,
-    context: &'a RenderContext,
-    files: BTreeMap<RelPath, OutputFile>,
-    records: Vec<crate::reference::ResolutionRecord>,
-    warnings: Vec<Warning>,
-    failures: Vec<(ArtifactId, DocumentOutcome)>,
+    packages: &'p Packages<'p>,
+    harness: &'p HarnessConfig,
+    known: BTreeMap<PackageName, BTreeSet<VarName>>,
+    harnesses: BTreeMap<PackageName, HarnessConfig>,
+    plan: Plan<'a>,
 }
 
-impl<'a> Build<'a> {
-    fn new(
-        library: &'a Library,
-        config: &'a Config,
-        packages: &'a Packages<'a>,
-        harness: &'a HarnessConfig,
-        context: &'a RenderContext,
-    ) -> Self {
-        Self {
-            library,
-            config,
-            packages,
-            harness,
-            context,
-            files: BTreeMap::new(),
-            records: Vec::new(),
-            warnings: Vec::new(),
-            failures: Vec::new(),
-        }
-    }
-
-    fn skills(&self) -> impl Iterator<Item = &'a LibrarySkill> + use<'a> {
-        let packages = self.packages;
-        self.library
-            .ordered()
-            .filter(move |(package, _, _)| packages.built(package.name()))
-            .map(|(_, _, skill)| skill)
-    }
-
-    fn run(mut self, targets: &Targets) -> Result<HarnessBuild, BuildError> {
-        let projected: BTreeSet<_> = self
-            .skills()
-            .filter(|skill| self.harness.projects_skill(skill.id().name()))
-            .map(|skill| skill.id().clone())
-            .collect();
-        let served: BTreeSet<String> = self
-            .skills()
-            .filter(|skill| {
-                let manual = skill
-                    .frontmatter()
-                    .get("henia")
-                    .and_then(|henia| henia.get("auto_invoke"))
-                    == Some(&Value::Bool(false));
-                !projected.contains(skill.id()) || manual
-            })
-            .map(|skill| skill.id().name().to_string())
-            .collect();
-        let (units, pending) = self.documents(&projected)?;
-        let expansions = component::expand(&units, targets, self.library)
-            .into_iter()
-            .collect();
-        self.render(pending, expansions, &served)?;
-        let failed: BTreeSet<_> = self.failures.iter().map(|(id, _)| id.clone()).collect();
-        let built: Vec<_> = self
-            .skills()
-            .filter(|skill| {
-                projected.contains(skill.id())
-                    && !failed.contains(&ArtifactId::Skill(skill.id().clone()))
-            })
-            .collect();
-        for skill in built {
-            self.resources(skill)?;
-        }
-        self.catalog(&projected)?;
-        for file in self.harness.support_files() {
-            if let Some((path, output)) = profile::support(file, self.context) {
-                self.insert(path, output)?;
+impl Planner<'_, '_> {
+    /// A unit per skill document of the built packages, resources included,
+    /// and the skills the harness renders.
+    fn skills(&mut self) -> Result<(), BuildError> {
+        let library = self.library;
+        for (package, _, skill) in library.ordered() {
+            if package.tier() == Tier::Global {
+                continue;
             }
-        }
-        let output = self
-            .config
-            .build()
-            .output()
-            .as_path()
-            .join(self.harness.name().as_str());
-        let (files, warnings) = self
-            .harness
-            .config_files(
-                &self.config.shared().as_map().clone().into_iter().collect(),
-                self.context,
-                &output.to_string_lossy(),
-            )
-            .map_err(|message| BuildError::Harness {
-                harness: self.harness.name().clone(),
-                message,
-            })?;
-        for (path, file) in files {
-            self.insert(path, file)?;
-        }
-        self.warnings.extend(
-            warnings
-                .into_iter()
-                .map(|warning| Warning(format!("{}: {warning}", self.harness.name()))),
-        );
-        Ok(HarnessBuild {
-            harness: self.harness.name().clone(),
-            files: self.files,
-            records: self.records,
-            warnings: self.warnings,
-            failures: self.failures,
-        })
-    }
-
-    /// A unit per document of the built packages, resources included, and
-    /// the documents the harness renders.
-    fn documents(
-        &mut self,
-        projected: &BTreeSet<library::SkillId>,
-    ) -> Result<(Vec<Unit>, Vec<Pending<'a>>), BuildError> {
-        let mut units = Vec::new();
-        let mut pending = Vec::new();
-        let mut harnesses: BTreeMap<PackageName, HarnessConfig> = BTreeMap::new();
-        for skill in self.skills() {
-            let package = skill.id().package();
-            let harness = self.package_harness(&mut harnesses, package)?;
+            let harness = self.package_harness(package.name())?;
             let doc = DocId::Skill(skill.id().clone());
             let raw: serde_json::Map<String, Value> =
                 skill.frontmatter().clone().into_iter().collect();
-            let scope = harness.scope(&raw);
-            let declarations = self.packages.declarations[package].clone();
+            let scope = self.scope(&harness, package.name(), &raw);
             for source in skill.files() {
                 let Some(rel) = skill
                     .relative(source)
@@ -311,26 +330,26 @@ impl<'a> Build<'a> {
                 if rel.as_str() == "SKILL.md" || !markdown {
                     continue;
                 }
-                units.push(Unit {
-                    doc: DocId::Resource(skill.id().clone(), rel),
-                    document: body(source),
-                    declarations: declarations.clone(),
-                    scope: scope.clone(),
-                });
+                let resource = DocId::Resource(skill.id().clone(), rel);
+                let document = body(source);
+                self.unit(
+                    resource,
+                    package,
+                    source.clone(),
+                    document,
+                    &scope,
+                    &harness,
+                );
             }
             let main = Source::new(skill.main(), skill.main_text().to_owned());
-            units.push(Unit {
-                doc: doc.clone(),
-                document: body(&main),
-                declarations,
-                scope,
-            });
-            if !projected.contains(skill.id()) {
+            let document = body(&main);
+            self.unit(doc.clone(), package, main, document, &scope, &harness);
+            if !self.plan.projected.contains(skill.id()) {
                 continue;
             }
             let id = ArtifactId::Skill(skill.id().clone());
             match artifact::compile(skill, &harness) {
-                Ok(compiled) => pending.push(Pending {
+                Ok(compiled) => self.plan.pending.push(Pending {
                     doc,
                     id,
                     artifact: Artifact::Skill(Box::new(compiled)),
@@ -340,18 +359,12 @@ impl<'a> Build<'a> {
                 Err(problems) => self.fail(id, &skill.main(), &problems),
             }
         }
-        self.artifact_documents(&mut harnesses, &mut units, &mut pending)?;
-        Ok((units, pending))
+        Ok(())
     }
 
     /// A unit per command and agent of the built packages, and those the
     /// harness renders.
-    fn artifact_documents(
-        &mut self,
-        harnesses: &mut BTreeMap<PackageName, HarnessConfig>,
-        units: &mut Vec<Unit>,
-        pending: &mut Vec<Pending<'a>>,
-    ) -> Result<(), BuildError> {
+    fn documents(&mut self) -> Result<(), BuildError> {
         let library = self.library;
         for (kind, documents) in [
             (ArtifactKind::Commands, library.commands()),
@@ -362,10 +375,14 @@ impl<'a> Build<'a> {
                 _ => ArtifactId::Command(name),
             };
             for entry in documents {
-                let (package, source) = (&entry.package, &entry.main);
-                if !self.packages.built(package) {
+                let source = &entry.main;
+                let Some(package) = self
+                    .packages
+                    .package(&entry.package)
+                    .filter(|package| package.tier() != Tier::Global)
+                else {
                     continue;
-                }
+                };
                 let parsed = match artifact::parse_document(source.clone(), kind) {
                     Ok(parsed) => parsed,
                     Err(problems) => {
@@ -392,15 +409,19 @@ impl<'a> Build<'a> {
                     ArtifactKind::Agents => DocId::Agent(id.clone()),
                     _ => DocId::Command(id.clone()),
                 };
-                let harness = self.package_harness(harnesses, package)?;
-                units.push(Unit {
-                    doc: doc.clone(),
-                    document: document.clone(),
-                    declarations: self.packages.declarations[package].clone(),
-                    scope: harness.scope(&profile::json_frontmatter(frontmatter)),
-                });
+                let harness = self.package_harness(package.name())?;
+                let raw = profile::json_frontmatter(frontmatter);
+                let scope = self.scope(&harness, package.name(), &raw);
+                self.unit(
+                    doc.clone(),
+                    package,
+                    source.clone(),
+                    document.clone(),
+                    &scope,
+                    &harness,
+                );
                 if self.harness.projects(kind, name) {
-                    pending.push(Pending {
+                    self.plan.pending.push(Pending {
                         doc,
                         id,
                         artifact: parsed,
@@ -411,6 +432,186 @@ impl<'a> Build<'a> {
             }
         }
         Ok(())
+    }
+
+    fn unit(
+        &mut self,
+        doc: DocId,
+        package: &Package,
+        source: Source,
+        document: Document,
+        scope: &Scope,
+        harness: &HarnessConfig,
+    ) {
+        self.plan.units.push(Unit {
+            doc,
+            document,
+            declarations: self.packages.declarations[package.name()].clone(),
+            scope: scope.clone(),
+            variables: harness.variables().clone(),
+        });
+        self.plan.sources.push((package.tier(), source));
+    }
+
+    /// The scope of a document of `package` with frontmatter `raw`: every
+    /// name its package knows and every variable of the target, then its
+    /// own and its harness's values, so another package's variables stay
+    /// blank in it.
+    fn scope(
+        &self,
+        harness: &HarnessConfig,
+        package: &PackageName,
+        raw: &serde_json::Map<String, Value>,
+    ) -> Scope {
+        let targets = &self.plan.targets;
+        let target = targets.harnesses.get(&targets.target).into_iter().flatten();
+        self.known
+            .get(package)
+            .into_iter()
+            .flatten()
+            .chain(target.map(|(name, _)| name))
+            .map(|name| (name.clone(), Binding::Absent))
+            .chain(harness.scope(raw))
+            .collect()
+    }
+
+    /// Records that the document `id`, read from `file`, failed with
+    /// `problems`.
+    fn fail<E: std::fmt::Display>(
+        &mut self,
+        id: ArtifactId,
+        file: &std::path::Path,
+        problems: &[crate::problem::Problem<E>],
+    ) {
+        let canonical = file.to_string_lossy().into_owned();
+        let error = BuildError::Document {
+            file: canonical.clone(),
+            message: joined(problems),
+        };
+        self.plan
+            .failures
+            .push((id, DocumentOutcome::Failed { error, canonical }));
+    }
+
+    /// The harness the documents of `package` render for, once per package.
+    fn package_harness(&mut self, package: &PackageName) -> Result<HarnessConfig, BuildError> {
+        if let Some(harness) = self.harnesses.get(package) {
+            return Ok(harness.clone());
+        }
+        let harness = self.packages.harness(package, self.harness)?;
+        self.harnesses.insert(package.clone(), harness.clone());
+        Ok(harness)
+    }
+}
+
+/// One harness's build.
+struct Build<'a> {
+    library: &'a Library,
+    config: &'a Config,
+    harness: &'a HarnessConfig,
+    context: &'a RenderContext,
+    files: BTreeMap<RelPath, OutputFile>,
+    records: Vec<crate::reference::ResolutionRecord>,
+    warnings: Vec<Warning>,
+    failures: Vec<(ArtifactId, DocumentOutcome)>,
+}
+
+impl<'a> Build<'a> {
+    fn new(
+        library: &'a Library,
+        config: &'a Config,
+        harness: &'a HarnessConfig,
+        context: &'a RenderContext,
+    ) -> Self {
+        Self {
+            library,
+            config,
+            harness,
+            context,
+            files: BTreeMap::new(),
+            records: Vec::new(),
+            warnings: Vec::new(),
+            failures: Vec::new(),
+        }
+    }
+
+    fn run(mut self, plan: Plan<'a>) -> Result<HarnessBuild, BuildError> {
+        let Plan {
+            units,
+            pending,
+            served,
+            targets,
+            projected,
+            failures,
+            ..
+        } = plan;
+        self.failures = failures;
+        let expansions = component::expand(&units, &targets, self.library)
+            .into_iter()
+            .collect();
+        self.render(pending, expansions, &served)?;
+        let failed: BTreeSet<_> = self.failures.iter().map(|(id, _)| id.clone()).collect();
+        let built: Vec<_> = built_skills(self.library)
+            .filter(|skill| {
+                projected.contains(skill.id())
+                    && !self.harness.hybrid_skill(skill.id().name())
+                    && !failed.contains(&ArtifactId::Skill(skill.id().clone()))
+            })
+            .collect();
+        for skill in built {
+            self.resources(skill)?;
+        }
+        self.catalog(&projected)?;
+        for file in self.harness.support_files() {
+            let source = file.source();
+            let local = source.is_relative()
+                && library::clean(&source.to_string_lossy())
+                    .parse::<RelPath>()
+                    .is_ok();
+            if file.origin() == SupportOrigin::Project && !local {
+                return Err(BuildError::Harness {
+                    harness: self.harness.name().clone(),
+                    message: format!("invalid supporting file source {:?}", source.display()),
+                });
+            }
+            if let Some((path, output)) = profile::support(file, self.context) {
+                self.insert(path, output)?;
+            }
+        }
+        let output = self
+            .config
+            .build()
+            .output()
+            .as_path()
+            .join(self.harness.name().as_str());
+        let invalid = |message| BuildError::Harness {
+            harness: self.harness.name().clone(),
+            message,
+        };
+        let (files, mut warnings, omitted) = self
+            .harness
+            .config_files(
+                &self.config.shared().as_map().clone().into_iter().collect(),
+                self.context,
+                &output.to_string_lossy(),
+            )
+            .map_err(invalid)?;
+        warnings.extend(self.harness.omissions(&omitted).map_err(invalid)?);
+        for (path, file) in files {
+            self.insert(path, file)?;
+        }
+        self.warnings.extend(
+            warnings
+                .into_iter()
+                .map(|warning| Warning(format!("{}: {warning}", self.harness.name()))),
+        );
+        Ok(HarnessBuild {
+            harness: self.harness.name().clone(),
+            files: self.files,
+            records: self.records,
+            warnings: self.warnings,
+            failures: self.failures,
+        })
     }
 
     /// Renders each pending document from its expansion; a document that
@@ -466,37 +667,6 @@ impl<'a> Build<'a> {
             self.warnings.extend(warnings);
         }
         Ok(())
-    }
-
-    /// Records that the document `id`, read from `file`, failed with
-    /// `problems`.
-    fn fail<E: std::fmt::Display>(
-        &mut self,
-        id: ArtifactId,
-        file: &std::path::Path,
-        problems: &[crate::problem::Problem<E>],
-    ) {
-        let canonical = file.to_string_lossy().into_owned();
-        let error = BuildError::Document {
-            file: canonical.clone(),
-            message: joined(problems),
-        };
-        self.failures
-            .push((id, DocumentOutcome::Failed { error, canonical }));
-    }
-
-    /// The harness the documents of `package` render for, once per package.
-    fn package_harness(
-        &self,
-        harnesses: &mut BTreeMap<PackageName, HarnessConfig>,
-        package: &PackageName,
-    ) -> Result<HarnessConfig, BuildError> {
-        if let Some(harness) = harnesses.get(package) {
-            return Ok(harness.clone());
-        }
-        let harness = self.packages.harness(package, self.harness)?;
-        harnesses.insert(package.clone(), harness.clone());
-        Ok(harness)
     }
 
     fn insert(&mut self, path: RelPath, file: OutputFile) -> Result<(), BuildError> {
@@ -581,12 +751,12 @@ impl<'a> Build<'a> {
     }
 
     /// The catalog skill listing the skills the harness serves.
-    fn catalog(&mut self, projected: &BTreeSet<library::SkillId>) -> Result<(), BuildError> {
+    fn catalog(&mut self, projected: &BTreeSet<SkillId>) -> Result<(), BuildError> {
         if !self.harness.catalog() {
             return Ok(());
         }
         let mut entries = Vec::new();
-        for skill in self.skills() {
+        for skill in built_skills(self.library) {
             let name = skill.id().name().to_string();
             if projected.contains(skill.id()) {
                 if name == "henia" {

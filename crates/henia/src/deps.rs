@@ -161,15 +161,7 @@ pub enum SyncError {
 fn joined(problems: &[impl std::error::Error]) -> String {
     problems
         .iter()
-        .map(|problem| {
-            let mut text = problem.to_string();
-            let mut source = problem.source();
-            while let Some(cause) = source {
-                let _ = write!(text, ": {cause}");
-                source = cause.source();
-            }
-            text
-        })
+        .map(|problem| crate::problem::chained(problem))
         .collect::<Vec<_>>()
         .join("; ")
 }

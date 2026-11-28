@@ -7,7 +7,7 @@ use std::str::FromStr;
 use std::sync::{Arc, LazyLock};
 
 use satz::markdown::{Claim, InlineRule, Markdown};
-use satz::{Node, NodeId, NodeRef, Origin, Tree};
+use satz::{Frontend as _, Node, NodeId, NodeRef, Origin, Tree};
 
 use crate::build::ArtifactId;
 use crate::component::{DocId, Includes};
@@ -523,6 +523,29 @@ impl Reference {
     #[must_use]
     pub fn origin(&self) -> &Origin {
         &self.origin
+    }
+
+    /// The sigil form of its target, as a backticked reference writes it.
+    pub(crate) fn sigil_form(&self) -> String {
+        self.target.sigil_form()
+    }
+
+    /// The directive that writes the same reference: its sugar when that
+    /// reads back as the same target, else the long form.
+    pub(crate) fn directive(&self) -> String {
+        let sugar = format!(":{}", self.target.sigil_form());
+        let reads_back = recognize(&MARKDOWN.parse("-", &sugar))
+            .first()
+            .is_some_and(|read| read.form == RefForm::Sugar && read.target == self.target);
+        if reads_back {
+            return sugar;
+        }
+        let (name, anchor) = self.target.name_and_anchor();
+        let kind = self.target.kind();
+        match anchor {
+            Some(anchor) => format!(":{kind}[{name}]{{anchor=\"{anchor}\"}}"),
+            None => format!(":{kind}[{name}]"),
+        }
     }
 }
 
