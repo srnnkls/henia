@@ -1118,8 +1118,8 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "meros"
-version = "0.1.0"
-source = "git+https://github.com/srnnkls/meros?tag=v0.1.0#ddb91d6d9517419669826fc45619a2d658342dcf"
+version = "0.2.0"
+source = "git+https://github.com/srnnkls/meros?tag=v0.2.0#5c873c241dc27a9aac0199f6a0248f2663dfccda"
 dependencies = [
  "jsonc-parser",
  "saphyr-parser",
