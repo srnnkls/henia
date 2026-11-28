@@ -132,25 +132,47 @@ pub(super) fn retired(
     record: Record,
 ) -> Result<Target, InstallError> {
     let none = BTreeMap::new();
-    let profiled = config.config_layout().and_then(|files| {
-        files.values().find_map(|profile| match profile.content() {
-            ConfigContent::Merged { format, entries }
-                if file.as_path().ends_with(profile.path().as_path()) =>
-            {
-                Some((*format, entries))
-            }
-            _ => None,
-        })
-    });
-    let (format, entries) = profiled.unwrap_or_else(|| (format_of(file.as_path()), &none));
+    let (format, entries) = profiled(config, file);
     target(
         file.as_path().to_owned(),
         format,
-        entries,
+        entries.unwrap_or(&none),
         None,
         None,
         record,
     )
+}
+
+/// The format and entries paths of the profile file `file` is; the format
+/// of its extension and none when it is no profile file.
+pub(super) fn profiled<'a>(
+    config: &'a HarnessConfig,
+    file: &AbsPath,
+) -> (
+    StructuredFormat,
+    Option<&'a BTreeMap<DottedPath, EntryIdentity>>,
+) {
+    config
+        .config_layout()
+        .and_then(|files| {
+            files.values().find_map(|profile| match profile.content() {
+                ConfigContent::Merged { format, entries }
+                    if file.as_path().ends_with(profile.path().as_path()) =>
+                {
+                    Some((*format, Some(entries)))
+                }
+                _ => None,
+            })
+        })
+        .unwrap_or_else(|| (format_of(file.as_path()), None))
+}
+
+pub(super) fn meros_format(format: StructuredFormat) -> Format {
+    match format {
+        StructuredFormat::Json => Format::Json,
+        StructuredFormat::Toml => Format::Toml,
+        StructuredFormat::Yaml => Format::Yaml,
+    }
 }
 
 fn target(
@@ -196,11 +218,7 @@ fn target(
         .collect::<Result<Declaration, InstallError>>()?;
     Ok(Target {
         file,
-        format: match format {
-            StructuredFormat::Json => Format::Json,
-            StructuredFormat::Toml => Format::Toml,
-            StructuredFormat::Yaml => Format::Yaml,
-        },
+        format: meros_format(format),
         schema,
         declaration,
         record,
@@ -299,7 +317,7 @@ fn locate<'a>(value: &'a Value, path: &[String]) -> Option<&'a Value> {
     })
 }
 
-fn segments(path: &DottedPath) -> Vec<String> {
+pub(super) fn segments(path: &DottedPath) -> Vec<String> {
     path.as_str().split('.').map(str::to_owned).collect()
 }
 
@@ -322,7 +340,7 @@ fn path_text(segments: &[String]) -> String {
         .join(".")
 }
 
-fn meros_path(segments: &[String]) -> Result<meros::Path, InstallError> {
+pub(super) fn meros_path(segments: &[String]) -> Result<meros::Path, InstallError> {
     meros::Path::parse(&path_text(segments)).map_err(|error| meros_error(&error))
 }
 

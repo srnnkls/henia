@@ -1,6 +1,7 @@
 //! Install records and the install over meros.
 
 mod files;
+mod migrate;
 mod records;
 mod targets;
 mod units;
@@ -134,6 +135,14 @@ impl AbsPath {
 /// A henia-go config unit id.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GoUnitId(String);
+
+impl GoUnitId {
+    /// The id's text, as henia-go recorded it.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Where an install's records live.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,7 +394,6 @@ pub enum ConfigTargetRead {
 pub struct Report {
     files: BTreeMap<AbsPath, FileOutcome>,
     units: BTreeMap<AbsPath, BTreeMap<meros::UnitKey, meros::Outcome>>,
-    #[expect(dead_code, reason = "the units migration fills it in HRS-017")]
     migrated: BTreeMap<AbsPath, Migration>,
     refused: BTreeMap<AbsPath, meros::ReadError>,
     warnings: Vec<String>,
@@ -402,6 +410,12 @@ impl Report {
     #[must_use]
     pub fn units(&self) -> &BTreeMap<AbsPath, BTreeMap<meros::UnitKey, meros::Outcome>> {
         &self.units
+    }
+
+    /// The config files whose henia-go units the install migrated.
+    #[must_use]
+    pub fn migrated(&self) -> &BTreeMap<AbsPath, Migration> {
+        &self.migrated
     }
 
     /// The config files meros refused to read; the rest installed.
@@ -435,10 +449,24 @@ pub enum FileOutcome {
 }
 
 /// The henia-go units of one config file after migration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Migration {
     adopted: Vec<meros::UnitKey>,
     user_owned: Vec<GoUnitId>,
+}
+
+impl Migration {
+    /// The units adopted as meros-owned.
+    #[must_use]
+    pub fn adopted(&self) -> &[meros::UnitKey] {
+        &self.adopted
+    }
+
+    /// The units whose value the user changed, now theirs.
+    #[must_use]
+    pub fn user_owned(&self) -> &[GoUnitId] {
+        &self.user_owned
+    }
 }
 
 /// The result of an install command.
@@ -521,11 +549,15 @@ pub fn install(host: &impl Host, request: &Request<'_>) -> Result<InstallOutcome
         request.config.name().clone(),
         request.location.clone(),
     )?;
+    let (migrated, units_files) = migrate::migrate(host, request.config, &mut record)?;
+    let mut report = Report {
+        migrated,
+        ..Report::default()
+    };
     let previous = record
         .switch(&request.target)
         .unwrap_or_else(|| RecordSet::empty(request.target.clone()));
     let whole = files::plan(host, request, &previous)?;
-    let mut report = Report::default();
     let mut plans = Vec::new();
     for target in config_targets(request.config, request.build, &previous, &request.roots)? {
         let file = AbsPath(target.file.clone());
@@ -592,6 +624,7 @@ pub fn install(host: &impl Host, request: &Request<'_>) -> Result<InstallOutcome
         },
     });
     record.write(host)?;
+    migrate::retire(host, &units_files)?;
     Ok(if report.refused.is_empty() {
         InstallOutcome::Installed(report)
     } else {
@@ -611,6 +644,7 @@ pub fn uninstall(
     location: &Location,
 ) -> Result<InstallOutcome, InstallError> {
     let mut record = InstallRecord::read(host, config.name().clone(), location.clone())?;
+    let (_, units_files) = migrate::migrate(host, config, &mut record)?;
     let Some(set) = record.active.take() else {
         return Ok(InstallOutcome::Uninstalled { removed: 0 });
     };
@@ -627,6 +661,7 @@ pub fn uninstall(
         }
     }
     record.write(host)?;
+    migrate::retire(host, &units_files)?;
     Ok(InstallOutcome::Uninstalled { removed })
 }
 

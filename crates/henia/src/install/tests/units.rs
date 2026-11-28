@@ -277,6 +277,19 @@ fn yaml_merge() {
     assert_eq!(doc["theme"], "dark", "{doc}");
     assert_eq!(doc["modelRoles"]["default"], "opus", "{doc}");
     assert_eq!(doc["retry"]["maxRetries"], 3, "{doc}");
+
+    let commented = format!("# mine\n{}", f.read("p/.omp/config.yml"));
+    f.write("p/.omp/config.yml", &commented);
+    let config = f.config(
+        "artifacts = [\"skills\", \"config\"]\n[harness.omp.config]\nretry = { maxRetries = 5 }\n",
+    );
+    installed(&f.install("omp", "p/.omp", &config, &f.library(&["own"]), Force::Off));
+    let got = f.read("p/.omp/config.yml");
+    assert!(got.starts_with("# mine\n"), "the comment was lost: {got}");
+    let doc: Value =
+        serde_norway::from_str(&got).unwrap_or_else(|error| panic!("config.yml is YAML: {error}"));
+    assert_eq!(doc["retry"]["maxRetries"], 5, "{doc}");
+    assert_eq!(doc["theme"], "dark", "{doc}");
 }
 
 const DEFAULTS: &str = "[harness.claude.default_config]\neffortLevel = \"medium\"\ntheme = \"auto\"\nmodelSettings = { opus = { effortLevel = \"medium\" }, fable = { effortLevel = \"low\" } }\n";

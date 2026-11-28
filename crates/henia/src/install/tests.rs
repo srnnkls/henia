@@ -1,4 +1,5 @@
 mod cli;
+mod migrate;
 mod records;
 mod units;
 

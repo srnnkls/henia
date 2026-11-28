@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::{
-    AbsDir, AbsPath, FileRecord, InstallError, InstallRecord, Location, RecordSet, RootRecords,
-    TargetKey, Units, place, read_optional, wire,
+    AbsDir, AbsPath, FileRecord, GoUnitId, InstallError, InstallRecord, Location, RecordSet,
+    RootRecords, TargetKey, Units, place, read_optional, wire,
 };
 use crate::host::Host;
 use crate::name::{FileMode, HarnessName, RelPath, Revision12, Sha256, SkillName};
@@ -137,28 +137,73 @@ fn read_set(host: &impl Host, dir: &Path, stem: &str) -> Result<Option<RecordSet
         project: read_root(host, &dir.join(format!("{stem}.project.json")))?,
         home: read_root(host, &dir.join(format!("{stem}.home.json")))?,
     };
-    let meros = dir.join(format!("{stem}.meros.json"));
-    if let Some(bytes) = read_optional(host, &meros)? {
-        let invalid = |reason: String| InstallError::Record {
-            file: meros.clone(),
-            reason,
-        };
-        let records: wire::MerosRecords =
-            serde_json::from_slice(&bytes).map_err(|error| invalid(error.to_string()))?;
-        let records = records
-            .into_iter()
-            .map(|(file, record)| {
-                let file = PathBuf::from(file);
-                if file.is_absolute() {
-                    Ok((AbsPath(file), record))
-                } else {
-                    Err(invalid(format!("{} is not absolute", file.display())))
-                }
-            })
-            .collect::<Result<_, _>>()?;
+    let units = dir.join(format!("{stem}.units.json"));
+    if let Some(bytes) = read_optional(host, &units)? {
+        set.units = Units::Legacy(read_units(&units, &bytes)?);
+    } else if let Some(records) = read_meros(host, dir, stem)? {
         set.units = Units::Meros(records);
     }
     Ok(Some(set))
+}
+
+/// henia-go's `<stem>.units.json` record at `path`.
+fn read_units(
+    path: &Path,
+    bytes: &[u8],
+) -> Result<BTreeMap<AbsPath, BTreeMap<GoUnitId, Sha256>>, InstallError> {
+    let invalid = |reason: String| InstallError::Record {
+        file: path.to_owned(),
+        reason,
+    };
+    let units: wire::UnitsFile =
+        serde_json::from_slice(bytes).map_err(|error| invalid(error.to_string()))?;
+    units
+        .into_iter()
+        .map(|(file, units)| {
+            let file = PathBuf::from(file);
+            if !file.is_absolute() {
+                return Err(invalid(format!("{} is not absolute", file.display())));
+            }
+            let units = units
+                .into_iter()
+                .map(|(id, hash)| match hash.parse() {
+                    Ok(hash) => Ok((GoUnitId(id), hash)),
+                    Err(error) => Err(invalid(format!("unit {id}: {error}"))),
+                })
+                .collect::<Result<_, _>>()?;
+            Ok((AbsPath(file), units))
+        })
+        .collect()
+}
+
+/// The meros records in `<stem>.meros.json`; none when it is missing.
+pub(super) fn read_meros(
+    host: &impl Host,
+    dir: &Path,
+    stem: &str,
+) -> Result<Option<BTreeMap<AbsPath, meros::Record>>, InstallError> {
+    let meros = dir.join(format!("{stem}.meros.json"));
+    let Some(bytes) = read_optional(host, &meros)? else {
+        return Ok(None);
+    };
+    let invalid = |reason: String| InstallError::Record {
+        file: meros.clone(),
+        reason,
+    };
+    let records: wire::MerosRecords =
+        serde_json::from_slice(&bytes).map_err(|error| invalid(error.to_string()))?;
+    records
+        .into_iter()
+        .map(|(file, record)| {
+            let file = PathBuf::from(file);
+            if file.is_absolute() {
+                Ok((AbsPath(file), record))
+            } else {
+                Err(invalid(format!("{} is not absolute", file.display())))
+            }
+        })
+        .collect::<Result<_, _>>()
+        .map(Some)
 }
 
 /// The whole files recorded in a `.project` or `.home` sibling.

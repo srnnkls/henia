@@ -1,0 +1,10 @@
+{
+  "target": "@HOME@/.codex",
+  "files": {
+    "skills/henia/SKILL.md": "b913b0de1e3248d7a2a08cb986c80b5941806679e8068b2d7ea9a50e032bfe95",
+    "skills/own/SKILL.md": "21ebb8a914566515804eed348d155bb9f9ab78c9165fc27c24bc5e809a80bb30"
+  },
+  "revisions": {
+    "own": "c3891d870b9e"
+  }
+}

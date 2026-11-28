@@ -1,0 +1,13 @@
+{
+  "@HOME@/.codex/config.toml": {
+    "{\"path\":[\"clock\"]}": "87ab05a1c6834726998ec2bcb7361bc265ba23a1a7db1fab57e271089497cc86",
+    "{\"path\":[\"day\"]}": "1e2d3de028c0025e0a54e7a55c51cd28514ea54768feb1a3cb69e26cf83fdc2e",
+    "{\"path\":[\"fraction\"]}": "5bd6d3917682a5c28512dec2e9eb2944845e8d8650a39553965c5c9d9001f20d",
+    "{\"path\":[\"huge\"]}": "241c4643fa70b1dcde1205b71be4e3bebb17e9f880c8e1a33d0ead6c27271d3c",
+    "{\"path\":[\"local\"]}": "67ffab55f8a858fb62a3a2ef669bd604d25d7e2b9de582c6ad350bc680ececa0",
+    "{\"path\":[\"model\"]}": "25448e14d1b7145e3692febc209917adc39f057293a9962092b0a1128fc6da7a",
+    "{\"path\":[\"offset\"]}": "db0d5acb0c9dfeadebb9caf0e0c6ab27607ed4a16f4fc245b37dcec3f3335563",
+    "{\"path\":[\"ratio\"]}": "d2cbad71ff333de67d07ec676e352ab7f38248eb69c942950157220607c55e84",
+    "{\"path\":[\"round\"]}": "ad57366865126e55649ecb23ae1d48887544976efea46a48eb5d85a6eeb4d306"
+  }
+}
