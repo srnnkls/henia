@@ -1693,8 +1693,8 @@ dependencies = [
 
 [[package]]
 name = "satz"
-version = "0.1.0"
-source = "git+https://github.com/srnnkls/satz?rev=3691691504f1ecaa3dc6210f282ea816b075ce07#3691691504f1ecaa3dc6210f282ea816b075ce07"
+version = "0.2.0"
+source = "git+https://github.com/srnnkls/satz?tag=v0.2.0#201c8d86b9719f56dc08088a6292465e9b12bfab"
 dependencies = [
  "markdown-it-rs",
  "model2vec-rs",
