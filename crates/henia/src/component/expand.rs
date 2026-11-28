@@ -2,26 +2,54 @@
 //! includes across documents.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
-use satz::markdown::{Call, Document, Item, Markdown};
+use satz::markdown::{Call, Document, Item};
 use satz::{Frontend as _, Origin, Position};
 use serde_json::Value;
 
 use super::{
     AttrName, AttrValue, BodySpec, Builtin, DeclOrigin, Declaration, Diagnostic, DiagnosticId,
-    Expansion, Form, by_name, directive_name, dissolve, sort, validate,
+    Expansion, Form, by_name, directive_name, dissolve, is_reference, sort, validate,
 };
+use crate::build::ArtifactId;
 use crate::library::SkillId;
-use crate::name::{Anchor, HarnessName, NonEmpty, VarName};
-use crate::reference::DocAddress;
+use crate::name::{Anchor, HarnessName, NonEmpty, RelPath, VarName};
+use crate::reference::{DocAddress, MARKDOWN};
 use crate::template::{self, Binding, Rendered, Scope, Site};
 
-/// A document to expand with the components and values of its skill's
-/// package.
+/// A document an include can name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DocId {
+    /// A skill's main document.
+    Skill(SkillId),
+    /// A resource file of a skill.
+    Resource(SkillId, RelPath),
+    /// An agent.
+    Agent(ArtifactId),
+    /// A command.
+    Command(ArtifactId),
+}
+
+impl fmt::Display for DocId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Skill(id) => write!(f, "{id}"),
+            Self::Resource(id, path) => write!(f, "{id}/{path}"),
+            Self::Agent(id) | Self::Command(id) => match id {
+                ArtifactId::Skill(skill) => write!(f, "{skill}"),
+                ArtifactId::Agent(name) => write!(f, "agent:{name}"),
+                ArtifactId::Command(name) => write!(f, "command:{name}"),
+            },
+        }
+    }
+}
+
+/// A document to expand with the components and values of its package.
 #[derive(Clone)]
 pub struct Unit {
-    /// The skill the document belongs to.
-    pub skill: SkillId,
+    /// The document.
+    pub doc: DocId,
     /// The parsed body.
     pub document: Document,
     /// The components in effect for its package.
@@ -41,16 +69,13 @@ pub struct Targets {
 
 /// Resolves the document an `include{ref}` names.
 pub trait Includes {
-    /// The skill and section `target` names from the skill `from`.
+    /// The document and section `target` names from the document `from`.
     ///
     /// # Errors
     ///
     /// Why `target` names no document.
-    fn resolve(
-        &self,
-        from: &SkillId,
-        target: &DocAddress,
-    ) -> Result<(SkillId, Option<Anchor>), String>;
+    fn resolve(&self, from: &DocId, target: &DocAddress)
+    -> Result<(DocId, Option<Anchor>), String>;
 }
 
 /// Expands every unit for `targets`: a unit an include names expands first,
@@ -60,7 +85,7 @@ pub fn expand(
     units: &[Unit],
     targets: &Targets,
     includes: &impl Includes,
-) -> Vec<(SkillId, Expansion)> {
+) -> Vec<(DocId, Expansion)> {
     let mut graph = Graph {
         units,
         targets,
@@ -83,7 +108,7 @@ pub fn expand(
                 },
                 State::Pending | State::Expanding => Expansion::Expanded(unit.document.clone()),
             };
-            (unit.skill.clone(), expansion)
+            (unit.doc.clone(), expansion)
         })
         .collect()
 }
@@ -152,6 +177,9 @@ impl<I: Includes> Expander<'_, '_, I> {
             return item.replace(body.iter().cloned());
         }
         let Some(&declaration) = self.table.get(name.as_str()) else {
+            if is_reference(&item) {
+                return vec![item];
+            }
             self.report(
                 DiagnosticId::UnknownComponent,
                 &item,
@@ -295,7 +323,7 @@ impl<I: Includes> Expander<'_, '_, I> {
                     return None;
                 }
             };
-        let parsed = Document::parse(&file, &rendered);
+        let parsed = MARKDOWN.document(&file, &rendered);
         if !parsed.problems.is_empty() {
             let problems: Vec<String> = parsed.problems.iter().map(ToString::to_string).collect();
             self.report(
@@ -520,11 +548,8 @@ impl<I: Includes> Expander<'_, '_, I> {
             return self.keep(item, body);
         };
         let units = self.graph.units;
-        let resolved = self
-            .graph
-            .includes
-            .resolve(&units[self.unit].skill, &address);
-        let (skill, anchor) = match resolved {
+        let resolved = self.graph.includes.resolve(&units[self.unit].doc, &address);
+        let (doc, anchor) = match resolved {
             Ok(found) => found,
             Err(message) => {
                 self.report(
@@ -535,11 +560,11 @@ impl<I: Includes> Expander<'_, '_, I> {
                 return self.keep(item, body);
             }
         };
-        let Some(target) = units.iter().position(|unit| unit.skill == skill) else {
+        let Some(target) = units.iter().position(|unit| unit.doc == doc) else {
             self.report(
                 DiagnosticId::MissingInclude,
                 &item,
-                format!("include names unknown {skill}"),
+                format!("include names unknown {doc}"),
             );
             return self.keep(item, body);
         };
@@ -562,7 +587,7 @@ impl<I: Includes> Expander<'_, '_, I> {
                 self.report(
                     DiagnosticId::MissingInclude,
                     &item,
-                    format!("{skill} has no section {anchor}"),
+                    format!("{doc} has no section {anchor}"),
                 );
             }
             return self.keep(item, body);
@@ -572,11 +597,11 @@ impl<I: Includes> Expander<'_, '_, I> {
     }
 
     fn cycle(&mut self, item: &Item, target: usize) {
-        let skill = &self.graph.units[target].skill;
+        let doc = &self.graph.units[target].doc;
         self.report(
             DiagnosticId::IncludeCycle,
             item,
-            format!("include of {skill} closes an include cycle"),
+            format!("include of {doc} closes an include cycle"),
         );
         let trail = &self.graph.trail;
         let Some(from) = trail.iter().position(|(unit, _)| *unit == target) else {
@@ -658,7 +683,8 @@ fn body_calls(items: &[Item]) -> usize {
 
 /// The label of a leaf or text call as Markdown items at its place.
 fn label_items(call: &Item, form: Form) -> Vec<Item> {
-    let mut items = Document::parse(call.origin.file(), &call.text)
+    let mut items = MARKDOWN
+        .document(call.origin.file(), &call.text)
         .value
         .children;
     if let Some(at) = call.origin.position() {
@@ -687,7 +713,7 @@ fn content(item: &Item, form: Form) -> String {
     if form != Form::Container {
         return item.text.clone();
     }
-    let mut document = Document::new(item.origin.file());
+    let mut document = MARKDOWN.empty_document(item.origin.file());
     document.children.clone_from(&item.children);
     document.to_string()
 }
@@ -695,7 +721,7 @@ fn content(item: &Item, form: Form) -> String {
 /// The items of the section `anchor` of `document`: its heading and what
 /// follows up to the next heading of its level or above.
 fn section(document: &Document, anchor: &Anchor) -> Option<Vec<Item>> {
-    let tree = Markdown::new().parse(&document.file, &document.to_string());
+    let tree = MARKDOWN.parse(&document.file, &document.to_string());
     let mut sections: Vec<(String, String)> = tree
         .root()
         .descendants()

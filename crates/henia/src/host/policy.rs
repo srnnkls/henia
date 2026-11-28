@@ -3,13 +3,14 @@
 use std::io::{Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use super::HostError;
 use crate::name::NonEmpty;
+use crate::preload::sandbox::kill_group;
 
 const POLL: Duration = Duration::from_millis(10);
 
@@ -102,18 +103,6 @@ fn drain(
         let _ = pipe.read_to_end(&mut bytes);
         let _ = sender.send((which, bytes));
     });
-}
-
-/// Kills the child's process group while the child is unreaped, so its
-/// group id cannot have been reused.
-fn kill_group(child: &mut Child) {
-    let _ = Command::new("kill")
-        .args(["-s", "KILL", "--", &format!("-{}", child.id())])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 /// Go's `ExitError` text.

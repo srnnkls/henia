@@ -18,13 +18,13 @@ use satz::markdown::{Document, Frontmatter, Item};
 use serde_json::Value;
 
 pub use check::{check, typed};
-pub use expand::{Includes, Targets, Unit, expand};
+pub use expand::{DocId, Includes, Targets, Unit, expand};
 
 use crate::host::{Host, HostError};
 use crate::library::{AddressError, Part};
 use crate::name::{ComponentName, HarnessName, NonEmpty, NonEmptySet, VarName};
 use crate::problem::Problem;
-use crate::reference::DocAddress;
+use crate::reference::{DocAddress, RefKindTag};
 use crate::template::{self, Template, TemplateName};
 
 /// Why a component declaration or call does not parse.
@@ -1219,6 +1219,11 @@ fn dissolve(items: &[Item]) -> Vec<&Item> {
         }
     }
     out
+}
+
+/// Whether `item` is a reference directive, which stays as written.
+fn is_reference(item: &Item) -> bool {
+    Form::of(item) == Form::Text && RefKindTag::of_name(directive_name(item)).is_some()
 }
 
 /// The directive name of `item`; empty for another node.

@@ -433,10 +433,10 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/preload | TestNewRunner | ported | `preload` | `preload::tests::new_runner` |  | open |
 | internal/preload | TestPolicySettings | ported | `preload` | `preload::tests::policy_settings` |  | open |
 | internal/preload | TestProject | ported | `profile` | `profile::tests::project` | HRS-012: projecting preloads for a harness belongs to `profile::project` | open |
-| internal/preload | TestRunLimits | ported | `preload` | `preload::sandbox::tests::run_limits` | HRS-020: running a checked command belongs to the sandbox | open |
+| internal/preload | TestRunLimits | ported | `preload` | `preload::sandbox::tests::run_limits` | HRS-020: running a checked command belongs to the sandbox | done |
 | internal/preload | TestRunPolicy | ported | `preload` | `preload::tests::run_policy` |  | open |
 | internal/preload | TestRunPolicyTimeout | ported | `preload` | `preload::tests::run_policy_timeout` |  | open |
-| internal/preload | TestRunSandbox | ported | `preload` | `preload::sandbox::tests::run_sandbox` |  | open |
+| internal/preload | TestRunSandbox | ported | `preload` | `preload::sandbox::tests::run_sandbox` |  | done |
 | internal/preload | TestRunSkillScript | ported | `preload` | `preload::tests::run_skill_script` |  | open |
 | internal/preload | TestRunWithoutPolicyAsksNoOne | ported | `preload` | `preload::tests::run_without_policy_asks_no_one` |  | open |
 
@@ -472,32 +472,32 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/reference | TestParseAddress | ported | `reference` | `reference::tests::parse_address` |  | open |
-| internal/reference | TestParse_AgentReference | ported | `reference` | `reference::tests::parse_agent_reference` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_AllSigilTypes | ported | `reference` | `reference::tests::parse_all_sigil_types` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_BacktickWithNonReference | ported | `reference` | `reference::tests::parse_backtick_with_non_reference` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_CommandReference | ported | `reference` | `reference::tests::parse_command_reference` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_CommandWithSubcommand | ported | `reference` | `reference::tests::parse_command_with_subcommand` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_FileReference | ported | `reference` | `reference::tests::parse_file_reference` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_FileReferenceWithPath | ported | `reference` | `reference::tests::parse_file_reference_with_path` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_HashNeedsAPath | ported | `reference` | `reference::tests::parse_hash_needs_a_path` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_IgnoresReferencesOutsideBackticks | ported | `reference` | `reference::tests::parse_ignores_references_outside_backticks` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_IgnoresVariablesAndPaths | ported | `reference` | `reference::tests::parse_ignores_variables_and_paths` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_MalformedReference_EmptySigil | ported | `reference` | `reference::tests::parse_malformed_reference_empty_sigil` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_MalformedReference_SigilWithSpace | ported | `reference` | `reference::tests::parse_malformed_reference_sigil_with_space` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_MixedContent | ported | `reference` | `reference::tests::parse_mixed_content` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_MultipleReferences | ported | `reference` | `reference::tests::parse_multiple_references` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_NestedBackticks | ported | `reference` | `reference::tests::parse_nested_backticks` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_ReferenceWithDashes | ported | `reference` | `reference::tests::parse_reference_with_dashes` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_ReferenceWithNumbers | ported | `reference` | `reference::tests::parse_reference_with_numbers` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_ReferenceWithUnderscores | ported | `reference` | `reference::tests::parse_reference_with_underscores` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_ReturnsEmptyForNoReferences | ported | `reference` | `reference::tests::parse_returns_empty_for_no_references` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_SkillReference | ported | `reference` | `reference::tests::parse_skill_reference` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_TableCellBoundsCodeSpans | ported | `reference` | `reference::tests::parse_table_cell_bounds_code_spans` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestParse_ToolReference | ported | `reference` | `reference::tests::parse_tool_reference` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestRecognizeAgreesWithParse | retired | — | — | AD-5: the reference design has one recognizer, on directive nodes; no text parser remains to agree with | open |
-| internal/reference | TestRecognizeLeavesHTMLBlocksRaw | ported | `reference` | `reference::tests::recognize_leaves_html_blocks_raw` | AD-13: backticked sigils as deprecated references | open |
-| internal/reference | TestReferenceType_String | ported | `reference` | `reference::tests::reference_type_string` |  | open |
+| internal/reference | TestParseAddress | ported | `reference` | `reference::tests::parse_address` |  | done |
+| internal/reference | TestParse_AgentReference | ported | `reference` | `reference::tests::parse_agent_reference` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_AllSigilTypes | ported | `reference` | `reference::tests::parse_all_sigil_types` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_BacktickWithNonReference | ported | `reference` | `reference::tests::parse_backtick_with_non_reference` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_CommandReference | ported | `reference` | `reference::tests::parse_command_reference` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_CommandWithSubcommand | ported | `reference` | `reference::tests::parse_command_with_subcommand` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_FileReference | ported | `reference` | `reference::tests::parse_file_reference` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_FileReferenceWithPath | ported | `reference` | `reference::tests::parse_file_reference_with_path` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_HashNeedsAPath | ported | `reference` | `reference::tests::parse_hash_needs_a_path` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_IgnoresReferencesOutsideBackticks | ported | `reference` | `reference::tests::parse_ignores_references_outside_backticks` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_IgnoresVariablesAndPaths | ported | `reference` | `reference::tests::parse_ignores_variables_and_paths` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_MalformedReference_EmptySigil | ported | `reference` | `reference::tests::parse_malformed_reference_empty_sigil` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_MalformedReference_SigilWithSpace | ported | `reference` | `reference::tests::parse_malformed_reference_sigil_with_space` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_MixedContent | ported | `reference` | `reference::tests::parse_mixed_content` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_MultipleReferences | ported | `reference` | `reference::tests::parse_multiple_references` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_NestedBackticks | ported | `reference` | `reference::tests::parse_nested_backticks` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_ReferenceWithDashes | ported | `reference` | `reference::tests::parse_reference_with_dashes` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_ReferenceWithNumbers | ported | `reference` | `reference::tests::parse_reference_with_numbers` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_ReferenceWithUnderscores | ported | `reference` | `reference::tests::parse_reference_with_underscores` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_ReturnsEmptyForNoReferences | ported | `reference` | `reference::tests::parse_returns_empty_for_no_references` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_SkillReference | ported | `reference` | `reference::tests::parse_skill_reference` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_TableCellBoundsCodeSpans | ported | `reference` | `reference::tests::parse_table_cell_bounds_code_spans` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestParse_ToolReference | ported | `reference` | `reference::tests::parse_tool_reference` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestRecognizeAgreesWithParse | retired | — | — | AD-5: the reference design has one recognizer, on directive nodes; no text parser remains to agree with | done |
+| internal/reference | TestRecognizeLeavesHTMLBlocksRaw | ported | `reference` | `reference::tests::recognize_leaves_html_blocks_raw` | AD-13: backticked sigils as deprecated references | done |
+| internal/reference | TestReferenceType_String | ported | `reference` | `reference::tests::reference_type_string` |  | done |
 
 ## internal/similarity
 

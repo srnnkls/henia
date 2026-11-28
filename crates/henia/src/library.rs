@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use satz::Frontend as _;
-use satz::markdown::{Frontmatter, Markdown, YamlNode, YamlValue};
+use satz::markdown::{Frontmatter, YamlNode, YamlValue};
 use serde_json::Value;
 
 pub use self::corpus_tree::{CorpusTree, Document, Rendering, corpus, documents};
@@ -23,7 +23,7 @@ use crate::name::{
 };
 use crate::problem::Problem;
 use crate::profile;
-use crate::reference::DocAddress;
+use crate::reference::{DocAddress, MARKDOWN};
 
 /// Text that is not an address the library serves.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -872,7 +872,7 @@ pub fn entries(library: &Library) -> Vec<wire::Entry> {
 /// body: each runs from its heading's line to the next heading of its level
 /// or above.
 fn sections(file: &Path, text: &str) -> Vec<wire::Section> {
-    let tree = Markdown::new().parse(&file.to_string_lossy(), text);
+    let tree = MARKDOWN.parse(&file.to_string_lossy(), text);
     let end = u32::try_from(tree.root().node().body.len()).unwrap_or(u32::MAX);
     let mut sections: Vec<wire::Section> = tree
         .root()

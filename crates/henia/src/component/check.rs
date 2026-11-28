@@ -2,16 +2,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use satz::markdown::{Document, Frontmatter, Item, YamlNode, YamlValue};
+use satz::markdown::{Frontmatter, Item, YamlNode, YamlValue};
 use satz::query::{Attribute as Typed, Typed as TypedAttributes};
 use satz::{Origin, Position, Tree};
 
 use super::{
     AttrValue, BodySpec, DeclOrigin, Declaration, Diagnostic, DiagnosticId, by_name,
-    directive_name, sort, validate, whole_file,
+    directive_name, is_reference, sort, validate, whole_file,
 };
 use crate::artifact::Source;
 use crate::name::VarName;
+use crate::reference::MARKDOWN;
 
 /// Checks the component calls of `documents` against `declarations` as
 /// authored, the fields each declared template reads against its attributes
@@ -102,7 +103,7 @@ impl Checker<'_> {
             (head.body, head.lines)
         });
         self.shift = shift;
-        let document = Document::parse(&file, text.get(body..).unwrap_or_default());
+        let document = MARKDOWN.document(&file, text.get(body..).unwrap_or_default());
         for problem in document.problems {
             let (id, message) = markup_problem(&problem.message);
             self.diagnostics
@@ -130,6 +131,7 @@ impl Checker<'_> {
                     self.used.insert(component.clone());
                 }
                 match self.table.get(name) {
+                    None if is_reference(item) => {}
                     None => self.report(
                         DiagnosticId::UnknownComponent,
                         item,
@@ -289,7 +291,9 @@ fn identifier(inner: &str, name: &str) -> Option<usize> {
 
 /// The components the template of `declaration` calls.
 fn template_uses(declaration: &Declaration) -> BTreeSet<String> {
-    let document = Document::parse("template", declaration.template.source()).value;
+    let document = MARKDOWN
+        .document("template", declaration.template.source())
+        .value;
     let mut uses = BTreeSet::new();
     let mut pending: Vec<&Item> = document.children.iter().collect();
     while let Some(item) = pending.pop() {

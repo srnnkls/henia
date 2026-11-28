@@ -612,6 +612,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b5320ae4c3782150d900b79807611a59a99fc9a1d61d686faafc24b93fc8d7ca"
 
 [[package]]
+name = "enumflags2"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef"
+dependencies = [
+ "enumflags2_derive",
+]
+
+[[package]]
+name = "enumflags2_derive"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -624,7 +644,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -825,6 +845,8 @@ version = "0.1.0"
 dependencies = [
  "brush-parser",
  "jsonschema",
+ "landlock",
+ "libc",
  "lzma-rs",
  "meros",
  "minijinja",
@@ -1002,6 +1024,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "landlock"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03795bb5dba9d001e861618f7301289e3ad0bb146d0a8192ff5fd8b06d069087"
+dependencies = [
+ "enumflags2",
+ "libc",
+ "thiserror",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1057,7 +1090,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 [[package]]
 name = "markdown-it-rs"
 version = "0.7.0"
-source = "git+https://github.com/GSGFs7/markdown-it-rs?rev=fffca16c2c231f25e9f37d1997c7a7e68576f107#fffca16c2c231f25e9f37d1997c7a7e68576f107"
+source = "git+https://github.com/srnnkls/markdown-it-rs?rev=9cd75768fb6d9bf382052fdfd82a08024fefd3bc#9cd75768fb6d9bf382052fdfd82a08024fefd3bc"
 dependencies = [
  "downcast-rs",
  "entities",
@@ -1071,7 +1104,7 @@ dependencies = [
 [[package]]
 name = "markdown-it-rs-url"
 version = "0.1.0"
-source = "git+https://github.com/GSGFs7/markdown-it-rs?rev=fffca16c2c231f25e9f37d1997c7a7e68576f107#fffca16c2c231f25e9f37d1997c7a7e68576f107"
+source = "git+https://github.com/srnnkls/markdown-it-rs?rev=9cd75768fb6d9bf382052fdfd82a08024fefd3bc#9cd75768fb6d9bf382052fdfd82a08024fefd3bc"
 
 [[package]]
 name = "memchr"
@@ -1582,7 +1615,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1661,7 +1694,7 @@ dependencies = [
 [[package]]
 name = "satz"
 version = "0.1.0"
-source = "git+https://github.com/srnnkls/satz?tag=v0.1.0#7a6af10ce1ac59c140dfd242a63a0a08eb9d9ff3"
+source = "git+https://github.com/srnnkls/satz?rev=bbd7656288f52e90e5108681e5575b5222d19529#bbd7656288f52e90e5108681e5575b5222d19529"
 dependencies = [
  "markdown-it-rs",
  "model2vec-rs",

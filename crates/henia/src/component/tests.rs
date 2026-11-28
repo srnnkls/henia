@@ -12,13 +12,14 @@ use satz::query::{Capture, Environment, Hit, Query, Schema};
 use serde_json::Value;
 
 use super::{
-    AttrName, AttrType, AttrValue, Attribute, Builtin, DeclOrigin, Declaration, Diagnostic,
+    AttrName, AttrType, AttrValue, Attribute, Builtin, DeclOrigin, Declaration, Diagnostic, DocId,
     Expansion, Includes, ItemType, Presence, Targets, Unit, check, expand, load, typed,
 };
 use crate::artifact::Source;
+use crate::build::ArtifactId;
 use crate::host::wire::{Directories, PhoraOutput, Process};
 use crate::host::{Host, HostError, System};
-use crate::library::SkillId;
+use crate::library::{Library, Package, PackageSettings, SkillId, Tier, open};
 use crate::name::{Anchor, ComponentName, HarnessName, VarName};
 use crate::reference::DocAddress;
 use crate::template::{Binding, Scope};
@@ -242,10 +243,14 @@ fn scope(values: &[(&str, &str)]) -> Scope {
 }
 
 fn unit(skill: &str, path: &str, text: &str, declarations: &[Declaration]) -> Unit {
+    doc_unit(DocId::Skill(skill_id(skill)), path, text, declarations)
+}
+
+fn doc_unit(doc: DocId, path: &str, text: &str, declarations: &[Declaration]) -> Unit {
     let parsed = Document::parse(path, text);
     assert!(parsed.problems.is_empty(), "{path}: {:?}", parsed.problems);
     Unit {
-        skill: skill_id(skill),
+        doc,
         document: parsed.value,
         declarations: declarations.to_vec(),
         scope: scope(&[]),
@@ -256,18 +261,14 @@ fn unit(skill: &str, path: &str, text: &str, declarations: &[Declaration]) -> Un
 struct NoIncludes;
 
 impl Includes for NoIncludes {
-    fn resolve(
-        &self,
-        _: &SkillId,
-        target: &DocAddress,
-    ) -> Result<(SkillId, Option<Anchor>), String> {
+    fn resolve(&self, _: &DocId, target: &DocAddress) -> Result<(DocId, Option<Anchor>), String> {
         Err(format!("no document {target}"))
     }
 }
 
 /// Includes resolved from a fixed table, recording each request.
 struct Resolver {
-    routes: Vec<(DocAddress, SkillId, Option<Anchor>)>,
+    routes: Vec<(DocAddress, DocId, Option<Anchor>)>,
     asked: RefCell<Vec<String>>,
 }
 
@@ -279,7 +280,7 @@ impl Resolver {
                 .map(|(target, skill, section)| {
                     (
                         target.parse().unwrap_or_else(|error| panic!("{error}")),
-                        skill_id(skill),
+                        DocId::Skill(skill_id(skill)),
                         section.map(anchor),
                     )
                 })
@@ -292,9 +293,9 @@ impl Resolver {
 impl Includes for Resolver {
     fn resolve(
         &self,
-        from: &SkillId,
+        from: &DocId,
         target: &DocAddress,
-    ) -> Result<(SkillId, Option<Anchor>), String> {
+    ) -> Result<(DocId, Option<Anchor>), String> {
         self.asked.borrow_mut().push(format!("{from} {target}"));
         self.routes
             .iter()
@@ -304,8 +305,8 @@ impl Includes for Resolver {
     }
 }
 
-fn expansion_of(results: Vec<(SkillId, Expansion)>, skill: &str) -> Expansion {
-    let id = skill_id(skill);
+fn expansion_of(results: Vec<(DocId, Expansion)>, skill: &str) -> Expansion {
+    let id = DocId::Skill(skill_id(skill));
     results.into_iter().find(|(of, _)| *of == id).map_or_else(
         || panic!("no expansion of {skill}"),
         |(_, expansion)| expansion,
@@ -329,7 +330,7 @@ fn written(expansion: &Expansion) -> String {
 }
 
 /// Every unit expands cleanly; the written document of `skill`.
-fn written_clean(results: Vec<(SkillId, Expansion)>, skill: &str) -> String {
+fn written_clean(results: Vec<(DocId, Expansion)>, skill: &str) -> String {
     for (id, expansion) in &results {
         let diagnostics = located(diagnostics_of(expansion), |_| true);
         assert!(
@@ -1477,4 +1478,220 @@ fn directive_number_and_list_attributes_typed_by_declaration() {
         [1],
         "a declared list matches by element, the undeclared other stays a string"
     );
+}
+
+/// A project package `pkg` at `/pkg` holding `skills`.
+fn skill_library(skills: &[&str]) -> Library {
+    let sources = skills
+        .iter()
+        .map(|skill| {
+            source(
+                &format!("/pkg/skills/{skill}/SKILL.md"),
+                &format!("---\nname: {skill}\n---\n\n# {skill}\n"),
+            )
+        })
+        .collect();
+    let package = Package::new(
+        "pkg".parse().unwrap_or_else(|error| panic!("{error}")),
+        Tier::Project,
+        PathBuf::from("/pkg"),
+        PackageSettings::Unconfigured,
+    );
+    open(vec![(package, sources)])
+}
+
+fn resource_unit(skill: &str, path: &str, text: &str, declarations: &[Declaration]) -> Unit {
+    let file = format!("/pkg/skills/{}/{path}", skill_id(skill).name());
+    let doc = DocId::Resource(
+        skill_id(skill),
+        path.parse().unwrap_or_else(|error| panic!("{error}")),
+    );
+    doc_unit(doc, &file, text, declarations)
+}
+
+fn skill_unit(name: &str, text: &str, declarations: &[Declaration]) -> Unit {
+    unit(
+        &format!("pkg:{name}"),
+        &format!("/pkg/skills/{name}/SKILL.md"),
+        text,
+        declarations,
+    )
+}
+
+fn nonblank(text: &str) -> Vec<&str> {
+    text.lines().filter(|line| !line.is_empty()).collect()
+}
+
+#[test]
+fn library_include_grafts_module_and_path_resources() {
+    let declarations = declare(&[]);
+    let units = vec![
+        skill_unit(
+            "a",
+            "# A\n\n::include{ref=\"b/reference/steps.md#run\"}\n\n::include{ref=\"b.reference.steps#other\"}\n",
+            &declarations,
+        ),
+        skill_unit("b", "# B\n", &declarations),
+        resource_unit(
+            "pkg:b",
+            "reference/steps.md",
+            "# Steps\n\n## Run\n\n:::when{target=\"claude\"}\nRun make.\n:::\n\n## Other\n\nOther.\n",
+            &declarations,
+        ),
+    ];
+
+    let got = written_clean(
+        expand(&units, &targets("claude"), &skill_library(&["a", "b"])),
+        "pkg:a",
+    );
+
+    assert_eq!(
+        nonblank(&got),
+        ["# A", "## Run", "Run make.", "## Other", "Other."]
+    );
+}
+
+#[test]
+fn library_include_detects_cycle_through_resource() {
+    let declarations = declare(&[]);
+    let units = vec![
+        skill_unit(
+            "c",
+            "# C\n\n::include{ref=\"b.reference.loop\"}\n",
+            &declarations,
+        ),
+        skill_unit(
+            "d",
+            "# D\n\n::include{ref=\"b/reference/nope.md\"}\n",
+            &declarations,
+        ),
+        skill_unit("b", "# B\n", &declarations),
+        resource_unit(
+            "pkg:b",
+            "reference/loop.md",
+            "# Loop\n\n::include{ref=\"c\"}\n",
+            &declarations,
+        ),
+    ];
+
+    let results = expand(&units, &targets("claude"), &skill_library(&["b", "c", "d"]));
+
+    let diagnostics: Vec<&Diagnostic> = results
+        .iter()
+        .flat_map(|(_, expansion)| diagnostics_of(expansion))
+        .collect();
+    let got = located(diagnostics.iter().copied(), |_| true);
+    for want in [
+        "include-cycle error /pkg/skills/b/reference/loop.md:3:1",
+        "missing-include error /pkg/skills/d/SKILL.md:3:1",
+    ] {
+        assert!(
+            got.iter().any(|line| line == want),
+            "diagnostics = {got:?}, want {want:?} among them"
+        );
+    }
+    let notes: Vec<&String> = diagnostics
+        .iter()
+        .flat_map(|diagnostic| &diagnostic.notes)
+        .collect();
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.as_str() == "included from /pkg/skills/c/SKILL.md:3:1"),
+        "notes = {notes:?}"
+    );
+}
+
+#[test]
+fn library_include_grafts_agent_section() {
+    let declarations = declare(&[]);
+    let reviewer = doc_unit(
+        DocId::Agent(ArtifactId::Agent(
+            "reviewer".parse().unwrap_or_else(|error| panic!("{error}")),
+        )),
+        "/pkg/agents/reviewer/AGENT.md",
+        "# Reviewer\n\n## Output\n\nReport findings.\n",
+        &declarations,
+    );
+    let units = vec![
+        skill_unit(
+            "a",
+            "# A\n\n::include{ref=\"@reviewer#output\"}\n",
+            &declarations,
+        ),
+        skill_unit(
+            "b",
+            "# B\n\n::include{ref=\"agent:reviewer#output\"}\n",
+            &declarations,
+        ),
+        reviewer.clone(),
+    ];
+    let library = skill_library(&["a", "b", "c"]);
+
+    for (skill, title) in [("pkg:a", "# A"), ("pkg:b", "# B")] {
+        let got = written_clean(expand(&units, &targets("claude"), &library), skill);
+        assert_eq!(nonblank(&got), [title, "## Output", "Report findings."]);
+    }
+
+    let units = vec![
+        skill_unit(
+            "c",
+            "# C\n\n::include{ref=\"!bash\"}\n\n::include{ref=\"@ghost\"}\n",
+            &declarations,
+        ),
+        reviewer,
+    ];
+    let got = located(
+        diagnostics_of(&expansion_of(
+            expand(&units, &targets("claude"), &library),
+            "pkg:c",
+        )),
+        |_| true,
+    );
+    assert_eq!(
+        got,
+        [
+            "invalid-attribute error /pkg/skills/c/SKILL.md:3:1",
+            "missing-include error /pkg/skills/c/SKILL.md:5:1",
+        ]
+    );
+}
+
+#[test]
+fn expansion_reads_sugar_references_in_component_output() {
+    let declarations = declare(&[(
+        "sig",
+        "---\nform: leaf\nbody:\n  kind: none\n---\nSigned with :$git.\n",
+    )]);
+
+    let expansion = expand_one(&declarations, "codex", "# Demo\n\n::sig\n");
+
+    let Expansion::Expanded(document) = &expansion else {
+        panic!(
+            "diagnostics = {:?}",
+            located(diagnostics_of(&expansion), |_| true)
+        );
+    };
+    let mut pending: Vec<&Item> = document.children.iter().collect();
+    let mut references = Vec::new();
+    while let Some(item) = pending.pop() {
+        if item.kind == "directive" {
+            references.push((item.attrs.get("name").cloned(), item.text.clone()));
+        }
+        pending.extend(&item.children);
+    }
+    assert_eq!(references, [(Some("skill".to_owned()), "git".to_owned())]);
+}
+
+#[test]
+fn check_accepts_reference_directives() {
+    let declarations = declare(&[]);
+
+    let diagnostics = check(
+        &[source(SKILL, "Use :$git, :skill[git] and :@reviewer.\n")],
+        &declarations,
+        &BTreeSet::new(),
+    );
+
+    assert_eq!(located(&diagnostics, |_| true), Vec::<String>::new());
 }

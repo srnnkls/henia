@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 brush-parser = "=0.5.0"
 jsonschema = { version = "0.63.2", default-features = false }
+libc = "0.2.191"
 lzma-rs = "0.3.0"
 meros.workspace = true
 minijinja = { version = "3.1.0", features = ["serde"] }
@@ -27,3 +28,6 @@ ureq = "3.5.2"
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "=0.4.8"

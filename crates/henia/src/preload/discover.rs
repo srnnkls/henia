@@ -2,14 +2,14 @@
 
 use satz::Frontend as _;
 use satz::NodeRef;
-use satz::markdown::Markdown;
 
 use super::{Discovered, Indent, Placement, Shape};
+use crate::reference::MARKDOWN;
 
 /// The preloads of a Markdown body, in document order.
 #[must_use]
 pub fn find(body: &str) -> Vec<Discovered> {
-    let tree = Markdown::new().parse("", body);
+    let tree = MARKDOWN.parse("", body);
     tree.root()
         .descendants()
         .filter(|node| node.node().kind == "code")

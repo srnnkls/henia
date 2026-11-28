@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use satz::Frontend as _;
-use satz::markdown::Markdown;
 use satz::plain::Plain;
 use satz::query::{CORPUS, Environment, Schema, SchemaSpec, TypeSpec, Unit};
 use satz::{Frontends, Node, NodeId, NodeRef, Origin, Tree};
@@ -16,6 +15,7 @@ use serde_json::Value;
 use super::{Library, MAIN, SkillId, frontmatter, reference};
 use crate::artifact::{self, Source};
 use crate::config::ArtifactKind;
+use crate::reference::{MARKDOWN, TYPE_SPEC, markdown};
 
 /// Files above this size stay out of the corpus.
 const MAX_FILE: usize = 1 << 20;
@@ -350,11 +350,8 @@ struct Builder {
 
 impl Builder {
     fn new(keys: Keys) -> Self {
-        let frontends = Frontends::new(
-            vec![Arc::new(Markdown::new()), Arc::new(Plain)],
-            Some("plain"),
-        )
-        .unwrap_or_else(|_| unreachable!("markdown and plain claim distinct extensions"));
+        let frontends = Frontends::new(vec![Arc::new(markdown()), Arc::new(Plain)], Some("plain"))
+            .unwrap_or_else(|_| unreachable!("markdown and plain claim distinct extensions"));
         Self {
             tree: Tree::new(Node::new(CORPUS, origin("-"))),
             skills: BTreeMap::new(),
@@ -454,7 +451,7 @@ impl Builder {
         if frontmatter(source.path(), source.text()).is_none() {
             return;
         }
-        let parsed = Markdown::new().parse(&source.path().to_string_lossy(), source.text());
+        let parsed = MARKDOWN.parse(&source.path().to_string_lossy(), source.text());
         let mut file = Node::new("file", parsed.root().node().origin.clone());
         file.body.clone_from(&parsed.root().node().body);
         file.attrs.extend(file_attrs(source, rel, kind));
@@ -516,10 +513,11 @@ impl Builder {
 
     fn finish(self) -> CorpusTree {
         let mut spec = SchemaSpec::default();
-        spec.types = vec![TypeSpec::new(
-            "skill",
-            ["id", "name", "package", "ref", "dir"],
-        )];
+        let (reference, keys) = TYPE_SPEC;
+        spec.types = vec![
+            TypeSpec::new("skill", ["id", "name", "package", "ref", "dir"]),
+            TypeSpec::new(reference, keys),
+        ];
         spec.keys = BTreeMap::from([
             (
                 "file".to_owned(),

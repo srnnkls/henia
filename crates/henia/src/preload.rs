@@ -3,6 +3,7 @@
 mod discover;
 mod graphql;
 mod policy;
+pub mod sandbox;
 mod shell;
 pub mod wire;
 

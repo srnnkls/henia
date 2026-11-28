@@ -1090,3 +1090,38 @@ fn compile_applies_the_canonical_name_and_description_rules() {
         ["skill description must be a nonempty string of at most 1024 characters"]
     );
 }
+
+#[test]
+fn corpus_holds_sugar_reference_directives() {
+    let library = open(vec![package(
+        "project",
+        Tier::Project,
+        "/work/p/.henia",
+        vec![file(
+            "skills/a/SKILL.md",
+            "---\nname: a\ndescription: A.\n---\n\n# A\n\nUse :$git.\n",
+        )],
+    )]);
+    let corpus = super::corpus(&library, &Rendering::Canonical);
+
+    assert_rows(&corpus, &[(r#"(directive :name "skill" :label "git")"#, 1)]);
+}
+
+#[test]
+fn corpus_schema_reads_annotated_reference_nodes() {
+    let corpus = documents(Vec::new());
+    let source = r#"(reference :kind "skill")"#;
+    let query = Query::read(source, corpus.schema(), None)
+        .unwrap_or_else(|error| panic!("read {source}: {error}"));
+    let mut tree = crate::reference::markdown().parse("/t/a/SKILL.md", "Use :$git.\n");
+    crate::reference::annotate(&mut tree);
+
+    let rows = query
+        .run(
+            &tree,
+            &satz::query::Environment::new(SystemTime::UNIX_EPOCH),
+        )
+        .unwrap_or_else(|error| panic!("run {source}: {error}"));
+
+    assert_eq!(rows.len(), 1, "{source}");
+}

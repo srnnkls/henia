@@ -153,7 +153,7 @@ pub fn locate(lookup: &Lookup, mut log: impl Write) -> Result<PathBuf, PhoraErro
     if let Some(path) = &lookup.override_path {
         return Ok(path.clone());
     }
-    if let Some(path) = on_path(&lookup.search_path)
+    if let Some(path) = on_path(&lookup.search_path, "phora")
         && compliant(&path)
     {
         return Ok(path);
@@ -174,12 +174,12 @@ pub fn locate(lookup: &Lookup, mut log: impl Write) -> Result<PathBuf, PhoraErro
     Ok(path)
 }
 
-/// The first executable `phora` in `dirs`.
-fn on_path(dirs: &[PathBuf]) -> Option<PathBuf> {
+/// The first executable `name` in `dirs`.
+pub(crate) fn on_path(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt as _;
     dirs.iter()
         .filter(|dir| !dir.as_os_str().is_empty())
-        .map(|dir| dir.join("phora"))
+        .map(|dir| dir.join(name))
         .find(|path| {
             fs::metadata(path)
                 .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)

@@ -476,14 +476,7 @@ fn mode_name(mode: SkillMode) -> &'static str {
 }
 
 fn ref_kind(kind: &str) -> Result<RefKindTag, String> {
-    match kind {
-        "skill" => Ok(RefKindTag::Skill),
-        "command" => Ok(RefKindTag::Command),
-        "agent" => Ok(RefKindTag::Agent),
-        "tool" => Ok(RefKindTag::Tool),
-        "file" => Ok(RefKindTag::File),
-        other => Err(format!("unknown reference kind {other:?}")),
-    }
+    RefKindTag::of_name(kind).ok_or_else(|| format!("unknown reference kind {kind:?}"))
 }
 
 fn file_name(id: &FileId) -> &str {
