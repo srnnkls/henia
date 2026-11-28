@@ -1,19 +1,58 @@
 //! Building canonical artifacts into per-harness output trees.
 
+mod harness;
+pub(crate) mod text;
+
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::component::{Declaration, Diagnostic};
 use crate::config::Config;
 use crate::library::{Library, SkillId};
 use crate::name::{ArtifactName, FileMode, HarnessName, NonEmpty, RelPath};
-use crate::profile::FileId;
+use crate::profile::{FileId, HarnessConfig, ProfileLayers};
 use crate::reference::ResolutionRecord;
 
 /// Why a build fails.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum BuildError {}
+pub enum BuildError {
+    /// A `[harness.X]` table does not parse.
+    #[error("harness {harness}: {message}")]
+    Harness {
+        /// The harness.
+        harness: HarnessName,
+        /// What is wrong.
+        message: String,
+    },
+    /// A document does not render.
+    #[error("{file}: {message}")]
+    Document {
+        /// The canonical file.
+        file: String,
+        /// Why.
+        message: String,
+    },
+    /// Two outputs of a harness share a path.
+    #[error("output collision at {path} (main file, resource or generated sidecar)")]
+    Collision {
+        /// The path.
+        path: RelPath,
+    },
+    /// A skill maps a package path its package does not hold.
+    #[error("{skill} declares the package resource {path}, which its package does not hold")]
+    PackageResource {
+        /// The skill.
+        skill: SkillId,
+        /// The package path.
+        path: RelPath,
+    },
+    /// A projected skill takes the catalog skill's name.
+    #[error(
+        "skill \"henia\" collides with the generated catalog skill; rename it or set catalog = false in [harness.{0}.skills]"
+    )]
+    CatalogCollision(HarnessName),
+}
 
 /// What a render is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,18 +82,117 @@ pub struct HarnessBuild {
     files: BTreeMap<RelPath, OutputFile>,
     records: Vec<ResolutionRecord>,
     warnings: Vec<Warning>,
+    failures: Vec<(ArtifactId, DocumentOutcome)>,
+}
+
+impl HarnessBuild {
+    /// The harness.
+    #[must_use]
+    pub fn harness(&self) -> &HarnessName {
+        &self.harness
+    }
+
+    /// The files by path below the harness directory.
+    #[must_use]
+    pub fn files(&self) -> &BTreeMap<RelPath, OutputFile> {
+        &self.files
+    }
+
+    /// One reference record per rendered document.
+    #[must_use]
+    pub fn records(&self) -> &[ResolutionRecord] {
+        &self.records
+    }
+
+    /// The warnings.
+    #[must_use]
+    pub fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+
+    /// The documents that failed or stopped; the rest of the harness built.
+    #[must_use]
+    pub fn failures(&self) -> &[(ArtifactId, DocumentOutcome)] {
+        &self.failures
+    }
 }
 
 /// A build warning.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warning(String);
 
+impl Warning {
+    /// The text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// One output file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputFile {
-    bytes: Vec<u8>,
+    content: OutputContent,
     mode: FileMode,
     origin: OutputOrigin,
+}
+
+impl OutputFile {
+    /// `content` from `origin`, written `0644`.
+    pub(crate) fn new(content: OutputContent, origin: OutputOrigin) -> Self {
+        Self {
+            content,
+            mode: FileMode::default(),
+            origin,
+        }
+    }
+
+    /// Rendered `bytes` from `origin`, written `0644`.
+    pub(crate) fn bytes(bytes: Vec<u8>, origin: OutputOrigin) -> Self {
+        Self::new(OutputContent::Bytes(bytes), origin)
+    }
+
+    /// The same file written with `mode`.
+    pub(crate) fn with_mode(self, mode: FileMode) -> Self {
+        Self { mode, ..self }
+    }
+
+    /// What it holds.
+    #[must_use]
+    pub fn content(&self) -> &OutputContent {
+        &self.content
+    }
+
+    /// Its permissions.
+    #[must_use]
+    pub fn mode(&self) -> FileMode {
+        self.mode
+    }
+
+    /// What it comes from.
+    #[must_use]
+    pub fn origin(&self) -> &OutputOrigin {
+        &self.origin
+    }
+}
+
+/// What an output file holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OutputContent {
+    /// Rendered bytes.
+    Bytes(Vec<u8>),
+    /// A resource, its bytes and mode copied from `source` at publish.
+    Copy {
+        /// The file to copy.
+        source: PathBuf,
+    },
+    /// A support file, read at publish and passed through [`expand_support`].
+    Support {
+        /// The file to read.
+        source: PathBuf,
+        /// The replacements to apply.
+        replacements: Vec<(String, String)>,
+    },
 }
 
 /// An artifact by kind and name.
@@ -86,7 +224,7 @@ pub enum OutputOrigin {
 }
 
 /// What rendering one document yields.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum DocumentOutcome {
     /// The output files.
     Rendered(Vec<(RelPath, OutputFile)>),
@@ -114,15 +252,46 @@ pub enum Served {
 ///
 /// # Errors
 ///
-/// When a harness cannot build.
-#[must_use]
-#[expect(clippy::todo, reason = "ported in HRS-013")]
+/// When a harness table does not parse, a document does not render, or two
+/// outputs of a harness collide.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "domain.md's build workflow takes the context by value"
+)]
 pub fn build(
     library: &Library,
     config: &Config,
+    layers: &ProfileLayers,
     declarations: &[Declaration],
     context: RenderContext,
 ) -> Result<Vec<HarnessBuild>, BuildError> {
-    let _ = (library, config, declarations, context);
-    todo!()
+    harness::build(library, config, layers, declarations, &context)
 }
+
+/// A support file's `bytes`, read from `path`: a Markdown file's references
+/// rendered for `harness` and resolved in `library`, then its `:slot`,
+/// `:contents` and `:related` directives naming a skill rendered as
+/// preloads; then each `replacements` match replaced once, leftmost first.
+#[must_use]
+pub fn expand_support(
+    path: &Path,
+    bytes: &[u8],
+    replacements: &[(String, String)],
+    harness: &HarnessConfig,
+    library: &Library,
+) -> Vec<u8> {
+    let markdown = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
+    let expanded = std::str::from_utf8(bytes)
+        .ok()
+        .filter(|_| markdown)
+        .map(|text| {
+            let text = harness.render_references(text, library);
+            text::listings(&crate::slots::expand(&text), None).into_bytes()
+        });
+    text::replace(expanded.as_deref().unwrap_or(bytes), replacements)
+}
+
+#[cfg(test)]
+mod tests;

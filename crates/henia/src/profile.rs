@@ -4,19 +4,21 @@ mod compile;
 mod embedded;
 mod harness;
 mod load;
+mod project;
 mod render;
 mod schema;
 pub mod wire;
 
 pub(crate) use compile::tool_list;
+pub use project::project;
+pub(crate) use project::{json_frontmatter, source_file, support};
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 
-use crate::artifact::{Artifact, SupportFile};
-use crate::build::{DocumentOutcome, RenderContext};
+use crate::artifact::SupportFile;
 use crate::config::ArtifactKinds;
 use crate::name::{
     ArtifactName, CommandLine, DottedPath, FieldName, FileMode, FileName, HarnessName, NonEmpty,
@@ -112,7 +114,6 @@ pub struct RenderedConfig {
 
 /// A harness as henia renders for it.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-012")]
 pub struct HarnessConfig {
     name: HarnessName,
     profiling: Profiling,
@@ -207,7 +208,6 @@ pub enum SkillTarget {
 
 /// How a harness takes commands or agents.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-012")]
 pub struct ArtifactTarget {
     layout: Layout,
     modes: ArtifactModes,
@@ -588,18 +588,6 @@ const EMBEDDED: [(&str, &str); 11] = [
     ("opencode", include_str!("../profiles/opencode.toml")),
     ("pi", include_str!("../profiles/pi.toml")),
 ];
-
-/// Renders an artifact for a harness.
-#[must_use]
-#[expect(clippy::todo, reason = "ported in HRS-012")]
-pub fn project(
-    artifact: &Artifact,
-    harness: &HarnessConfig,
-    context: RenderContext,
-) -> DocumentOutcome {
-    let _ = (artifact, harness, context);
-    todo!()
-}
 
 #[cfg(test)]
 mod tests;

@@ -18,7 +18,7 @@ use crate::config::ArtifactKind;
 use crate::reference::{MARKDOWN, TYPE_SPEC, markdown};
 
 /// Files above this size stay out of the corpus.
-const MAX_FILE: usize = 1 << 20;
+pub(crate) const MAX_FILE: usize = 1 << 20;
 
 /// The bodies the corpus reads skills with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub enum Rendering {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
     source: Source,
-    kind: ArtifactKind,
+    kind: Option<ArtifactKind>,
     dependency: bool,
     id: Option<String>,
     name: Option<String>,
@@ -45,10 +45,20 @@ impl Document {
     pub fn new(source: Source, kind: ArtifactKind) -> Self {
         Self {
             source,
-            kind,
+            kind: Some(kind),
             dependency: false,
             id: None,
             name: None,
+        }
+    }
+
+    /// `source`, of no artifact kind: a resource of the skill whose
+    /// directory holds it, else a document.
+    #[must_use]
+    pub fn plain(source: Source) -> Self {
+        Self {
+            kind: None,
+            ..Self::new(source, ArtifactKind::Config)
         }
     }
 
@@ -194,8 +204,9 @@ pub fn corpus(library: &Library, rendering: &Rendering) -> CorpusTree {
 }
 
 /// Documents outside a library: each `SKILL.md` opens a skill keyed by its
-/// id, name or directory name and its frontmatter name; other documents join
-/// the root under their path.
+/// id, name or directory name and its frontmatter name; a plain document
+/// below a skill's directory joins it as a resource, and other documents
+/// join the root under their path.
 #[must_use]
 pub fn documents(documents: Vec<Document>) -> CorpusTree {
     let mut builder = Builder::new(Keys::Bare);
@@ -237,11 +248,25 @@ pub fn documents(documents: Vec<Document>) -> CorpusTree {
             .parent()
             .filter(|_| is_main(path))
             .and_then(|dir| dirs.get(dir));
-        let (parent, rel) = match skill {
-            Some(node) => (*node, MAIN.to_owned()),
-            None => (root, path.to_string_lossy().into_owned()),
+        let own = document.kind.map_or(Kind::Document, Kind::Artifact);
+        let owner = path
+            .ancestors()
+            .skip(1)
+            .filter(|_| skill.is_none() && document.kind.is_none())
+            .find_map(|dir| {
+                let rel: Vec<_> = path
+                    .strip_prefix(dir)
+                    .ok()?
+                    .iter()
+                    .map(|segment| segment.to_string_lossy())
+                    .collect();
+                Some((*dirs.get(dir)?, rel.join("/")))
+            });
+        let (parent, rel, kind) = match (skill, owner) {
+            (Some(node), _) => (*node, MAIN.to_owned(), own),
+            (None, Some((node, rel))) => (node, rel, Kind::Resource),
+            (None, None) => (root, path.to_string_lossy().into_owned(), own),
         };
-        let kind = Kind::Artifact(document.kind);
         if document.dependency {
             builder.stub(parent, &document.source, &rel, kind);
         } else {
@@ -274,6 +299,8 @@ enum Kind {
     Artifact(ArtifactKind),
     /// A skill's resource.
     Resource,
+    /// A document of no artifact kind.
+    Document,
 }
 
 impl Kind {
@@ -284,6 +311,7 @@ impl Kind {
             Self::Artifact(ArtifactKind::Agents) => "agent",
             Self::Artifact(ArtifactKind::Config) => "config",
             Self::Resource => "resource",
+            Self::Document => "document",
         }
     }
 
@@ -512,30 +540,7 @@ impl Builder {
     }
 
     fn finish(self) -> CorpusTree {
-        let mut spec = SchemaSpec::default();
-        let (reference, keys) = TYPE_SPEC;
-        spec.types = vec![
-            TypeSpec::new("skill", ["id", "name", "package", "ref", "dir"]),
-            TypeSpec::new(reference, keys),
-        ];
-        spec.keys = BTreeMap::from([
-            (
-                "file".to_owned(),
-                ["main", "kind", "file", "name", "artifact", "dependency"]
-                    .map(str::to_owned)
-                    .into_iter()
-                    .collect::<BTreeSet<_>>(),
-            ),
-            (
-                "link".to_owned(),
-                ["dest", "target", "path", "anchor"]
-                    .map(str::to_owned)
-                    .into_iter()
-                    .collect(),
-            ),
-        ]);
-        spec.unit = Some(Unit::new("skill", "id"));
-        let schema = Schema::new(spec)
+        let schema = Schema::new(spec())
             .unwrap_or_else(|_| unreachable!("the corpus schema extends core types only"));
         CorpusTree {
             tree: self.tree,
@@ -544,6 +549,34 @@ impl Builder {
             keys: self.keys,
         }
     }
+}
+
+/// The node types and keys a corpus carries, with `skill` as the unit.
+pub(crate) fn spec() -> SchemaSpec {
+    let mut spec = SchemaSpec::default();
+    let (reference, keys) = TYPE_SPEC;
+    spec.types = vec![
+        TypeSpec::new("skill", ["id", "name", "package", "ref", "dir"]),
+        TypeSpec::new(reference, keys),
+    ];
+    spec.keys = BTreeMap::from([
+        (
+            "file".to_owned(),
+            ["main", "kind", "file", "name", "artifact", "dependency"]
+                .map(str::to_owned)
+                .into_iter()
+                .collect::<BTreeSet<_>>(),
+        ),
+        (
+            "link".to_owned(),
+            ["dest", "target", "path", "anchor"]
+                .map(str::to_owned)
+                .into_iter()
+                .collect(),
+        ),
+    ]);
+    spec.unit = Some(Unit::new("skill", "id"));
+    spec
 }
 
 fn file_attrs(source: &Source, rel: &str, kind: Kind) -> [(String, String); 4] {
@@ -567,7 +600,7 @@ fn has_scheme(url: &str) -> bool {
 
 /// `path` with `.` and empty segments dropped and `..` applied, keeping the
 /// `..` that leave its root.
-fn clean(path: &str) -> String {
+pub(crate) fn clean(path: &str) -> String {
     let mut segments: Vec<&str> = Vec::new();
     for segment in path.split('/') {
         match segment {

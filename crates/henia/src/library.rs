@@ -14,9 +14,10 @@ use satz::markdown::{Frontmatter, YamlNode, YamlValue};
 use serde_json::Value;
 
 pub use self::corpus_tree::{CorpusTree, Document, Rendering, corpus, documents};
+pub(crate) use self::corpus_tree::{MAX_FILE, clean, spec};
 use crate::artifact::{self, ArtifactError, Source};
 use crate::component::Declaration;
-use crate::config::{Config, ConfigError, SlotSettings};
+use crate::config::{ArtifactKind, Config, ConfigError, SlotSettings};
 use crate::deps::{self, ProjectKey, StoreKey};
 use crate::name::{
     Anchor, HarnessName, ModuleSegment, NonEmpty, PackageName, RelPath, Sha256, SkillName, SlotName,
@@ -99,6 +100,10 @@ impl Package {
         }
     }
 
+    pub(crate) fn name(&self) -> &PackageName {
+        &self.name
+    }
+
     pub(crate) fn tier(&self) -> Tier {
         self.tier
     }
@@ -128,12 +133,10 @@ pub enum PackageSettings {
 #[derive(Debug, Clone)]
 pub struct PackageConfig {
     path: PathBuf,
-    #[expect(dead_code, reason = "read in HRS-013")]
     build: Config,
     #[expect(dead_code, reason = "read in HRS-016")]
     harnesses: BTreeMap<HarnessName, profile::wire::HarnessTable>,
     slots: BTreeMap<SlotName, SlotSettings>,
-    #[expect(dead_code, reason = "read in HRS-013")]
     components: Vec<Declaration>,
 }
 
@@ -164,6 +167,16 @@ impl PackageConfig {
     pub(crate) fn slots(&self) -> &BTreeMap<SlotName, SlotSettings> {
         &self.slots
     }
+
+    /// The config the package's own skills build with.
+    pub(crate) fn build(&self) -> &Config {
+        &self.build
+    }
+
+    /// The package's components.
+    pub(crate) fn components(&self) -> &[Declaration] {
+        &self.components
+    }
 }
 
 /// A skill's identity: its package and directory name.
@@ -190,6 +203,10 @@ impl SkillId {
         &self.name
     }
 
+    pub(crate) fn package(&self) -> &PackageName {
+        &self.package
+    }
+
     /// The reference naming the skill with its package.
     pub(crate) fn to_ref(&self) -> SkillRef {
         SkillRef {
@@ -205,17 +222,41 @@ impl fmt::Display for SkillId {
     }
 }
 
-/// Every package and the skills they hold, packages in precedence order.
+/// Every package and the skills, commands and agents they hold, packages in
+/// precedence order.
 #[derive(Debug, Clone)]
 pub struct Library {
     packages: Vec<Package>,
     skills: BTreeMap<SkillId, LibrarySkill>,
+    commands: Vec<LibraryDocument>,
+    agents: Vec<LibraryDocument>,
+}
+
+/// A package's command or agent: its main file and the files beside it.
+#[derive(Debug, Clone)]
+pub(crate) struct LibraryDocument {
+    /// The package.
+    pub(crate) package: PackageName,
+    /// The main file.
+    pub(crate) main: Source,
+    /// The other files of its directory, by their path inside it.
+    pub(crate) files: Vec<(RelPath, Source)>,
 }
 
 impl Library {
     /// The packages in precedence order.
     pub(crate) fn packages(&self) -> &[Package] {
         &self.packages
+    }
+
+    /// Each package's commands.
+    pub(crate) fn commands(&self) -> &[LibraryDocument] {
+        &self.commands
+    }
+
+    /// Each package's agents.
+    pub(crate) fn agents(&self) -> &[LibraryDocument] {
+        &self.agents
     }
 
     pub(crate) fn skill(&self, id: &SkillId) -> Option<&LibrarySkill> {
@@ -240,9 +281,10 @@ pub struct LibrarySkill {
     dir: PathBuf,
     frontmatter: artifact::wire::Frontmatter,
     description: Option<String>,
-    #[expect(dead_code, reason = "read in HRS-012")]
+    #[expect(dead_code, reason = "read in HRS-013")]
     problems: Vec<Problem<ArtifactError>>,
     files: Vec<Source>,
+    package_files: Vec<(RelPath, Source)>,
 }
 
 impl LibrarySkill {
@@ -256,6 +298,12 @@ impl LibrarySkill {
 
     pub(crate) fn files(&self) -> &[Source] {
         &self.files
+    }
+
+    /// The package files `henia.resources.package` maps into the skill, by
+    /// their path inside it.
+    pub(crate) fn package_files(&self) -> &[(RelPath, Source)] {
+        &self.package_files
     }
 
     pub(crate) fn dir(&self) -> &Path {
@@ -621,6 +669,8 @@ pub fn open(mut packages: Vec<(Package, Vec<Source>)>) -> Library {
     let mut library = Library {
         packages: Vec::new(),
         skills: BTreeMap::new(),
+        commands: Vec::new(),
+        agents: Vec::new(),
     };
     for (package, sources) in packages {
         if library
@@ -630,22 +680,78 @@ pub fn open(mut packages: Vec<(Package, Vec<Source>)>) -> Library {
         {
             continue;
         }
+        let (commands, agents) = commands_and_agents(&package.name, &package.root.0, &sources);
         let skills = scan(&package.name, &package.root.0, sources);
-        if skills.is_empty() {
+        if skills.is_empty() && commands.is_empty() && agents.is_empty() {
             continue;
         }
         library
             .skills
             .extend(skills.into_iter().map(|skill| (skill.id.clone(), skill)));
+        library.commands.extend(commands);
+        library.agents.extend(agents);
         library.packages.push(package);
     }
     library
+}
+
+/// Commands or agents.
+type Documents = Vec<LibraryDocument>;
+
+/// A package's commands and its agents.
+fn commands_and_agents(
+    package: &PackageName,
+    root: &Path,
+    sources: &[Source],
+) -> (Documents, Documents) {
+    let paths: Vec<PathBuf> = sources
+        .iter()
+        .map(|source| source.path().to_owned())
+        .collect();
+    let (mut commands, mut agents) = (Vec::new(), Vec::new());
+    for found in artifact::discover(
+        root,
+        &paths,
+        &[ArtifactKind::Commands, ArtifactKind::Agents],
+    ) {
+        let Some(source) = sources.iter().find(|source| source.path() == found.main()) else {
+            continue;
+        };
+        let documents = match found.kind() {
+            ArtifactKind::Agents => &mut agents,
+            _ => &mut commands,
+        };
+        let nested = found.main().file_name().and_then(OsStr::to_str)
+            == artifact::main_file_name(found.kind());
+        let files = found
+            .main()
+            .parent()
+            .filter(|_| nested)
+            .map(|dir| {
+                sources
+                    .iter()
+                    .filter(|file| file.path() != found.main())
+                    .filter_map(|file| {
+                        let rel = file.path().strip_prefix(dir).ok()?.to_str()?.parse().ok()?;
+                        Some((rel, file.clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        documents.push(LibraryDocument {
+            package: package.clone(),
+            main: source.clone(),
+            files,
+        });
+    }
+    (commands, agents)
 }
 
 /// The skills below `<root>/skills`, each with the files of its directory.
 fn scan(package: &PackageName, root: &Path, sources: Vec<Source>) -> Vec<LibrarySkill> {
     let skills = root.join("skills");
     let mut dirs: BTreeMap<SkillName, Vec<Source>> = BTreeMap::new();
+    let mut outside = Vec::new();
     for source in sources {
         let name = source
             .path()
@@ -654,8 +760,9 @@ fn scan(package: &PackageName, root: &Path, sources: Vec<Source>) -> Vec<Library
             .and_then(|rel| rel.iter().next())
             .and_then(OsStr::to_str)
             .and_then(|name| name.parse().ok());
-        if let Some(name) = name {
-            dirs.entry(name).or_default().push(source);
+        match name {
+            Some(name) => dirs.entry(name).or_default().push(source),
+            None => outside.push(source),
         }
     }
     dirs.into_iter()
@@ -671,6 +778,7 @@ fn scan(package: &PackageName, root: &Path, sources: Vec<Source>) -> Vec<Library
                 _ => None,
             };
             files.sort_by(|a, b| a.path().cmp(b.path()));
+            let package_files = package_files(&frontmatter, root, &outside);
             let skill = LibrarySkill {
                 id: SkillId {
                     package: package.clone(),
@@ -681,8 +789,31 @@ fn scan(package: &PackageName, root: &Path, sources: Vec<Source>) -> Vec<Library
                 description,
                 problems: Vec::new(),
                 files,
+                package_files,
             };
             Some(skill)
+        })
+        .collect()
+}
+
+/// The files of `outside`, below the package `root`, that the skill's
+/// `henia.resources.package` maps into it, by their path inside it.
+fn package_files(
+    frontmatter: &artifact::wire::Frontmatter,
+    root: &Path,
+    outside: &[Source],
+) -> Vec<(RelPath, Source)> {
+    let Ok(resources) = artifact::skill_resources(frontmatter) else {
+        return Vec::new();
+    };
+    outside
+        .iter()
+        .filter_map(|source| Some((source.path().strip_prefix(root).ok()?.to_str()?, source)))
+        .flat_map(|(rel, source)| {
+            resources
+                .placed(rel)
+                .map(|inside| (inside, source.clone()))
+                .collect::<Vec<_>>()
         })
         .collect()
 }
@@ -730,7 +861,7 @@ fn parse_frontmatter(
 }
 
 /// A YAML node as the JSON value its tags decode to.
-fn json(node: &YamlNode) -> Value {
+pub(crate) fn json(node: &YamlNode) -> Value {
     match &node.value {
         YamlValue::Scalar(text) => match node.tag.as_str() {
             "!!null" => Value::Null,

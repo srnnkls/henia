@@ -2,12 +2,23 @@
 
 pub mod wire;
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error as _;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use crate::library::Library;
+use satz::query::{Schema, Unit};
+use satz::similarity::{LoadError, Model2Vec};
+
+use crate::artifact::Source;
+use crate::component::{self, Declaration};
+use crate::config::ArtifactKind;
+use crate::host::Host;
+use crate::library::{self, CorpusTree, Document, Library, Rendering};
 use crate::lint::ModelDir;
 use crate::name::NonEmpty;
+use crate::reference;
 use crate::runtime::Caller;
 
 /// Why query input does not parse.
@@ -72,20 +83,51 @@ pub enum Limit {
 
 /// A parsed query and how to run and print it.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-015")]
 pub struct QueryInput {
     query: satz::query::Query,
     model: Option<ModelDir>,
     output: Output,
+    #[expect(dead_code, reason = "the CLI prints at most limit rows (HRS-021)")]
     limit: Limit,
+}
+
+impl QueryInput {
+    /// `query`, embedding with `model`, printed as `output` up to `limit`.
+    #[must_use]
+    pub fn new(
+        query: satz::query::Query,
+        model: Option<ModelDir>,
+        output: Output,
+        limit: Limit,
+    ) -> Self {
+        Self {
+            query,
+            model,
+            output,
+            limit,
+        }
+    }
 }
 
 /// A query's result and the corpus problems met on the way.
 #[derive(Debug)]
-#[expect(dead_code, reason = "read in HRS-015")]
 pub struct Answer {
     outcome: QueryOutcome,
     problems: Vec<CorpusProblem>,
+}
+
+impl Answer {
+    /// What the run yields.
+    #[must_use]
+    pub fn outcome(&self) -> &QueryOutcome {
+        &self.outcome
+    }
+
+    /// The files the corpus could not take.
+    #[must_use]
+    pub fn problems(&self) -> &[CorpusProblem] {
+        &self.problems
+    }
 }
 
 /// A file the corpus could not take.
@@ -129,12 +171,179 @@ pub enum QueryOutcome {
     Count(usize),
     /// The query failed while running.
     RunFailed(satz::query::RunError),
+    /// The semantic model does not load.
+    ModelFailed(LoadError),
+}
+
+/// The node types and keys queries name: the corpus's, with skills
+/// qualified by `package` and the `reference` nodes [`reference::annotate`]
+/// adds.
+#[must_use]
+pub fn schema() -> Schema {
+    let mut spec = library::spec();
+    spec.unit = Some(Unit::new("skill", "id").with_qualifier_key("package"));
+    Schema::new(spec).unwrap_or_else(|_| unreachable!("the query schema extends core types only"))
 }
 
 /// Runs a query over a corpus.
 #[must_use]
-#[expect(clippy::todo, reason = "ported in HRS-015")]
-pub fn query(input: &QueryInput, corpus: &Corpus, library: &Library) -> Answer {
-    let _ = (input, corpus, library);
-    todo!()
+pub fn query(
+    host: &impl Host,
+    input: &QueryInput,
+    corpus: &Corpus,
+    library: &Library,
+    declarations: &[Declaration],
+) -> Answer {
+    let (corpus, problems) = match corpus {
+        // shortcut: reads canonical bodies for either view, until show renders for the caller (HRS-021).
+        Corpus::Library { .. } => (library::corpus(library, &Rendering::Canonical), Vec::new()),
+        Corpus::Paths(paths) => path_corpus(host, paths),
+    };
+    Answer {
+        outcome: run(host, input, &corpus, declarations),
+        problems,
+    }
 }
+
+fn run(
+    host: &impl Host,
+    input: &QueryInput,
+    corpus: &CorpusTree,
+    declarations: &[Declaration],
+) -> QueryOutcome {
+    let mut tree = corpus.tree().clone();
+    reference::annotate(&mut tree);
+    let mut environment = corpus.environment(host.now());
+    environment.typed = component::typed(&tree, declarations);
+    if input.query.is_semantic()
+        && let Some(dir) = &input.model
+    {
+        match Model2Vec::load(dir.as_path()) {
+            Ok(model) => environment.embed = Some(Arc::new(model)),
+            Err(error) => return QueryOutcome::ModelFailed(error),
+        }
+    }
+    match input.query.run(&tree, &environment) {
+        Err(error) => QueryOutcome::RunFailed(error),
+        Ok(rows) if input.output == Output::Count => QueryOutcome::Count(rows.len()),
+        Ok(rows) => NonEmpty::new(rows).map_or(QueryOutcome::NoMatches, QueryOutcome::Rows),
+    }
+}
+
+/// The Markdown files at or below `paths`, each once; a named file is kept
+/// whatever its extension, and only named files report their problems.
+fn path_corpus(host: &impl Host, paths: &NonEmpty<PathBuf>) -> (CorpusTree, Vec<CorpusProblem>) {
+    let mut problems = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut files = Vec::new();
+    for root in paths {
+        let found = match host.walk(root) {
+            Ok(found) => found,
+            Err(error) => {
+                problems.push(unreadable(root, &error));
+                continue;
+            }
+        };
+        for path in found {
+            let named = path == *root;
+            if !(named || is_markdown(root, &path))
+                || !seen.insert(std::path::absolute(&path).unwrap_or_else(|_| path.clone()))
+            {
+                continue;
+            }
+            match read(host, &path) {
+                Ok(text) => files.push((path, text)),
+                Err(problem) if named => problems.push(problem),
+                Err(_) => {}
+            }
+        }
+    }
+    (library::documents(skill_documents(files)), problems)
+}
+
+/// Whether `path`, below `root`, is a visible Markdown file.
+fn is_markdown(root: &Path, path: &Path) -> bool {
+    let hidden = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .iter()
+        .any(|name| name.to_string_lossy().starts_with('.'));
+    !hidden
+        && path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
+fn read(host: &impl Host, path: &Path) -> Result<String, CorpusProblem> {
+    let omitted = |cause| CorpusProblem::Omitted {
+        path: path.to_owned(),
+        cause,
+    };
+    let bytes = host.read(path).map_err(|error| unreadable(path, &error))?;
+    if bytes.len() > library::MAX_FILE {
+        return Err(omitted(OmitCause::TooLarge));
+    }
+    if bytes.contains(&0) {
+        return Err(omitted(OmitCause::Binary));
+    }
+    String::from_utf8(bytes).map_err(|_| omitted(OmitCause::NotUtf8))
+}
+
+fn unreadable(path: &Path, error: &crate::host::HostError) -> CorpusProblem {
+    CorpusProblem::Unreadable {
+        path: path.to_owned(),
+        cause: error
+            .source()
+            .map_or_else(|| error.to_string(), ToString::to_string),
+    }
+}
+
+/// The documents of `files`: each skill named after its absolute directory,
+/// a name several skills share replaced by the directory as collected.
+fn skill_documents(files: Vec<(PathBuf, String)>) -> Vec<Document> {
+    let skill_dir = |path: &Path| {
+        (path.file_name().is_some_and(|name| name == "SKILL.md"))
+            .then(|| path.parent().unwrap_or(Path::new("")).to_owned())
+    };
+    let name = |path: &Path| {
+        std::path::absolute(path)
+            .ok()
+            .and_then(|absolute| {
+                absolute
+                    .parent()
+                    .and_then(Path::file_name)
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .unwrap_or_default()
+    };
+    let mut names: BTreeMap<String, usize> = BTreeMap::new();
+    for (path, _) in &files {
+        if skill_dir(path).is_some() {
+            *names.entry(name(path)).or_default() += 1;
+        }
+    }
+    files
+        .into_iter()
+        .map(|(path, text)| {
+            let skill = skill_dir(&path).map(|dir| (dir, name(&path)));
+            let source = Source::new(path, text);
+            let document = if skill.is_some() {
+                Document::new(source, ArtifactKind::Skills)
+            } else {
+                Document::plain(source)
+            };
+            match skill {
+                Some((dir, name)) if names.get(&name).is_some_and(|count| *count > 1) => {
+                    document.with_id(&dir.to_string_lossy())
+                }
+                Some((dir, name)) if dir.file_name().is_none_or(|base| *base != *name) => {
+                    document.with_name(&name)
+                }
+                _ => document,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

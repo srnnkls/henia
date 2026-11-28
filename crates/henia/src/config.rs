@@ -552,7 +552,7 @@ pub fn merge(
             named.extend(layer.table.harness.iter().flat_map(BTreeMap::keys).cloned());
         }
         track_user_files(layer, &mut user_files, &mut report);
-        let table = resolve_paths(layer.table.clone(), layer.origin.root(), env);
+        let table = resolve_paths(layer.table.clone(), &layer.origin, env);
         let mut value = match serde_json::to_value(table) {
             Ok(Value::Object(value)) => value,
             Ok(_) => Map::new(),
@@ -903,12 +903,18 @@ fn collect_slot_keys(name: &str, table: &Value, keys: &mut Vec<String>) {
 
 /// Resolves a layer's paths: `build.output` against its root;
 /// `lint.semantic.model_path`, variables expanded, and
-/// `harness.*.statusline.file` through [`layer_file`].
+/// `harness.*.statusline.file` through [`layer_file`], as are a user layer's
+/// `harness.*.files.*.source`.
 fn resolve_paths(
     mut table: wire::HeniaToml,
-    root: Option<&Path>,
+    origin: &LayerOrigin,
     env: &Environment,
 ) -> wire::HeniaToml {
+    let root = origin.root();
+    let user = matches!(
+        origin,
+        LayerOrigin::User(_) | LayerOrigin::Local(LocalOf::User(_))
+    );
     if let (Some(output), Some(root)) = (
         table.build.as_mut().and_then(|build| build.output.as_mut()),
         root,
@@ -933,6 +939,16 @@ fn resolve_paths(
             .and_then(|statusline| statusline.get_mut("file"))
         {
             *file = layer_file(file, root, env);
+        }
+        if user {
+            for source in harness
+                .files
+                .iter_mut()
+                .flat_map(BTreeMap::values_mut)
+                .filter_map(|file| file.source.as_mut())
+            {
+                *source = layer_file(source, root, env);
+            }
         }
     }
     table

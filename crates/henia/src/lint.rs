@@ -56,6 +56,12 @@ text_name!(
 pub struct ModelDir(PathBuf);
 
 impl ModelDir {
+    /// The model in `dir`.
+    #[must_use]
+    pub fn new(dir: PathBuf) -> Self {
+        Self(dir)
+    }
+
     /// The directory.
     #[must_use]
     pub fn as_path(&self) -> &Path {

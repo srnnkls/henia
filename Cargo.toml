@@ -14,7 +14,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 clap_complete = "4.6.11"
 meros = { git = "https://github.com/srnnkls/meros", tag = "v0.1.0", version = "0.1.0" }
 regex = "1.13"
-satz = { git = "https://github.com/srnnkls/satz", rev = "bbd7656288f52e90e5108681e5575b5222d19529", version = "0.1.0", features = ["semantic"] }
+satz = { git = "https://github.com/srnnkls/satz", rev = "3691691504f1ecaa3dc6210f282ea816b075ce07", version = "0.1.0", features = ["semantic"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11"

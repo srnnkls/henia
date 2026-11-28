@@ -1,0 +1,223 @@
+//! Text rewrites of a rendered body: listing preloads, links into served
+//! skills and support file replacements.
+
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+use satz::Frontend as _;
+
+use crate::name::ModuleSegment;
+use crate::reference::MARKDOWN;
+
+/// `text` with each `:contents[…]` and `:related[…]` rendered as its
+/// preload and each `:::related` container as a Related section; an empty
+/// label names `own`, and stays as written without it.
+pub(crate) fn listings(text: &str, own: Option<&str>) -> String {
+    if !text.contains(":contents[") && !text.contains(":related[") && !text.contains(":::related") {
+        return text.to_owned();
+    }
+    let tree = MARKDOWN.parse("", text);
+    let root = tree.root();
+    let shift = text.len() - root.node().body.len();
+    let mut edits = Vec::new();
+    for node in root.descendants().map(satz::NodeRef::node) {
+        let attr = |key: &str| node.attrs.get(key).map(String::as_str);
+        let (Some(name @ ("contents" | "related")), "directive") =
+            (attr("name"), node.kind.as_str())
+        else {
+            continue;
+        };
+        let Some(span) = node.position.as_ref().map(satz::Position::span) else {
+            continue;
+        };
+        let span = span.start + shift..span.end + shift;
+        let written = &text[span.clone()];
+        let replacement = if attr("inline") == Some("true") {
+            listing(name, written, own)
+        } else if name == "related" && written.starts_with(":::") {
+            Some(related(written, own))
+        } else {
+            None
+        };
+        edits.extend(replacement.map(|replacement| (span, replacement)));
+    }
+    apply(text, edits)
+}
+
+/// The preload of the inline listing `written`.
+fn listing(name: &str, written: &str, own: Option<&str>) -> Option<String> {
+    let (label, _) = written
+        .strip_prefix(':')?
+        .strip_prefix(name)?
+        .strip_prefix('[')?
+        .split_once(']')?;
+    let target = Some(label.trim())
+        .filter(|label| !label.is_empty())
+        .or(own)?;
+    Some(match name {
+        "contents" => format!("!`henia show {target} --toc`"),
+        _ => format!("!`henia context {target}`"),
+    })
+}
+
+/// The `:::related` container `written` as a Related heading over its
+/// content.
+fn related(written: &str, own: Option<&str>) -> String {
+    let mut lines: Vec<&str> = written.lines().skip(1).collect();
+    if lines
+        .last()
+        .is_some_and(|last| last.trim_start().starts_with(":::"))
+    {
+        lines.pop();
+    }
+    let mut content: String = lines.iter().flat_map(|line| [*line, "\n"]).collect();
+    if !written.ends_with('\n') && content.ends_with('\n') {
+        content.pop();
+    }
+    format!("## Related\n\n{}", listings(&content, own))
+}
+
+/// `text` with each edit's span replaced, an edit inside an earlier one
+/// dropped.
+fn apply(text: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
+    edits.sort_by_key(|(span, _)| span.start);
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (span, replacement) in edits {
+        if span.start < at {
+            continue;
+        }
+        out.push_str(&text[at..span.start]);
+        out.push_str(&replacement);
+        at = span.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// `text` with each link into a `served` skill rendered as its
+/// `henia show` command: alone when the link text only repeats the target,
+/// else after the link text.
+pub(crate) fn links(text: &str, served: &BTreeSet<String>) -> String {
+    if !text.contains("](") {
+        return text.to_owned();
+    }
+    let tree = MARKDOWN.parse("", text);
+    let root = tree.root();
+    let shift = text.len() - root.node().body.len();
+    let mut edits = Vec::new();
+    for node in root.descendants().map(satz::NodeRef::node) {
+        let (Some(dest), "link") = (node.attrs.get("url"), node.kind.as_str()) else {
+            continue;
+        };
+        let Some(span) = node.position.as_ref().map(satz::Position::span) else {
+            continue;
+        };
+        let (start, label) = (span.start + shift, span.end + shift);
+        let Some(end) = link_end(text, start, label) else {
+            continue;
+        };
+        let Some(target) = library_target(dest, served) else {
+            continue;
+        };
+        let link_text = &text[start..label];
+        let command = format!("`{}`", crate::slots::show(&target));
+        let shown = link_text.trim_matches(|c| matches!(c, '`' | '*' | '_' | '~'));
+        let file = dest.split('#').next().unwrap_or_default();
+        let cleaned = crate::library::clean(file);
+        let repeats = [
+            dest.as_str(),
+            file,
+            cleaned.strip_prefix("../").unwrap_or(&cleaned),
+            target.split('#').next().unwrap_or_default(),
+        ]
+        .contains(&shown);
+        let replacement = if repeats {
+            command
+        } else {
+            format!("{link_text} ({command})")
+        };
+        edits.push((start - 1..end, replacement));
+    }
+    apply(text, edits)
+}
+
+/// The end of the inline link whose text spans `start..label`: past the
+/// `)` that closes its destination.
+fn link_end(text: &str, start: usize, label: usize) -> Option<usize> {
+    if start == 0 || text.as_bytes().get(start - 1) != Some(&b'[') {
+        return None;
+    }
+    let rest = text.get(label..)?.strip_prefix("](")?;
+    let mut depth = 0usize;
+    for (at, c) in rest.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(label + 2 + at + 1),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The library address a relative link destination names in another,
+/// served skill.
+fn library_target(dest: &str, served: &BTreeSet<String>) -> Option<String> {
+    if dest.is_empty()
+        || dest.contains("://")
+        || dest.starts_with('/')
+        || dest.starts_with("mailto:")
+    {
+        return None;
+    }
+    let (file, anchor) = dest.split_once('#').unwrap_or((dest, ""));
+    let suffix = if anchor.is_empty() {
+        String::new()
+    } else {
+        format!("#{anchor}")
+    };
+    let cleaned = crate::library::clean(file);
+    let other = cleaned.strip_prefix("../")?;
+    let (owner, rest) = other.split_once('/').unwrap_or((other, ""));
+    if owner.is_empty() || owner == ".." || !served.contains(owner) {
+        return None;
+    }
+    Some(if rest.is_empty() || rest == "SKILL.md" {
+        format!("{owner}{suffix}")
+    } else if let Some(module) = module(rest) {
+        format!("{owner}.{module}{suffix}")
+    } else {
+        format!("{owner}/{rest}{suffix}")
+    })
+}
+
+/// The module address of a Markdown file path: its segments joined by dots.
+fn module(path: &str) -> Option<String> {
+    let segments: Vec<&str> = path.strip_suffix(".md")?.split('/').collect();
+    segments
+        .iter()
+        .all(|segment| segment.parse::<ModuleSegment>().is_ok())
+        .then(|| segments.join("."))
+}
+
+/// `bytes` with each match of a `replacements` key replaced by its value:
+/// leftmost first, the first key in order at a position, a replacement's
+/// output never scanned again, as Go's `strings.Replacer` does.
+pub(crate) fn replace(bytes: &[u8], replacements: &[(String, String)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(rest) = bytes.get(at..).filter(|rest| !rest.is_empty()) {
+        let matched = replacements
+            .iter()
+            .find(|(old, _)| !old.is_empty() && rest.starts_with(old.as_bytes()));
+        if let Some((old, new)) = matched {
+            out.extend_from_slice(new.as_bytes());
+            at += old.len();
+        } else {
+            out.push(rest[0]);
+            at += 1;
+        }
+    }
+    out
+}

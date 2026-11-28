@@ -24,5 +24,6 @@ pub mod profile;
 pub mod query;
 pub mod reference;
 pub mod runtime;
+pub mod similarity;
 pub mod slots;
 pub mod template;

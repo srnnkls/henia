@@ -1559,7 +1559,7 @@ fn address(provider: &Provider) -> String {
 }
 
 /// `henia show <address>`, quoted for the shell when it needs to be.
-fn show(address: &str) -> String {
+pub(crate) fn show(address: &str) -> String {
     let safe = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-');
     if !address.is_empty() && address.chars().all(safe) {
         format!("henia show {address}")

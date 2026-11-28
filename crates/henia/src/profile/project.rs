@@ -1,0 +1,782 @@
+//! Projecting one canonical artifact into a harness: its frontmatter through
+//! templates, renames, value maps and the profile; its body through
+//! listings, links, references and directives; its output paths.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+use satz::Frontend as _;
+use satz::markdown::{Document, RenderFormat};
+use serde_json::{Map, Value, json};
+
+use super::compile::yaml;
+use super::{
+    ArtifactMode, ConfigInput, DirectiveFormat, FileId, HarnessConfig, Layout, Profiling, Schemas,
+    SkillMode, SkillTarget, Statusline, StatuslineSource, Strictness,
+};
+use crate::artifact::{Artifact, SupportFile, SupportOrigin};
+use crate::build::{
+    ArtifactId, BuildError, DocumentOutcome, InstallScope, OutputContent, OutputFile, OutputOrigin,
+    RenderContext, text,
+};
+use crate::config::{ArtifactKind, HENIA_SKILL};
+use crate::library::Library;
+use crate::name::{ArtifactName, HarnessName, RelPath, SkillName, VarName};
+use crate::reference::{MARKDOWN, RefKindTag, RefTarget, Reference, Resolution, ResolutionRecord};
+use crate::template::{self, Binding, Rendered, Scope, Site, TemplateName};
+
+/// Marks a rendered reference while directives render, so its span can be
+/// found in the output.
+// shortcut: authored text holding U+E000 or U+E001 loses its record; upgrade
+// when satz renders with an offset map.
+const OPEN: char = '\u{E000}';
+const CLOSE: char = '\u{E001}';
+
+/// A rendered artifact.
+pub(crate) struct Projection {
+    /// Its main file and sidecars.
+    pub(crate) files: Vec<(RelPath, OutputFile)>,
+    /// The references its main file renders.
+    pub(crate) record: ResolutionRecord,
+    /// What the profile omitted.
+    pub(crate) warnings: Vec<String>,
+}
+
+/// Renders an artifact for a harness; with no library to resolve them, its
+/// skill references render as their labels.
+#[must_use]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "domain.md's profile workflow takes the context by value"
+)]
+pub fn project(
+    artifact: &Artifact,
+    harness: &HarnessConfig,
+    context: RenderContext,
+) -> DocumentOutcome {
+    if let Artifact::Support(file) = artifact {
+        return DocumentOutcome::Rendered(support(file, &context).into_iter().collect());
+    }
+    match harness.render(
+        artifact,
+        None,
+        &BTreeSet::new(),
+        &crate::library::open(Vec::new()),
+    ) {
+        Ok(projection) => DocumentOutcome::Rendered(projection.files),
+        Err(error) => DocumentOutcome::Failed {
+            error,
+            canonical: source_file(artifact),
+        },
+    }
+}
+
+/// The output of a support file in `context`: a user file renders only for
+/// a global install.
+pub(crate) fn support(
+    file: &SupportFile,
+    context: &RenderContext,
+) -> Option<(RelPath, OutputFile)> {
+    if file.origin() == SupportOrigin::User
+        && *context != RenderContext::Install(InstallScope::Global)
+    {
+        return None;
+    }
+    let held = OutputContent::Support {
+        source: file.source().to_owned(),
+        replacements: file.replacements().to_vec(),
+    };
+    Some((
+        file.output().clone(),
+        OutputFile::new(held, OutputOrigin::Support),
+    ))
+}
+
+/// The file an artifact was read from.
+pub(crate) fn source_file(artifact: &Artifact) -> String {
+    match artifact {
+        Artifact::Skill(skill) => skill.body().file.clone(),
+        Artifact::Command(command) => command.body().file.clone(),
+        Artifact::Agent(agent) => agent.body().file.clone(),
+        Artifact::Support(file) => file.source().to_string_lossy().into_owned(),
+    }
+}
+
+/// An artifact's harness frontmatter, its sidecars by path and the
+/// profile's warnings.
+type Prepared = (
+    Map<String, Value>,
+    BTreeMap<RelPath, (FileId, String)>,
+    Warnings,
+);
+
+/// Problems that omit a field or break a schema.
+type Warnings = Vec<String>;
+
+/// An artifact's kind, name and identity.
+struct Identity {
+    kind: ArtifactKind,
+    name: String,
+    id: ArtifactId,
+}
+
+impl HarnessConfig {
+    /// The harness.
+    pub(crate) fn name(&self) -> &HarnessName {
+        &self.name
+    }
+
+    /// Its variables.
+    pub(crate) fn variables(&self) -> &BTreeMap<VarName, String> {
+        &self.variables
+    }
+
+    /// Its support files.
+    pub(crate) fn support_files(&self) -> impl Iterator<Item = &SupportFile> {
+        self.files.values()
+    }
+
+    /// Whether the skill `name` is built into the harness rather than
+    /// served by `henia show`.
+    pub(crate) fn projects_skill(&self, name: &SkillName) -> bool {
+        let (SkillTarget::Profiled { modes, .. } | SkillTarget::Unprofiled { modes, .. }) =
+            &self.skills;
+        self.artifacts.contains(ArtifactKind::Skills)
+            && modes.listed.get(name).copied().unwrap_or(modes.default) != SkillMode::Dynamic
+    }
+
+    /// Whether the command or agent `name` of `kind` is built.
+    pub(crate) fn projects(&self, kind: ArtifactKind, name: &ArtifactName) -> bool {
+        let target = match kind {
+            ArtifactKind::Agents => &self.agents,
+            _ => &self.commands,
+        };
+        self.artifacts.contains(kind)
+            && target
+                .modes
+                .listed
+                .get(name)
+                .copied()
+                .unwrap_or(target.modes.default)
+                == ArtifactMode::Static
+    }
+
+    fn layout(&self, kind: ArtifactKind) -> Layout {
+        match (kind, &self.skills) {
+            (ArtifactKind::Skills, SkillTarget::Unprofiled { layout, .. }) => *layout,
+            (ArtifactKind::Skills | ArtifactKind::Config, _) => Layout::Nested,
+            (ArtifactKind::Agents, _) => self.agents.layout,
+            (ArtifactKind::Commands, _) => self.commands.layout,
+        }
+    }
+
+    /// The main file of the artifact `name` of `kind`.
+    pub(crate) fn main_path(&self, kind: ArtifactKind, name: &str) -> RelPath {
+        let path = match (self.layout(kind), crate::artifact::main_file_name(kind)) {
+            (Layout::Nested, Some(main)) => format!("{kind}/{name}/{main}"),
+            _ => format!("{kind}/{name}.md"),
+        };
+        path.parse()
+            .unwrap_or_else(|_| unreachable!("artifact names are path segments"))
+    }
+
+    /// The values a document's templates read: its frontmatter, its
+    /// `henia.variables`, then the harness's variables.
+    pub(crate) fn scope(&self, frontmatter: &Map<String, Value>) -> Scope {
+        let variables = frontmatter
+            .get("henia")
+            .and_then(|henia| henia.get("variables"))
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten();
+        let harness = self
+            .variables
+            .iter()
+            .map(|(name, value)| (name.clone(), Binding::Value(Value::String(value.clone()))));
+        frontmatter
+            .iter()
+            .chain(variables)
+            .filter_map(|(key, value)| Some((key.parse().ok()?, Binding::Value(value.clone()))))
+            .chain(harness)
+            .collect()
+    }
+
+    /// Renders `artifact` with `body` in place of its own; references
+    /// resolve in `library`, and references and links to a `served` skill
+    /// render as its `henia show` command.
+    pub(crate) fn render(
+        &self,
+        artifact: &Artifact,
+        body: Option<&Document>,
+        served: &BTreeSet<String>,
+        library: &Library,
+    ) -> Result<Projection, BuildError> {
+        let (identity, raw, own) = match artifact {
+            Artifact::Skill(skill) => (
+                Identity {
+                    kind: ArtifactKind::Skills,
+                    name: skill.id().name().to_string(),
+                    id: ArtifactId::Skill(skill.id().clone()),
+                },
+                skill.frontmatter().into_iter().collect(),
+                skill.body(),
+            ),
+            Artifact::Command(command) => (
+                Identity {
+                    kind: ArtifactKind::Commands,
+                    name: command.name().to_string(),
+                    id: ArtifactId::Command(command.name().clone()),
+                },
+                json_frontmatter(command.frontmatter()),
+                command.body(),
+            ),
+            Artifact::Agent(agent) => (
+                Identity {
+                    kind: ArtifactKind::Agents,
+                    name: agent.name().to_string(),
+                    id: ArtifactId::Agent(agent.name().clone()),
+                },
+                json_frontmatter(agent.frontmatter()),
+                agent.body(),
+            ),
+            Artifact::Support(_) => {
+                return Ok(Projection {
+                    files: Vec::new(),
+                    record: ResolutionRecord::new(Vec::new()),
+                    warnings: Vec::new(),
+                });
+            }
+        };
+        let body = body.unwrap_or(own);
+        let fail = |message: String| BuildError::Document {
+            file: body.file.clone(),
+            message,
+        };
+        let (frontmatter, sidecars, warnings) = self.frontmatter(&identity, &raw).map_err(fail)?;
+        let (rendered, references) = self.body(&identity, body, served, library).map_err(fail)?;
+        let (text, spans) = unmarked(&rendered);
+        let (document, shift) = document(&frontmatter, &text).map_err(fail)?;
+        let spans = spans
+            .into_iter()
+            .zip(references)
+            .filter_map(|(span, reference)| {
+                let span = span.start.checked_sub(shift)?..span.end.checked_sub(shift)?;
+                Some((
+                    span.start + document.header..span.end + document.header,
+                    reference,
+                ))
+            })
+            .collect();
+        let main = self.main_path(identity.kind, &identity.name);
+        let mut files = vec![(
+            main,
+            OutputFile::bytes(
+                document.text.into_bytes(),
+                OutputOrigin::Main(identity.id.clone()),
+            ),
+        )];
+        files.extend(sidecars.into_iter().map(|(path, (id, text))| {
+            (
+                path,
+                OutputFile::bytes(
+                    text.into_bytes(),
+                    OutputOrigin::Sidecar(identity.id.clone(), id),
+                ),
+            )
+        }));
+        Ok(Projection {
+            files,
+            record: ResolutionRecord::new(spans),
+            warnings,
+        })
+    }
+
+    /// The harness frontmatter of `raw`, the sidecars by path and the
+    /// profile's warnings.
+    fn frontmatter(
+        &self,
+        identity: &Identity,
+        raw: &Map<String, Value>,
+    ) -> Result<Prepared, String> {
+        let scope = self.scope(raw);
+        let mut frontmatter = Map::new();
+        for (key, value) in raw {
+            let value = templated(value, &scope)
+                .map_err(|message| format!("transform frontmatter {key:?}: {message}"))?;
+            let key = key
+                .parse()
+                .ok()
+                .and_then(|field| self.frontmatter.rename.get(&field))
+                .map_or_else(|| key.clone(), ToString::to_string);
+            frontmatter.insert(key, value);
+        }
+        for (key, value) in &mut frontmatter {
+            let mapped = key
+                .parse()
+                .ok()
+                .and_then(|field| self.frontmatter.values.get(&field))
+                .zip(value.as_str())
+                .and_then(|(values, text)| values.get(text));
+            if let Some(mapped) = mapped {
+                *value = Value::String(mapped.clone());
+            }
+        }
+        let profile = match (identity.kind, &self.skills) {
+            (ArtifactKind::Skills, SkillTarget::Profiled { profile, .. }) => Some(profile),
+            (ArtifactKind::Agents, _) => self.agents.profile.as_ref(),
+            _ => None,
+        };
+        let Some(profile) = profile else {
+            return Ok((frontmatter, BTreeMap::new(), Vec::new()));
+        };
+        let compiled = profile
+            .compile(
+                &identity.name,
+                &Value::Object(frontmatter),
+                &self.context(""),
+            )
+            .map_err(|error| error.to_string())?;
+        if self.strictness == Strictness::Fail && !compiled.warnings.is_empty() {
+            return Err(format!(
+                "unsupported skill metadata: {}",
+                compiled.warnings.join("; ")
+            ));
+        }
+        let sidecars = compiled
+            .files
+            .into_iter()
+            .map(|(path, text)| {
+                let id = profile
+                    .sidecars
+                    .iter()
+                    .find(|(_, sidecar)| {
+                        sidecar.path.0.replace("{name}", &identity.name) == path.as_str()
+                    })
+                    .map_or(FileId::Main, |(id, _)| FileId::Named(id.clone()));
+                (path, (id, text))
+            })
+            .collect();
+        Ok((compiled.frontmatter, sidecars, compiled.warnings))
+    }
+
+    /// The render context profile values read.
+    fn context(&self, path: &str) -> Value {
+        let profile = match &self.profiling {
+            Profiling::Profiled { profile, .. } => profile.name.to_string(),
+            Profiling::Unprofiled => String::new(),
+        };
+        json!({
+            "name": self.name.as_str(),
+            "profile": profile,
+            "path": path,
+            "variables": texts(&self.variables),
+            "tools": texts(&self.tools),
+            "keys": texts(&self.frontmatter.rename),
+        })
+    }
+
+    /// The rendered body, its references marked, and those references in
+    /// order.
+    fn body(
+        &self,
+        identity: &Identity,
+        body: &Document,
+        served: &BTreeSet<String>,
+        library: &Library,
+    ) -> Result<(String, Vec<Reference>), String> {
+        let skill = identity.kind == ArtifactKind::Skills;
+        let mut text = crate::slots::expand(&body.to_string());
+        if skill {
+            text = text::listings(&text, Some(&identity.name));
+        }
+        let mut document = Document::parse(&body.file, &text).value;
+        let _head = document.unwrap_directive("head");
+        let mut text = document.to_string();
+        if skill {
+            text = text::links(&text, served);
+        }
+        let own = skill.then_some(identity.name.as_str());
+        let (text, references) = self.references(&text, own, served, library);
+        let mut document = Document::parse(&body.file, &text).value;
+        let format = match self.directives {
+            DirectiveFormat::Xml => RenderFormat::Xml,
+            DirectiveFormat::Markdown => RenderFormat::Markdown,
+            DirectiveFormat::Keep => RenderFormat::Keep,
+        };
+        let problems = document.render(format);
+        if !problems.is_empty() {
+            let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
+            return Err(format!("render directives: {}", problems.join("; ")));
+        }
+        Ok((document.to_string(), references))
+    }
+
+    /// `text` with its references rendered, without markers: the support
+    /// file form.
+    pub(crate) fn render_references(&self, text: &str, library: &Library) -> String {
+        unmarked(&self.references(text, None, &BTreeSet::new(), library).0).0
+    }
+
+    /// `text` with each reference the harness renders replaced, between
+    /// markers, and those references.
+    fn references(
+        &self,
+        text: &str,
+        own: Option<&str>,
+        served: &BTreeSet<String>,
+        library: &Library,
+    ) -> (String, Vec<Reference>) {
+        let tree = MARKDOWN.parse("", text);
+        let shift = text.len() - tree.root().node().body.len();
+        let mut out = String::with_capacity(text.len());
+        let mut rendered = Vec::new();
+        let mut at = 0;
+        for reference in crate::reference::recognize(&tree) {
+            let Some(span) = reference.origin().position().map(satz::Position::span) else {
+                continue;
+            };
+            let span = span.start + shift..span.end + shift;
+            if span.start < at {
+                continue;
+            }
+            let written = &text[span.clone()];
+            let replacement = match crate::reference::resolve(&reference, library, self) {
+                Resolution::Unresolved { label } => {
+                    String::from_utf8_lossy(label.as_bytes()).into_owned()
+                }
+                Resolution::Resolved { .. } => {
+                    let Some(replacement) = self.reference(&reference, written, own, served) else {
+                        continue;
+                    };
+                    replacement
+                }
+            };
+            out.push_str(&text[at..span.start]);
+            out.push(OPEN);
+            out.push_str(&replacement);
+            out.push(CLOSE);
+            at = span.end;
+            rendered.push(reference);
+        }
+        out.push_str(&text[at..]);
+        (out, rendered)
+    }
+
+    /// What `reference`, written as `written`, renders to; none when the
+    /// harness has no format for it.
+    fn reference(
+        &self,
+        reference: &Reference,
+        written: &str,
+        own: Option<&str>,
+        served: &BTreeSet<String>,
+    ) -> Option<String> {
+        let (kind, name, anchor) = match reference.target() {
+            RefTarget::Tool(tool) => return self.tools.get(tool).map(|tool| format!("`{tool}`")),
+            RefTarget::Skill(address) => {
+                let address = address.to_string();
+                let (name, anchor) = address
+                    .split_once('#')
+                    .map_or((address.as_str(), None), |(name, anchor)| {
+                        (name, Some(anchor))
+                    });
+                if served.contains(name) && own != Some(name) {
+                    return Some(format!("`{}`", crate::slots::show(&address)));
+                }
+                (
+                    RefKindTag::Skill,
+                    name.to_owned(),
+                    anchor.map(str::to_owned),
+                )
+            }
+            RefTarget::Command(name) => (RefKindTag::Command, name.to_string(), None),
+            RefTarget::Agent(name) => (RefKindTag::Agent, name.to_string(), None),
+            RefTarget::File { path, anchor } => (
+                RefKindTag::File,
+                path.to_string(),
+                anchor.as_ref().map(ToString::to_string),
+            ),
+        };
+        let format = self.references.get(&kind)?;
+        let raw = written.trim_matches('`').trim_start_matches(':');
+        let bindings = [
+            ("name", Some(name)),
+            ("kind", Some(kind.to_string())),
+            ("type", Some(kind.to_string())),
+            ("raw", Some(raw.to_owned())),
+            ("anchor", anchor),
+        ];
+        let scope = bindings
+            .into_iter()
+            .filter_map(|(key, value)| {
+                let binding = value.map_or(Binding::Absent, |value| {
+                    Binding::Value(Value::String(value))
+                });
+                Some((key.parse().ok()?, binding))
+            })
+            .collect();
+        match template::render(format, &scope, Site::ReferenceFormat(kind)) {
+            Rendered::Text(output) if output.contains(['*', '[', ']']) => Some(output),
+            Rendered::Text(output) => Some(format!("`{output}`")),
+            Rendered::Undefined { .. } | Rendered::Failed { .. } => None,
+        }
+    }
+
+    /// Whether the catalog skill renders.
+    pub(crate) fn catalog(&self) -> bool {
+        let (SkillTarget::Profiled { catalog, .. } | SkillTarget::Unprofiled { catalog, .. }) =
+            &self.skills;
+        *catalog == super::Catalog::Generate && self.artifacts.contains(ArtifactKind::Skills)
+    }
+
+    /// The catalog skill listing the served skills `entries`, names and
+    /// descriptions.
+    pub(crate) fn catalog_file(
+        &self,
+        entries: &[(String, String)],
+    ) -> Result<(RelPath, OutputFile), String> {
+        let catalog = crate::library::frontmatter(std::path::Path::new("henia"), HENIA_SKILL)
+            .unwrap_or_default();
+        let head = satz::markdown::Frontmatter::parse("henia", HENIA_SKILL)
+            .value
+            .map_or(0, |head| head.body);
+        let mut frontmatter: Map<String, Value> = ["name", "description"]
+            .into_iter()
+            .filter_map(|key| Some((key.to_owned(), catalog.get(key)?.clone())))
+            .collect();
+        if let SkillTarget::Profiled { profile, .. } = &self.skills
+            && profile
+                .fields
+                .iter()
+                .any(|field| field.as_str() == "allowed-tools")
+        {
+            frontmatter.insert(
+                "allowed-tools".to_owned(),
+                Value::String(
+                    "Bash(henia ls *), Bash(henia show *), Bash(henia query *)".to_owned(),
+                ),
+            );
+        }
+        let template = template::parse(
+            TemplateName::new("henia".to_owned()),
+            HENIA_SKILL[head..].to_owned(),
+        )
+        .map_err(|problem| problem.kind().to_string())?;
+        let skills: Vec<Value> = entries
+            .iter()
+            .map(|(name, description)| json!({"name": name, "description": description}))
+            .collect();
+        let scope = std::iter::once((
+            "skills"
+                .parse()
+                .unwrap_or_else(|_| unreachable!("skills is a variable name")),
+            Binding::Value(Value::Array(skills)),
+        ))
+        .collect();
+        let body = match template::render(&template, &scope, Site::Catalog) {
+            Rendered::Text(body) => body,
+            Rendered::Undefined { names, .. } => {
+                return Err(format!("catalog: {} is undefined", names.first()));
+            }
+            Rendered::Failed { message, .. } => return Err(format!("catalog: {message}")),
+        };
+        let body = format!("{}\n", body.trim_end_matches('\n'));
+        let (document, _) = document(&frontmatter, &body)?;
+        Ok((
+            self.main_path(ArtifactKind::Skills, "henia"),
+            OutputFile::bytes(document.text.into_bytes(), OutputOrigin::Catalog),
+        ))
+    }
+
+    /// The config files the profile renders for `context`, with `shared`
+    /// and the harness's native config, and their schema warnings.
+    pub(crate) fn config_files(
+        &self,
+        shared: &Map<String, Value>,
+        context: &RenderContext,
+        output: &str,
+    ) -> Result<(Vec<(RelPath, OutputFile)>, Warnings), String> {
+        let Profiling::Profiled {
+            profile,
+            config,
+            statusline,
+            ..
+        } = &self.profiling
+        else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        if !self.artifacts.contains(ArtifactKind::Config) {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let (install, install_dir) = match context {
+            RenderContext::Build => (Value::Null, Value::Null),
+            RenderContext::Install(InstallScope::Project { dir }) => (
+                json!("project"),
+                Value::String(dir.to_string_lossy().into_owned()),
+            ),
+            RenderContext::Install(InstallScope::Global) => (json!("global"), Value::Null),
+        };
+        let mut ctx = self.context(output);
+        if let Value::Object(ctx) = &mut ctx {
+            ctx.insert("install".to_owned(), install);
+            ctx.insert("install_dir".to_owned(), install_dir);
+        }
+        let input = ConfigInput {
+            shared: Value::Object(shared.clone()),
+            harness: statusline
+                .as_ref()
+                .map_or(Value::Null, |line| json!({"statusline": line.input()})),
+            native: Value::Object(
+                config
+                    .0
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), value.clone()))
+                    .collect(),
+            ),
+            ctx,
+        };
+        let rendered = profile
+            .render_config(&input, &Schemas::pinned(), self.strictness)
+            .map_err(|error| error.to_string())?;
+        let files = rendered
+            .files
+            .into_iter()
+            .map(|(path, text)| {
+                let id = profile
+                    .config_files
+                    .iter()
+                    .find(|(_, file)| file.path == path)
+                    .map_or(FileId::Main, |(id, _)| id.clone());
+                let mode = rendered.modes.get(&path).copied().unwrap_or_default();
+                let file =
+                    OutputFile::bytes(text.into_bytes(), OutputOrigin::Config(id)).with_mode(mode);
+                (path, file)
+            })
+            .collect();
+        Ok((files, rendered.warnings))
+    }
+}
+
+impl Statusline {
+    /// The status line as config values read it: an inline script, given a
+    /// shebang when it has none, is its `content`.
+    fn input(&self) -> Value {
+        let mut line = match &self.source {
+            StatuslineSource::Command(command) => json!({"command": command.as_str()}),
+            StatuslineSource::Script(script) => {
+                let content = if script.starts_with("#!") {
+                    script.clone()
+                } else {
+                    format!("#!/bin/sh\n{script}")
+                };
+                json!({"script": script, "content": content})
+            }
+            StatuslineSource::File(file) => json!({"file": file.to_string_lossy()}),
+        };
+        if let Value::Object(line) = &mut line {
+            line.extend(self.padding.map(|n| ("padding".to_owned(), json!(n))));
+            line.extend(
+                self.refresh_interval
+                    .map(|n| ("refresh_interval".to_owned(), json!(n))),
+            );
+            line.extend(
+                self.hide_vim_mode
+                    .map(|hide| ("hide_vim_mode".to_owned(), json!(hide))),
+            );
+        }
+        line
+    }
+}
+
+/// A command's or agent's frontmatter as JSON.
+pub(crate) fn json_frontmatter(frontmatter: &satz::markdown::Frontmatter) -> Map<String, Value> {
+    match frontmatter.root.as_ref().map(crate::library::json) {
+        Some(Value::Object(map)) => map,
+        _ => Map::new(),
+    }
+}
+
+/// `map` as a JSON table of strings.
+fn texts<K: ToString, V: ToString>(map: &BTreeMap<K, V>) -> Value {
+    Value::Object(
+        map.iter()
+            .map(|(key, value)| (key.to_string(), Value::String(value.to_string())))
+            .collect(),
+    )
+}
+
+/// `value` with each string rendered as a template over `scope`.
+fn templated(value: &Value, scope: &Scope) -> Result<Value, String> {
+    Ok(match value {
+        Value::String(text) if text.contains("{{") || text.contains("{%") => {
+            let template =
+                template::parse(TemplateName::new("frontmatter".to_owned()), text.clone())
+                    .map_err(|problem| problem.kind().to_string())?;
+            match template::render(&template, scope, Site::Frontmatter) {
+                Rendered::Text(text) => Value::String(text),
+                Rendered::Undefined { names, .. } => {
+                    return Err(format!("{} is undefined", names.first()));
+                }
+                Rendered::Failed { message, .. } => return Err(message),
+            }
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| templated(item, scope))
+                .collect::<Result<_, _>>()?,
+        ),
+        Value::Object(table) => Value::Object(
+            table
+                .iter()
+                .map(|(key, item)| Ok((key.clone(), templated(item, scope)?)))
+                .collect::<Result<_, String>>()?,
+        ),
+        other => other.clone(),
+    })
+}
+
+/// `rendered` without its reference markers, and the spans they marked.
+fn unmarked(rendered: &str) -> (String, Vec<Range<usize>>) {
+    let mut text = String::with_capacity(rendered.len());
+    let mut spans = Vec::new();
+    let mut start = 0;
+    for c in rendered.chars() {
+        match c {
+            OPEN => start = text.len(),
+            CLOSE => spans.push(start..text.len()),
+            c => text.push(c),
+        }
+    }
+    (text, spans)
+}
+
+/// A rendered document and the length of its frontmatter header.
+struct Written {
+    text: String,
+    header: usize,
+}
+
+/// `body` under its `frontmatter`, as henia-go's `Artifact.Render` writes
+/// it, and the leading newlines dropped from `body`.
+fn document(frontmatter: &Map<String, Value>, body: &str) -> Result<(Written, usize), String> {
+    let trimmed = body.trim_start_matches('\n');
+    let dropped = body.len() - trimmed.len();
+    if frontmatter.is_empty() {
+        return Ok((
+            Written {
+                text: trimmed.to_owned(),
+                header: 0,
+            },
+            dropped,
+        ));
+    }
+    let header = format!("---\n{}---\n\n", yaml(&Value::Object(frontmatter.clone()))?);
+    Ok((
+        Written {
+            header: header.len(),
+            text: header + trimmed,
+        },
+        dropped,
+    ))
+}

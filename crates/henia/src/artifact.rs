@@ -137,18 +137,18 @@ pub enum Artifact {
 
 /// A skill as a profile compiles it.
 #[derive(Clone)]
-#[expect(dead_code, reason = "read in HRS-012")]
 pub struct Skill {
     id: SkillId,
+    #[expect(dead_code, reason = "read in HRS-013")]
     dir: PackageRoot,
     frontmatter: SkillFrontmatter,
     body: Document,
+    #[expect(dead_code, reason = "read in HRS-013")]
     resources: Vec<RelPath>,
 }
 
 /// A command.
 #[derive(Clone)]
-#[cfg_attr(not(test), expect(dead_code, reason = "read in HRS-013"))]
 pub struct Command {
     name: ArtifactName,
     frontmatter: Frontmatter,
@@ -157,11 +157,53 @@ pub struct Command {
 
 /// An agent.
 #[derive(Clone)]
-#[cfg_attr(not(test), expect(dead_code, reason = "read in HRS-013"))]
 pub struct Agent {
     name: ArtifactName,
     frontmatter: Frontmatter,
     body: Document,
+}
+
+impl Skill {
+    pub(crate) fn id(&self) -> &SkillId {
+        &self.id
+    }
+
+    /// The frontmatter as written.
+    pub(crate) fn frontmatter(&self) -> wire::Frontmatter {
+        self.frontmatter.clone().into()
+    }
+
+    pub(crate) fn body(&self) -> &Document {
+        &self.body
+    }
+}
+
+impl Command {
+    pub(crate) fn name(&self) -> &ArtifactName {
+        &self.name
+    }
+
+    pub(crate) fn frontmatter(&self) -> &Frontmatter {
+        &self.frontmatter
+    }
+
+    pub(crate) fn body(&self) -> &Document {
+        &self.body
+    }
+}
+
+impl Agent {
+    pub(crate) fn name(&self) -> &ArtifactName {
+        &self.name
+    }
+
+    pub(crate) fn frontmatter(&self) -> &Frontmatter {
+        &self.frontmatter
+    }
+
+    pub(crate) fn body(&self) -> &Document {
+        &self.body
+    }
 }
 
 /// A `[harness.X.files]` support file.
@@ -186,6 +228,22 @@ impl SupportFile {
             replacements,
             origin,
         }
+    }
+
+    pub(crate) fn output(&self) -> &RelPath {
+        &self.output
+    }
+
+    pub(crate) fn source(&self) -> &Path {
+        &self.source
+    }
+
+    pub(crate) fn replacements(&self) -> &[(String, String)] {
+        &self.replacements
+    }
+
+    pub(crate) fn origin(&self) -> SupportOrigin {
+        self.origin
     }
 }
 
@@ -434,7 +492,7 @@ fn origin(file: &str) -> Origin {
 }
 
 /// A document's name: its directory's for a main file, else its file stem.
-fn document_name(path: &Path, kind: ArtifactKind) -> Result<ArtifactName, NameError> {
+pub(crate) fn document_name(path: &Path, kind: ArtifactKind) -> Result<ArtifactName, NameError> {
     let base = |path: Option<&Path>| {
         path.and_then(Path::file_name)
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
@@ -499,6 +557,16 @@ pub struct Discovered {
     kind: ArtifactKind,
     main: PathBuf,
     resources: Vec<RelPath>,
+}
+
+impl Discovered {
+    pub(crate) fn kind(&self) -> ArtifactKind {
+        self.kind
+    }
+
+    pub(crate) fn main(&self) -> &Path {
+        &self.main
+    }
 }
 
 /// A directory artifact's main file, once listed, and the entries beside it.
@@ -566,19 +634,39 @@ impl SkillResources {
 
     /// The package path that `path`, inside the skill, maps to.
     pub(crate) fn package_source(&self, path: &RelPath) -> Option<RelPath> {
+        self.mapping(path).map(|(_, source)| source)
+    }
+
+    /// The mapping that places `path`, inside the skill: its path in the
+    /// skill and the package path `path` maps to.
+    pub(crate) fn mapping(&self, path: &RelPath) -> Option<(&RelPath, RelPath)> {
         self.package
             .iter()
             .find_map(|(at, resource)| match resource {
                 PackageResource::File(source) | PackageResource::Directory(source)
                     if at == path =>
                 {
-                    Some(source.clone())
+                    Some((at, source.clone()))
                 }
                 PackageResource::Directory(source) => {
                     let below = path.as_str().strip_prefix(at.as_str())?.strip_prefix('/')?;
-                    format!("{source}/{below}").parse().ok()
+                    Some((at, format!("{source}/{below}").parse().ok()?))
                 }
                 PackageResource::File(_) => None,
+            })
+    }
+
+    /// The paths inside the skill that the package file `path` takes, one
+    /// per mapping that names it: the inverse of [`Self::package_source`].
+    pub(crate) fn placed<'a>(&'a self, path: &'a str) -> impl Iterator<Item = RelPath> + 'a {
+        self.package
+            .iter()
+            .filter_map(move |(at, resource)| match resource {
+                PackageResource::File(source) => (path == source.as_str()).then(|| at.clone()),
+                PackageResource::Directory(source) => {
+                    let below = path.strip_prefix(source.as_str())?.strip_prefix('/')?;
+                    format!("{at}/{below}").parse().ok()
+                }
             })
     }
 }

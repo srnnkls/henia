@@ -26,9 +26,9 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/slots | 17 | 17 | 0 |
 | internal/target | 10 | 10 | 0 |
 | internal/templating | 1 | 1 | 0 |
-| internal/transform | 28 | 26 | 2 |
+| internal/transform | 28 | 25 | 3 |
 | internal/units | 14 | 14 | 0 |
-| total | 463 | 376 | 87 |
+| total | 463 | 375 | 88 |
 
 ## internal/artifact
 
@@ -137,7 +137,7 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/cli | TestProjectTargets | ported | `install` | `install::tests::project_targets` |  | open |
 | internal/cli | TestQueryGroupCellLabels | ported | `henia-cli` | `henia_cli::tests::query_group_cell_labels` |  | open |
 | internal/cli | TestQueryGroupOutput | ported | `henia-cli` | `henia_cli::tests::query_group_output` |  | open |
-| internal/cli | TestQueryModelAcceptsRepoID | ported | `henia-cli` | `henia_cli::tests::query_model_accepts_repo_id` |  | open |
+| internal/cli | TestQueryModelAcceptsRepoID | ported | `similarity` | `tests/similarity.rs::query_model_accepts_repo_id` | HRS-015: `similarity::model_dir` owns the `--model` and `SemanticSettings.model` selection | done |
 | internal/cli | TestQueryPathCollects | ported | `henia-cli` | `henia_cli::tests::query_path_collects` |  | open |
 | internal/cli | TestQueryPathMessages | ported | `henia-cli` | `henia_cli::tests::query_path_messages` |  | open |
 | internal/cli | TestQueryPathSkillGrouping | ported | `henia-cli` | `henia_cli::tests::query_path_skill_grouping` |  | open |
@@ -417,7 +417,7 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/pipeline | TestTransformerProfiles | ported | `pipeline` | `pipeline::tests::transformer_profiles` |  | open |
+| internal/pipeline | TestTransformerProfiles | ported | `build` | `build::tests::pipeline::transformer_profiles` | the per-type profile reaching preloads ports with preload projection (HRS-013) | done |
 
 ## internal/preload
 
@@ -503,10 +503,10 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/similarity | TestHubCacheResolutionOrder | ported | `host` | `host::tests::hub_cache_resolution_order` |  | open |
-| internal/similarity | TestSnapshotFollowsRef | ported | `host` | `host::tests::snapshot_follows_ref` |  | open |
-| internal/similarity | TestSnapshotMissingModel | ported | `host` | `host::tests::snapshot_missing_model` |  | open |
-| internal/similarity | TestSnapshotTakesCommitHash | ported | `host` | `host::tests::snapshot_takes_commit_hash` |  | open |
+| internal/similarity | TestHubCacheResolutionOrder | ported | `similarity` | `tests/similarity.rs::hub_cache_resolution_order` | HRS-015: hub resolution is a pure function over the cache path and `config::Environment` | done |
+| internal/similarity | TestSnapshotFollowsRef | ported | `similarity` | `tests/similarity.rs::snapshot_follows_ref` | HRS-015: hub resolution is a pure function over the cache path and `config::Environment` | done |
+| internal/similarity | TestSnapshotMissingModel | ported | `similarity` | `tests/similarity.rs::snapshot_missing_model` | HRS-015: hub resolution is a pure function over the cache path and `config::Environment` | done |
+| internal/similarity | TestSnapshotTakesCommitHash | ported | `similarity` | `tests/similarity.rs::snapshot_takes_commit_hash` | HRS-015: hub resolution is a pure function over the cache path and `config::Environment` | done |
 
 ## internal/slots
 
@@ -534,16 +534,16 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/target | TestExists | ported | `target` | `target::tests::exists` |  | open |
-| internal/target | TestFlatTargetPath | ported | `target` | `target::tests::flat_target_path` |  | open |
-| internal/target | TestFlatWriteWithResources | ported | `target` | `target::tests::flat_write_with_resources` |  | open |
-| internal/target | TestGeneratedFileConflictsWithResource | ported | `target` | `target::tests::generated_file_conflicts_with_resource` |  | open |
-| internal/target | TestGeneratedFilesCannotEscapeRoot | ported | `target` | `target::tests::generated_files_cannot_escape_root` |  | open |
-| internal/target | TestNewFromConfig | ported | `target` | `target::tests::new_from_config` |  | open |
-| internal/target | TestTargetPath | ported | `target` | `target::tests::target_path` |  | open |
-| internal/target | TestWrite | ported | `target` | `target::tests::write` |  | open |
-| internal/target | TestWriteCarriesPackageResourcesIntoTheSkill | ported | `target` | `target::tests::write_carries_package_resources_into_the_skill` |  | open |
-| internal/target | TestWriteWithResources | ported | `target` | `target::tests::write_with_resources` |  | open |
+| internal/target | TestExists | ported | `build` | `build::tests::publish::exists` | HRS-013: a filesystem stat belongs to the staged publish | open |
+| internal/target | TestFlatTargetPath | ported | `build` | `build::tests::target::flat_target_path` |  | done |
+| internal/target | TestFlatWriteWithResources | ported | `build` | `build::tests::target::flat_write_with_resources` |  | done |
+| internal/target | TestGeneratedFileConflictsWithResource | ported | `build` | `build::tests::target::generated_file_conflicts_with_resource` |  | done |
+| internal/target | TestGeneratedFilesCannotEscapeRoot | ported | `build` | `build::tests::publish::generated_files_cannot_escape_root` | HRS-013: `RelPath` makes a lexical escape unrepresentable; the symlink escape belongs to the staged publish | open |
+| internal/target | TestNewFromConfig | ported | `build` | `build::tests::target::new_from_config` |  | done |
+| internal/target | TestTargetPath | ported | `build` | `build::tests::target::target_path` |  | done |
+| internal/target | TestWrite | ported | `build` | `build::tests::target::write` |  | done |
+| internal/target | TestWriteCarriesPackageResourcesIntoTheSkill | ported | `build` | `build::tests::target::write_carries_package_resources_into_the_skill` |  | done |
+| internal/target | TestWriteWithResources | ported | `build` | `build::tests::target::write_with_resources` |  | done |
 
 ## internal/templating
 
@@ -555,34 +555,34 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/transform | TestApplyMappings | ported | `transform` | `transform::tests::apply_mappings` |  | open |
-| internal/transform | TestApplyMappingsEmpty | ported | `transform` | `transform::tests::apply_mappings_empty` |  | open |
-| internal/transform | TestApplyValueMappings | ported | `transform` | `transform::tests::apply_value_mappings` |  | open |
-| internal/transform | TestApplyValueMappingsNil | ported | `transform` | `transform::tests::apply_value_mappings_nil` |  | open |
-| internal/transform | TestApplyValueMappingsUnmappedValue | ported | `transform` | `transform::tests::apply_value_mappings_unmapped_value` |  | open |
+| internal/transform | TestApplyMappings | ported | `build` | `build::tests::transform::apply_mappings` |  | done |
+| internal/transform | TestApplyMappingsEmpty | ported | `build` | `build::tests::transform::apply_mappings_empty` |  | done |
+| internal/transform | TestApplyValueMappings | ported | `build` | `build::tests::transform::apply_value_mappings` |  | done |
+| internal/transform | TestApplyValueMappingsNil | ported | `build` | `build::tests::transform::apply_value_mappings_nil` |  | done |
+| internal/transform | TestApplyValueMappingsUnmappedValue | ported | `build` | `build::tests::transform::apply_value_mappings_unmapped_value` |  | done |
 | internal/transform | TestExecuteTemplate | ported | `template` | `template::tests::execute_template` | AD-4: minijinja syntax | open |
 | internal/transform | TestExecuteTemplateConditional | ported | `template` | `template::tests::execute_template_conditional` | AD-4: minijinja syntax | open |
 | internal/transform | TestExecuteTemplateKeepsRequired | retired | — | — | AD-4: Go's `required` helper; strict undefined takes its place | open |
 | internal/transform | TestExecuteTemplateMissingVariable | retired | — | — | AD-4: strict undefined rejects a missing variable | open |
-| internal/transform | TestExpandFileListsNamedSkillsOnly | ported | `transform` | `transform::tests::expand_file_lists_named_skills_only` |  | open |
-| internal/transform | TestMarkupPipeline | ported | `transform` | `transform::tests::markup_pipeline` |  | open |
-| internal/transform | TestNestedFrontmatterTemplates | ported | `transform` | `transform::tests::nested_frontmatter_templates` |  | open |
-| internal/transform | TestReferencesAfterCodeBlocks | ported | `transform` | `transform::tests::references_after_code_blocks` |  | open |
-| internal/transform | TestRenderDocument | ported | `transform` | `transform::tests::render_document` |  | open |
-| internal/transform | TestRenderLinks | ported | `transform` | `transform::tests::render_links` |  | open |
-| internal/transform | TestTransformArtifact | ported | `transform` | `transform::tests::transform_artifact` |  | open |
-| internal/transform | TestTransformKeyThenValueMapping | ported | `transform` | `transform::tests::transform_key_then_value_mapping` |  | open |
-| internal/transform | TestTransformListingsByteIdentical | ported | `transform` | `transform::tests::transform_listings_byte_identical` |  | open |
-| internal/transform | TestTransformMixedReferences | ported | `transform` | `transform::tests::transform_mixed_references` |  | open |
-| internal/transform | TestTransformParseCount | ported | `transform` | `transform::tests::transform_parse_count` |  | open |
-| internal/transform | TestTransformPreservesMetadata | ported | `transform` | `transform::tests::transform_preserves_metadata` |  | open |
-| internal/transform | TestTransformReferenceWithTemplate | ported | `transform` | `transform::tests::transform_reference_with_template` |  | open |
-| internal/transform | TestTransformReferencesInBody | ported | `transform` | `transform::tests::transform_references_in_body` |  | open |
-| internal/transform | TestTransformRelatedForms | ported | `transform` | `transform::tests::transform_related_forms` |  | open |
-| internal/transform | TestTransformToolReferences | ported | `transform` | `transform::tests::transform_tool_references` |  | open |
-| internal/transform | TestTransformUnmappedReferencePassesThrough | ported | `transform` | `transform::tests::transform_unmapped_reference_passes_through` |  | open |
-| internal/transform | TestTransformWithValueMappings | ported | `transform` | `transform::tests::transform_with_value_mappings` |  | open |
-| internal/transform | TestUnknownFormat | ported | `transform` | `transform::tests::unknown_format` |  | open |
+| internal/transform | TestExpandFileListsNamedSkillsOnly | ported | `build` | `build::tests::transform::expand_file_lists_named_skills_only` |  | done |
+| internal/transform | TestMarkupPipeline | ported | `build` | `build::tests::transform::markup_pipeline` |  | done |
+| internal/transform | TestNestedFrontmatterTemplates | ported | `build` | `build::tests::transform::nested_frontmatter_templates` |  | done |
+| internal/transform | TestReferencesAfterCodeBlocks | ported | `build` | `build::tests::transform::references_after_code_blocks` |  | done |
+| internal/transform | TestRenderDocument | ported | `build` | `build::tests::transform::render_document` | the xml and keep cases; the markdown and head case ports with hybrid heads (HRS-013) and `runtime::show` (HRS-021) | done |
+| internal/transform | TestRenderLinks | ported | `build` | `build::tests::transform::render_links` | the static-build cases; the library-link and head cases port with `runtime::show` (HRS-021) and hybrid heads (HRS-013) | done |
+| internal/transform | TestTransformArtifact | ported | `build` | `build::tests::transform::transform_artifact` |  | done |
+| internal/transform | TestTransformKeyThenValueMapping | ported | `build` | `build::tests::transform::transform_key_then_value_mapping` |  | done |
+| internal/transform | TestTransformListingsByteIdentical | ported | `build` | `build::tests::transform::transform_listings_byte_identical` |  | done |
+| internal/transform | TestTransformMixedReferences | ported | `build` | `build::tests::transform::transform_mixed_references` |  | done |
+| internal/transform | TestTransformParseCount | retired | — | — | satz exposes no parse counter | done |
+| internal/transform | TestTransformPreservesMetadata | ported | `build` | `build::tests::transform::transform_preserves_metadata` |  | done |
+| internal/transform | TestTransformReferenceWithTemplate | ported | `build` | `build::tests::transform::transform_reference_with_template` |  | done |
+| internal/transform | TestTransformReferencesInBody | ported | `build` | `build::tests::transform::transform_references_in_body` |  | done |
+| internal/transform | TestTransformRelatedForms | ported | `build` | `build::tests::transform::transform_related_forms` |  | done |
+| internal/transform | TestTransformToolReferences | ported | `build` | `build::tests::transform::transform_tool_references` |  | done |
+| internal/transform | TestTransformUnmappedReferencePassesThrough | ported | `build` | `build::tests::transform::transform_unmapped_reference_passes_through` |  | done |
+| internal/transform | TestTransformWithValueMappings | ported | `build` | `build::tests::transform::transform_with_value_mappings` |  | done |
+| internal/transform | TestUnknownFormat | ported | `build` | `build::tests::transform::unknown_format` |  | done |
 
 ## internal/units
 

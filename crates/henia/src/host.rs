@@ -213,6 +213,22 @@ pub trait Host {
         Err(HostError::Unsupported("canonicalize paths"))
     }
 
+    /// Whether `path` is a directory, symlinks followed; a missing path is
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// When the path cannot be inspected.
+    fn is_dir(&self, path: &Path) -> Result<bool, HostError> {
+        let _ = path;
+        Err(HostError::Unsupported("inspect directories"))
+    }
+
+    /// The current time; a host without a clock reads the epoch.
+    fn now(&self) -> SystemTime {
+        SystemTime::UNIX_EPOCH
+    }
+
     /// Runs the preload policy `argv` in `cwd` with `request` on its
     /// standard input and returns its standard output; at `timeout` its
     /// process group is killed.
@@ -359,6 +375,18 @@ impl Host for System {
 
     fn canonicalize(&self, path: &Path) -> Result<PathBuf, HostError> {
         fs::canonicalize(path).map_err(|source| io_error(path, source))
+    }
+
+    fn is_dir(&self, path: &Path) -> Result<bool, HostError> {
+        match fs::metadata(path) {
+            Ok(metadata) => Ok(metadata.is_dir()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(source) => Err(io_error(path, source)),
+        }
+    }
+
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
     }
 
     fn policy(
