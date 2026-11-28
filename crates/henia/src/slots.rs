@@ -697,6 +697,24 @@ impl Provider {
         self.offer.priority_at(self.tier)
     }
 
+    /// The slot it fills.
+    #[must_use]
+    pub fn slot(&self) -> &SlotName {
+        &self.slot
+    }
+
+    /// The providing skill.
+    #[must_use]
+    pub fn skill(&self) -> &SkillId {
+        &self.skill
+    }
+
+    /// What it offers.
+    #[must_use]
+    pub fn offer(&self) -> &Offer {
+        &self.offer
+    }
+
     fn competes(&self) -> bool {
         matches!(self.status, Status::Selected | Status::Shadowed { .. })
     }

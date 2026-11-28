@@ -98,9 +98,15 @@ fn apply(text: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
 
 /// `text` with each link into a `served` skill rendered as its
 /// `henia show` command: alone when the link text only repeats the target,
-/// else after the link text. In the head of the hybrid skill `head`, every
-/// relative link renders as its library address.
-pub(crate) fn links(text: &str, served: &BTreeSet<String>, head: Option<&str>) -> String {
+/// else after the link text. With `own`, the skill holding `text`, every
+/// relative link renders as its library address, and with `head` an
+/// in-page link too.
+pub(crate) fn links(
+    text: &str,
+    served: &BTreeSet<String>,
+    own: Option<&str>,
+    head: bool,
+) -> String {
     if !text.contains("](") {
         return text.to_owned();
     }
@@ -119,7 +125,7 @@ pub(crate) fn links(text: &str, served: &BTreeSet<String>, head: Option<&str>) -
         let Some(end) = link_end(text, start, label) else {
             continue;
         };
-        let Some(target) = library_target(dest, served, head) else {
+        let Some(target) = library_target(dest, served, own, head) else {
             continue;
         };
         let link_text = &text[start..label];
@@ -164,8 +170,13 @@ fn link_end(text: &str, start: usize, label: usize) -> Option<usize> {
 }
 
 /// The library address a relative link destination names in another,
-/// served skill; in the head of `head`, in any skill.
-fn library_target(dest: &str, served: &BTreeSet<String>, head: Option<&str>) -> Option<String> {
+/// served skill; from `own`, in any skill, and with `head` in-page too.
+fn library_target(
+    dest: &str,
+    served: &BTreeSet<String>,
+    own: Option<&str>,
+    head: bool,
+) -> Option<String> {
     if dest.is_empty()
         || dest.contains("://")
         || dest.starts_with('/')
@@ -180,15 +191,15 @@ fn library_target(dest: &str, served: &BTreeSet<String>, head: Option<&str>) -> 
         format!("#{anchor}")
     };
     if file.is_empty() {
-        return head.map(|own| format!("{own}{suffix}"));
+        return own.filter(|_| head).map(|own| format!("{own}{suffix}"));
     }
     let cleaned = crate::library::clean(file);
-    let (owner, rest) = match (cleaned.strip_prefix("../"), head) {
+    let (owner, rest) = match (cleaned.strip_prefix("../"), own) {
         (Some(other), _) => other.split_once('/').unwrap_or((other, "")),
         (None, Some(own)) if cleaned != ".." => (own, cleaned.as_str()),
         (None, _) => return None,
     };
-    if owner.is_empty() || owner == ".." || head.is_none() && !served.contains(owner) {
+    if owner.is_empty() || owner == ".." || own.is_none() && !served.contains(owner) {
         return None;
     }
     Some(if rest.is_empty() || rest == "SKILL.md" {

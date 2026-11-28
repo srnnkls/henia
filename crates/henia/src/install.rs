@@ -1,16 +1,26 @@
-//! Install records and the install plan over meros.
+//! Install records and the install over meros.
 
+mod files;
+mod records;
+mod targets;
+mod units;
 pub mod wire;
+
+pub use targets::{HarnessTarget, TargetScope, targets};
+pub use units::config_targets;
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use crate::build::HarnessBuild;
+use crate::build::{DocumentOutcome, HarnessBuild};
+use crate::host::{Host, HostError};
+use crate::library::{Library, LibrarySkill};
 use crate::name::{HarnessName, NameError, RelPath, Revision12, Sha256, SkillName};
+use crate::profile::{HarnessConfig, Schemas, Strictness};
 
-/// Why an install record does not parse.
+/// Why an install or its records fail.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InstallError {
@@ -43,6 +53,46 @@ pub enum InstallError {
         /// The target's key.
         expected: TargetKey,
     },
+    /// A path that is not absolute.
+    #[error("{} is not an absolute path", .0.display())]
+    NotAbsolute(PathBuf),
+    /// A record file that does not parse.
+    #[error("{}: {reason}", file.display())]
+    Record {
+        /// The record file.
+        file: PathBuf,
+        /// Why it does not parse.
+        reason: String,
+    },
+    /// An `[install.<harness>]` table no target resolves for.
+    #[error("{0}")]
+    Unresolved(String),
+    /// Documents of the harness build failed.
+    #[error("the build failed: {0}")]
+    Build(String),
+    /// A strict harness's merged config breaks its schema.
+    #[error("invalid config: {0}")]
+    Invalid(String),
+    /// A directory on an installed file's path is a symlink.
+    #[error("{} is a symlink; henia does not write through it", .0.display())]
+    Symlinked(PathBuf),
+    /// meros could not plan or apply.
+    #[error("{0}")]
+    Meros(String),
+    /// A host read or write failed.
+    #[error("{0}")]
+    Host(String),
+}
+
+impl From<HostError> for InstallError {
+    fn from(error: HostError) -> Self {
+        Self::Host(crate::problem::chained(&error))
+    }
+}
+
+/// `error` with its causes, as an install error.
+fn meros_error(error: &dyn std::error::Error) -> InstallError {
+    InstallError::Meros(crate::problem::chained(error))
 }
 
 /// An absolute directory.
@@ -57,9 +107,29 @@ impl AbsDir {
     }
 }
 
+impl TryFrom<PathBuf> for AbsDir {
+    type Error = InstallError;
+
+    fn try_from(path: PathBuf) -> Result<Self, InstallError> {
+        if path.is_absolute() {
+            Ok(Self(path))
+        } else {
+            Err(InstallError::NotAbsolute(path))
+        }
+    }
+}
+
 /// An absolute file path.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AbsPath(PathBuf);
+
+impl AbsPath {
+    /// The path.
+    #[must_use]
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+}
 
 /// A henia-go config unit id.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -78,6 +148,16 @@ pub enum Location {
         /// The state directory.
         state: PathBuf,
     },
+}
+
+impl Location {
+    /// The directory holding the record files.
+    fn dir(&self) -> PathBuf {
+        match self {
+            Self::Project { root } => root.join(".henia/state/install"),
+            Self::Global { state } => state.join("install"),
+        }
+    }
 }
 
 /// The records of one install into one target.
@@ -199,6 +279,31 @@ impl TryFrom<wire::Manifest> for RecordSet {
     }
 }
 
+impl RecordSet {
+    /// No records yet for `target`.
+    fn empty(target: AbsDir) -> Self {
+        Self {
+            target,
+            files: BTreeMap::new(),
+            revisions: BTreeMap::new(),
+            roots: RootRecords::default(),
+            units: Units::None,
+        }
+    }
+
+    /// The directory the files went into.
+    #[must_use]
+    pub fn target(&self) -> &AbsDir {
+        &self.target
+    }
+
+    /// The revision of each installed skill.
+    #[must_use]
+    pub fn revisions(&self) -> &BTreeMap<SkillName, Revision12> {
+        &self.revisions
+    }
+}
+
 impl InstallRecord {
     /// A harness's records, each parked set checked against its key.
     ///
@@ -276,13 +381,40 @@ pub enum ConfigTargetRead {
 }
 
 /// What an install did, per file and unit.
-#[derive(Debug)]
-#[expect(dead_code, reason = "read in HRS-016")]
+#[derive(Debug, Default)]
 pub struct Report {
     files: BTreeMap<AbsPath, FileOutcome>,
     units: BTreeMap<AbsPath, BTreeMap<meros::UnitKey, meros::Outcome>>,
+    #[expect(dead_code, reason = "the units migration fills it in HRS-017")]
     migrated: BTreeMap<AbsPath, Migration>,
     refused: BTreeMap<AbsPath, meros::ReadError>,
+    warnings: Vec<String>,
+}
+
+impl Report {
+    /// What the install did to each whole file.
+    #[must_use]
+    pub fn files(&self) -> &BTreeMap<AbsPath, FileOutcome> {
+        &self.files
+    }
+
+    /// Each config file's unit outcomes, as meros planned or applied them.
+    #[must_use]
+    pub fn units(&self) -> &BTreeMap<AbsPath, BTreeMap<meros::UnitKey, meros::Outcome>> {
+        &self.units
+    }
+
+    /// The config files meros refused to read; the rest installed.
+    #[must_use]
+    pub fn refused(&self) -> &BTreeMap<AbsPath, meros::ReadError> {
+        &self.refused
+    }
+
+    /// The schema findings of a harness whose problems warn.
+    #[must_use]
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
 }
 
 /// What an install did to one whole file.
@@ -338,32 +470,268 @@ pub enum Trigger {
     Sync,
 }
 
-/// The writes and removals an install will apply.
-#[derive(Debug)]
-#[expect(dead_code, reason = "read in HRS-016")]
-pub struct InstallPlan {
-    files: BTreeMap<AbsPath, FileState>,
-    meros: Option<meros::Plan>,
+/// One harness install into one target.
+pub struct Request<'a> {
+    /// The harness.
+    pub config: &'a HarnessConfig,
+    /// Its build for the install's context.
+    pub build: &'a HarnessBuild,
+    /// The library the build read, for the installed revisions.
+    pub library: &'a Library,
+    /// Where the records live.
+    pub location: Location,
+    /// The harness directory.
+    pub target: AbsDir,
+    /// The directories root-relative config files go into.
+    pub roots: Roots,
+    /// Whether value conflicts are overwritten.
+    pub force: meros::Force,
+    /// What triggered the install.
+    pub trigger: Trigger,
+    /// The schemas merged config files validate against.
+    pub schemas: &'a Schemas,
 }
 
-/// Plans an install of the builds over the current records and targets.
-#[must_use]
-#[expect(clippy::todo, reason = "ported in HRS-016")]
-pub fn plan(
-    record: &InstallRecord,
-    builds: &[HarnessBuild],
-    targets: &[ConfigTargetRead],
-    force: meros::Force,
-    trigger: Trigger,
-) -> InstallPlan {
-    let _ = (record, builds, targets, force, trigger);
-    todo!()
+/// The directories root-relative config files go into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Roots {
+    /// The project root; none for a global install.
+    pub project: Option<AbsDir>,
+    /// The home directory.
+    pub home: AbsDir,
 }
 
-/// Reports an applied plan.
-#[must_use]
-#[expect(clippy::todo, reason = "ported in HRS-016")]
-pub fn report(plan: &InstallPlan, applied: meros::Applied) -> InstallOutcome {
-    let _ = (plan, applied);
-    todo!()
+/// Installs a harness build into its target: whole files as henia owns
+/// them, merged config files unit by unit through meros, then the records.
+/// A conflicting file or unit writes nothing; a config file meros refuses
+/// lets the rest install.
+///
+/// # Errors
+///
+/// When the build has failures, a record does not parse, a strict
+/// harness's merged config breaks its schema, a directory on a file's path
+/// is a symlink, or a read or write fails.
+pub fn install(host: &impl Host, request: &Request<'_>) -> Result<InstallOutcome, InstallError> {
+    let failed = failures(request.build);
+    if !failed.is_empty() {
+        return Err(InstallError::Build(failed));
+    }
+    let mut record = InstallRecord::read(
+        host,
+        request.config.name().clone(),
+        request.location.clone(),
+    )?;
+    let previous = record
+        .switch(&request.target)
+        .unwrap_or_else(|| RecordSet::empty(request.target.clone()));
+    let whole = files::plan(host, request, &previous)?;
+    let mut report = Report::default();
+    let mut plans = Vec::new();
+    for target in config_targets(request.config, request.build, &previous, &request.roots)? {
+        let file = AbsPath(target.file.clone());
+        match read_target(target) {
+            ConfigTargetRead::Read(snapshot) => {
+                let plan = meros::plan(&snapshot, request.force).map_err(|e| meros_error(&e))?;
+                plans.push((file, plan));
+            }
+            ConfigTargetRead::Refused { file, cause } => {
+                report.refused.insert(file, cause);
+            }
+        }
+    }
+    report.warnings = validate(request, &plans)?;
+    let conflicting = whole.conflicts(request.force);
+    if !conflicting.is_empty()
+        || plans
+            .iter()
+            .any(|(_, plan)| plan.conflicts().next().is_some())
+    {
+        report.files = conflicting;
+        report.units = plans
+            .iter()
+            .map(|(file, plan)| {
+                let conflicts = plan
+                    .conflicts()
+                    .map(|conflict| {
+                        (
+                            conflict.unit.clone(),
+                            meros::Outcome::Conflict(conflict.clone()),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                (file.clone(), conflicts)
+            })
+            .filter(|(_, conflicts)| !conflicts.is_empty())
+            .collect();
+        return Ok(InstallOutcome::Conflicts(report));
+    }
+    let (files, roots) = whole.apply(host, &mut report.files)?;
+    let mut units = match previous.units {
+        Units::Meros(records) => records,
+        Units::None | Units::Legacy(_) => BTreeMap::new(),
+    };
+    for (file, plan) in plans {
+        for applied in meros::apply(plan).map_err(|e| meros_error(&e))?.targets {
+            if applied.record.entries.is_empty() {
+                units.remove(&file);
+            } else {
+                units.insert(file.clone(), applied.record);
+            }
+            report.units.insert(file.clone(), applied.outcomes);
+        }
+    }
+    record.active = Some(RecordSet {
+        target: request.target.clone(),
+        files,
+        revisions: revisions(request.library, request.build),
+        roots,
+        units: if units.is_empty() {
+            Units::None
+        } else {
+            Units::Meros(units)
+        },
+    });
+    record.write(host)?;
+    Ok(if report.refused.is_empty() {
+        InstallOutcome::Installed(report)
+    } else {
+        InstallOutcome::Conflicts(report)
+    })
 }
+
+/// Removes what henia installed for a disabled harness: its unedited whole
+/// files and its config units, then its active records.
+///
+/// # Errors
+///
+/// When a record does not parse, or a read or write fails.
+pub fn uninstall(
+    host: &impl Host,
+    config: &HarnessConfig,
+    location: &Location,
+) -> Result<InstallOutcome, InstallError> {
+    let mut record = InstallRecord::read(host, config.name().clone(), location.clone())?;
+    let Some(set) = record.active.take() else {
+        return Ok(InstallOutcome::Uninstalled { removed: 0 });
+    };
+    let removed = files::remove_all(host, &set)?;
+    if let Units::Meros(records) = &set.units {
+        for (file, entries) in records {
+            if let ConfigTargetRead::Read(snapshot) =
+                read_target(units::retired(config, file, entries.clone())?)
+            {
+                let plan =
+                    meros::plan(&snapshot, meros::Force::Off).map_err(|e| meros_error(&e))?;
+                meros::apply(plan).map_err(|e| meros_error(&e))?;
+            }
+        }
+    }
+    record.write(host)?;
+    Ok(InstallOutcome::Uninstalled { removed })
+}
+
+/// Reads one config target in its own meros call (AD-18).
+fn read_target(target: meros::Target) -> ConfigTargetRead {
+    let file = AbsPath(target.file.clone());
+    meros::read(vec![target]).map_or_else(
+        |cause| ConfigTargetRead::Refused { file, cause },
+        ConfigTargetRead::Read,
+    )
+}
+
+/// Validates every document the plans write against its file's schema: a
+/// finding warns, or fails a strict harness.
+fn validate(
+    request: &Request<'_>,
+    plans: &[(AbsPath, meros::Plan)],
+) -> Result<Vec<String>, InstallError> {
+    let merged = units::merged_files(request.config, &request.target, &request.roots);
+    let mut warnings = Vec::new();
+    for (path, bytes) in plans.iter().flat_map(|(_, plan)| plan.documents()) {
+        let Some(file) = merged.iter().find(|file| file.path == path) else {
+            continue;
+        };
+        let (Some(url), Some(document)) = (file.schema, units::document(file.format, bytes)) else {
+            continue;
+        };
+        if let Err(error) = request.schemas.validate(url, &document) {
+            warnings.push(format!("{}: {error}", path.display()));
+        }
+    }
+    if request.config.strictness() == Strictness::Fail && !warnings.is_empty() {
+        return Err(InstallError::Invalid(warnings.join("; ")));
+    }
+    Ok(warnings)
+}
+
+/// The failed documents of a build.
+fn failures(build: &HarnessBuild) -> String {
+    build
+        .failures()
+        .iter()
+        .map(|(_, outcome)| match outcome {
+            DocumentOutcome::Failed { error, canonical } => format!("{canonical}: {error}"),
+            DocumentOutcome::Stopped(diagnostics) => diagnostics
+                .iter()
+                .map(crate::component::Diagnostic::message)
+                .collect::<Vec<_>>()
+                .join("; "),
+            DocumentOutcome::Rendered(_) => String::new(),
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The revision of each library skill whose `SKILL.md` the build installs,
+/// the one of highest precedence per name.
+fn revisions(library: &Library, build: &HarnessBuild) -> BTreeMap<SkillName, Revision12> {
+    let mut revisions = BTreeMap::new();
+    for (_, id, skill) in library.ordered() {
+        let installed = format!("skills/{}/SKILL.md", id.name())
+            .parse::<RelPath>()
+            .is_ok_and(|main| build.files().contains_key(&main));
+        if installed {
+            revisions
+                .entry(id.name().clone())
+                .or_insert_with(|| revision(skill));
+        }
+    }
+    revisions
+}
+
+/// The revision an install records for `skill`: its `SKILL.md`'s.
+pub(crate) fn revision(skill: &LibrarySkill) -> Revision12 {
+    Sha256::of(skill.main_text().as_bytes()).revision()
+}
+
+/// A file's bytes; none when it is missing.
+fn read_optional(host: &impl Host, path: &Path) -> Result<Option<Vec<u8>>, InstallError> {
+    match host.read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(HostError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Writes `bytes` to `path` through a temporary file beside it and a rename.
+fn place(
+    host: &impl Host,
+    path: &Path,
+    bytes: &[u8],
+    mode: crate::name::FileMode,
+) -> Result<(), InstallError> {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temporary = path.with_file_name(format!(".henia-install-{name}"));
+    host.write(&temporary, bytes)?;
+    host.set_mode(&temporary, mode)?;
+    host.rename(&temporary, path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

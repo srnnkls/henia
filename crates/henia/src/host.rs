@@ -361,9 +361,31 @@ impl Host for System {
         SchemaCache::new(dir, schema::TTL, schema::fetch).load(url, SystemTime::now())
     }
 
-    #[expect(clippy::todo, reason = "ported in HRS-021")]
     fn processes(&self) -> Result<Vec<wire::Process>, HostError> {
-        todo!()
+        let program = "ps".to_owned();
+        let output = Command::new(&program)
+            .args(["-A", "-o", "pid=,ppid=,args="])
+            .output()
+            .map_err(|source| HostError::Spawn {
+                program: program.clone(),
+                source,
+            })?;
+        if !output.status.success() {
+            return Err(HostError::Exited {
+                program,
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                let pid = fields.next()?.parse().ok()?;
+                let parent = fields.next()?.parse().ok()?;
+                let argv: Vec<String> = fields.map(str::to_owned).collect();
+                (!argv.is_empty()).then_some(wire::Process { pid, parent, argv })
+            })
+            .collect())
     }
 
     fn phora(&self, dir: &Path, args: &[String]) -> Result<wire::PhoraOutput, HostError> {

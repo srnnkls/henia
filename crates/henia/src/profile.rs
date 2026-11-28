@@ -427,7 +427,6 @@ pub struct SchemaUrl(String);
 
 /// A harness config file a profile writes.
 #[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read in HRS-016")]
 pub struct ConfigFile {
     path: RelPath,
     root: ConfigRoot,
@@ -435,8 +434,31 @@ pub struct ConfigFile {
     mode: FileMode,
     value: Option<ProfileValue>,
     arrays: Arrays,
+    #[expect(dead_code, reason = "profile layers merge it before load")]
     extend: Vec<DottedPath>,
     content: ConfigContent,
+}
+
+impl ConfigFile {
+    /// The path below its root.
+    pub(crate) fn path(&self) -> &RelPath {
+        &self.path
+    }
+
+    /// The directory the path is relative to.
+    pub(crate) fn root(&self) -> ConfigRoot {
+        self.root
+    }
+
+    /// The JSON schema URL it validates against.
+    pub(crate) fn schema(&self) -> Option<&str> {
+        self.schema.as_ref().map(|url| url.0.as_str())
+    }
+
+    /// Whether install owns it whole or by units.
+    pub(crate) fn content(&self) -> &ConfigContent {
+        &self.content
+    }
 }
 
 /// The directory a config file's path is relative to.

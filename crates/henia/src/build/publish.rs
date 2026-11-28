@@ -9,7 +9,7 @@ use super::{BuildError, HarnessBuild, OutputContent, OutputFile, OutputOrigin, P
 use crate::config::{Clean, Config};
 use crate::host::{Host, HostError};
 use crate::library::{Library, Tier};
-use crate::name::HarnessName;
+use crate::name::{FileMode, HarnessName};
 use crate::profile::{HarnessConfig, ProfileLayers};
 
 pub(super) fn publish(
@@ -337,35 +337,47 @@ impl<H: Host> Writer<'_, H> {
     }
 
     fn file(&self, harness: &HarnessName, at: &Path, file: &OutputFile) -> Result<(), BuildError> {
-        let host = self.host;
-        match &file.content {
-            OutputContent::Bytes(bytes) => {
-                host.write(at, bytes)?;
-                host.set_mode(at, file.mode)?;
-            }
-            OutputContent::Copy { source } => {
-                host.write(at, &host.read(source)?)?;
-                host.set_mode(at, host.mode(source)?)?;
-            }
-            OutputContent::Support {
-                source,
-                replacements,
-            } => {
-                let source = match self.root {
-                    Some(root) if source.is_relative() => root.join(source),
-                    _ => source.clone(),
-                };
-                let bytes = host.read(&source)?;
-                let bytes = match self.harnesses.get(harness).and_then(Option::as_ref) {
-                    Some(config) => {
-                        super::expand_support(&source, &bytes, replacements, config, self.library)
-                    }
-                    None => super::text::replace(&bytes, replacements),
-                };
-                host.write(at, &bytes)?;
-                host.set_mode(at, file.mode)?;
-            }
-        }
+        let config = self.harnesses.get(harness).and_then(Option::as_ref);
+        let (bytes, mode) = materialize(self.host, self.root, file, config, self.library)?;
+        self.host.write(at, &bytes)?;
+        self.host.set_mode(at, mode)?;
         Ok(())
     }
+}
+
+/// The bytes and mode of `file`: its bytes, a copy of its source, or its
+/// support source below `root` expanded for `config`, else with its
+/// replacements alone.
+///
+/// # Errors
+///
+/// When a source cannot be read.
+pub(crate) fn materialize(
+    host: &impl Host,
+    root: Option<&Path>,
+    file: &OutputFile,
+    config: Option<&HarnessConfig>,
+    library: &Library,
+) -> Result<(Vec<u8>, FileMode), HostError> {
+    Ok(match &file.content {
+        OutputContent::Bytes(bytes) => (bytes.clone(), file.mode),
+        OutputContent::Copy { source } => (host.read(source)?, host.mode(source)?),
+        OutputContent::Support {
+            source,
+            replacements,
+        } => {
+            let source = match root {
+                Some(root) if source.is_relative() => root.join(source),
+                _ => source.clone(),
+            };
+            let bytes = host.read(&source)?;
+            let bytes = match config {
+                Some(config) => {
+                    super::expand_support(&source, &bytes, replacements, config, library)
+                }
+                None => super::text::replace(&bytes, replacements),
+            };
+            (bytes, file.mode)
+        }
+    })
 }

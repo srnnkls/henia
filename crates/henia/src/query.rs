@@ -2,7 +2,7 @@
 
 pub mod wire;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::error::Error as _;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ use crate::library::{self, CorpusTree, Document, Library, Rendering};
 use crate::lint::ModelDir;
 use crate::name::NonEmpty;
 use crate::reference;
-use crate::runtime::Caller;
+use crate::runtime::{Caller, PackageLayers, Reading};
 
 /// Why query input does not parse.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -35,6 +35,8 @@ pub enum Corpus {
         view: View,
         /// The harness rendering for.
         harness: Caller,
+        /// Each package's profile layers.
+        layers: PackageLayers,
     },
     /// Files given with `--path`.
     Paths(NonEmpty<PathBuf>),
@@ -87,7 +89,6 @@ pub struct QueryInput {
     query: satz::query::Query,
     model: Option<ModelDir>,
     output: Output,
-    #[expect(dead_code, reason = "the CLI prints at most limit rows (HRS-021)")]
     limit: Limit,
 }
 
@@ -107,6 +108,24 @@ impl QueryInput {
             limit,
         }
     }
+
+    /// The query.
+    #[must_use]
+    pub fn query(&self) -> &satz::query::Query {
+        &self.query
+    }
+
+    /// How rows print.
+    #[must_use]
+    pub fn output(&self) -> Output {
+        self.output
+    }
+
+    /// How many rows print.
+    #[must_use]
+    pub fn limit(&self) -> Limit {
+        self.limit
+    }
 }
 
 /// A query's result and the corpus problems met on the way.
@@ -114,6 +133,7 @@ impl QueryInput {
 pub struct Answer {
     outcome: QueryOutcome,
     problems: Vec<CorpusProblem>,
+    tree: satz::Tree,
 }
 
 impl Answer {
@@ -127,6 +147,12 @@ impl Answer {
     #[must_use]
     pub fn problems(&self) -> &[CorpusProblem] {
         &self.problems
+    }
+
+    /// The tree the rows' nodes belong to.
+    #[must_use]
+    pub fn tree(&self) -> &satz::Tree {
+        &self.tree
     }
 }
 
@@ -195,13 +221,35 @@ pub fn query(
     declarations: &[Declaration],
 ) -> Answer {
     let (corpus, problems) = match corpus {
-        // shortcut: reads canonical bodies for either view, until show renders for the caller (HRS-021).
-        Corpus::Library { .. } => (library::corpus(library, &Rendering::Canonical), Vec::new()),
+        Corpus::Library {
+            view: View::Canonical,
+            ..
+        } => (library::corpus(library, &Rendering::Canonical), Vec::new()),
+        Corpus::Library {
+            view: View::Rendered,
+            harness,
+            layers,
+        } => {
+            let bodies = crate::runtime::rendered_bodies(Reading {
+                library,
+                caller: harness,
+                layers,
+                declarations,
+            });
+            (
+                library::corpus(library, &Rendering::Rendered(bodies)),
+                Vec::new(),
+            )
+        }
         Corpus::Paths(paths) => path_corpus(host, paths),
     };
+    let mut tree = corpus.tree().clone();
+    reference::annotate(&mut tree);
+    link_skill_references(&mut tree);
     Answer {
-        outcome: run(host, input, &corpus, declarations),
+        outcome: run(host, input, &corpus, &tree, declarations),
         problems,
+        tree,
     }
 }
 
@@ -209,12 +257,11 @@ fn run(
     host: &impl Host,
     input: &QueryInput,
     corpus: &CorpusTree,
+    tree: &satz::Tree,
     declarations: &[Declaration],
 ) -> QueryOutcome {
-    let mut tree = corpus.tree().clone();
-    reference::annotate(&mut tree);
     let mut environment = corpus.environment(host.now());
-    environment.typed = component::typed(&tree, declarations);
+    environment.typed = component::typed(tree, declarations);
     if input.query.is_semantic()
         && let Some(dir) = &input.model
     {
@@ -223,19 +270,55 @@ fn run(
             Err(error) => return QueryOutcome::ModelFailed(error),
         }
     }
-    match input.query.run(&tree, &environment) {
+    match input.query.run(tree, &environment) {
         Err(error) => QueryOutcome::RunFailed(error),
         Ok(rows) if input.output == Output::Count => QueryOutcome::Count(rows.len()),
         Ok(rows) => NonEmpty::new(rows).map_or(QueryOutcome::NoMatches, QueryOutcome::Rows),
     }
 }
 
-/// The Markdown files at or below `paths`, each once; a named file is kept
-/// whatever its extension, and only named files report their problems.
+/// Adds a `link` below each skill reference, targeting the skill it names,
+/// so `reaches`, `to` and `from` follow references as they follow links.
+fn link_skill_references(tree: &mut satz::Tree) {
+    let references: Vec<_> = tree
+        .root()
+        .descendants()
+        .filter(|node| {
+            node.node().kind == "reference"
+                && node.node().attrs.get("kind").map(String::as_str) == Some("skill")
+        })
+        .filter_map(|node| {
+            let attrs = &node.node().attrs;
+            Some((
+                node.id(),
+                node.node().clone(),
+                attrs.get("name")?.clone(),
+                attrs.get("anchor").cloned(),
+            ))
+        })
+        .collect();
+    for (id, reference, name, anchor) in references {
+        let mut link = satz::Node::new("link", reference.origin.clone());
+        link.position = reference.position;
+        link.attrs.extend([
+            ("ref".to_owned(), "skill".to_owned()),
+            ("target".to_owned(), name),
+        ]);
+        if let Some(anchor) = anchor {
+            link.attrs.insert("path".to_owned(), "SKILL.md".to_owned());
+            link.attrs.insert("anchor".to_owned(), anchor);
+        }
+        let _ = tree.append(id, link);
+    }
+}
+
+/// The Markdown files at or below `paths`, each once under the cleaned
+/// path it is first collected by; a named file is kept whatever its
+/// extension, and only named files report their problems.
 fn path_corpus(host: &impl Host, paths: &NonEmpty<PathBuf>) -> (CorpusTree, Vec<CorpusProblem>) {
     let mut problems = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut files = Vec::new();
+    let mut collected: Vec<(PathBuf, bool)> = Vec::new();
+    let mut seen: BTreeMap<PathBuf, usize> = BTreeMap::new();
     for root in paths {
         let found = match host.walk(root) {
             Ok(found) => found,
@@ -246,19 +329,39 @@ fn path_corpus(host: &impl Host, paths: &NonEmpty<PathBuf>) -> (CorpusTree, Vec<
         };
         for path in found {
             let named = path == *root;
-            if !(named || is_markdown(root, &path))
-                || !seen.insert(std::path::absolute(&path).unwrap_or_else(|_| path.clone()))
-            {
+            if !(named || is_markdown(root, &path)) {
                 continue;
             }
-            match read(host, &path) {
-                Ok(text) => files.push((path, text)),
-                Err(problem) if named => problems.push(problem),
-                Err(_) => {}
+            let absolute = std::path::absolute(&path).unwrap_or_else(|_| path.clone());
+            if let Some(&at) = seen.get(&absolute) {
+                collected[at].1 |= named;
+            } else {
+                seen.insert(absolute, collected.len());
+                collected.push((cleaned(&path), named));
             }
         }
     }
+    let mut files = Vec::new();
+    for (path, named) in collected {
+        match read(host, &path) {
+            Ok(text) => files.push((path, text)),
+            Err(problem) if named => problems.push(problem),
+            Err(_) => {}
+        }
+    }
     (library::documents(skill_documents(files)), problems)
+}
+
+/// `path` without `.` segments and with `..` folded, as Go's
+/// `filepath.Clean` writes it.
+fn cleaned(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    let clean = library::clean(&text);
+    match (path.is_absolute(), clean.is_empty()) {
+        (true, _) => PathBuf::from(format!("/{clean}")),
+        (false, true) => PathBuf::from("."),
+        (false, false) => PathBuf::from(clean),
+    }
 }
 
 /// Whether `path`, below `root`, is a visible Markdown file.

@@ -14,7 +14,6 @@ impl Failure {
     }
 
     /// `error` and its sources, outermost first.
-    #[cfg_attr(not(test), expect(dead_code, reason = "called in HRS-021"))]
     pub(crate) fn chain(error: &dyn Error) -> Self {
         let mut message = error.to_string();
         let mut source = error.source();

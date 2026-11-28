@@ -869,6 +869,10 @@ dependencies = [
  "clap",
  "clap_complete",
  "henia",
+ "satz",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

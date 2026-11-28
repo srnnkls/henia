@@ -95,8 +95,8 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/cli | TestApplyOwnsOnlyWhatItInstalled | ported | `install` | `install::tests::apply_owns_only_what_it_installed` |  | open |
-| internal/cli | TestApplyRefusesSymlinkedDirectories | ported | `install` | `install::tests::apply_refuses_symlinked_directories` |  | open |
+| internal/cli | TestApplyOwnsOnlyWhatItInstalled | ported | `install` | `install::tests::cli::apply_owns_only_what_it_installed` |  | done |
+| internal/cli | TestApplyRefusesSymlinkedDirectories | ported | `install` | `install::tests::cli::apply_refuses_symlinked_directories` |  | done |
 | internal/cli | TestBuildAddsProjectHarnessesToDependencyHarnesses | ported | `henia-cli` | `henia_cli::tests::build_adds_project_harnesses_to_dependency_harnesses` |  | open |
 | internal/cli | TestBuildAppliesProjectModesUnderDependencyHarness | ported | `henia-cli` | `henia_cli::tests::build_applies_project_modes_under_dependency_harness` |  | open |
 | internal/cli | TestBuildAppliesProjectStrictnessToDependencies | ported | `henia-cli` | `henia_cli::tests::build_applies_project_strictness_to_dependencies` |  | open |
@@ -111,40 +111,40 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/cli | TestBuildReusesDependencyHarnesses | ported | `henia-cli` | `henia_cli::tests::build_reuses_dependency_harnesses` |  | open |
 | internal/cli | TestBuildWithoutSourceConfigReadsWorkingDirectoryConfig | ported | `henia-cli` | `henia_cli::tests::build_without_source_config_reads_working_directory_config` |  | open |
 | internal/cli | TestCheckoutsSwitchToALockThatDropsADeployedFile | ported | `henia-cli` | `henia_cli::tests::checkouts_switch_to_a_lock_that_drops_a_deployed_file` |  | open |
-| internal/cli | TestDefaultConfigNeedsMergedFile | ported | `install` | `install::tests::default_config_needs_merged_file` |  | open |
+| internal/cli | TestDefaultConfigNeedsMergedFile | ported | `install` | `install::tests::cli::default_config_needs_merged_file` |  | done |
 | internal/cli | TestFmtCheckListsChangedFilesWithoutWriting | ported | `henia-cli` | `henia_cli::tests::fmt_check_lists_changed_files_without_writing` |  | open |
 | internal/cli | TestFmtLeavesCanonicalFilesUntouched | ported | `henia-cli` | `henia_cli::tests::fmt_leaves_canonical_files_untouched` |  | open |
 | internal/cli | TestFmtRewritesNestedFencesIdempotently | ported | `henia-cli` | `henia_cli::tests::fmt_rewrites_nested_fences_idempotently` |  | open |
-| internal/cli | TestGlobalInstallConfig | ported | `install` | `install::tests::global_install_config` |  | open |
-| internal/cli | TestGlobalInstallIntoAnotherTargetKeepsTheFirst | ported | `install` | `install::tests::global_install_into_another_target_keeps_the_first` |  | open |
-| internal/cli | TestGlobalInstallKeepsHarnessStrictnessToItsOwner | ported | `install` | `install::tests::global_install_keeps_harness_strictness_to_its_owner` |  | open |
-| internal/cli | TestGlobalInstallLayersUserConfigOverTheConfiguringPackage | ported | `install` | `install::tests::global_install_layers_user_config_over_the_configuring_package` |  | open |
-| internal/cli | TestHelpDescribesCompilerBoundary | ported | `henia-cli` | `henia_cli::tests::help_describes_compiler_boundary` |  | open |
-| internal/cli | TestInstallTargets | ported | `install` | `install::tests::install_targets` |  | open |
-| internal/cli | TestLintDefaultsToPackageContents | ported | `henia-cli` | `henia_cli::tests::lint_defaults_to_package_contents` |  | open |
-| internal/cli | TestLintJSONAndExitStatus | ported | `henia-cli` | `henia_cli::tests::lint_json_and_exit_status` | AD-12: findings exit 1, errors exit 2 | open |
-| internal/cli | TestLintLoadsDependencyModules | ported | `henia-cli` | `henia_cli::tests::lint_loads_dependency_modules` |  | open |
-| internal/cli | TestLintReportsSlotsResolutionLeavesUnprovided | ported | `henia-cli` | `henia_cli::tests::lint_reports_slots_resolution_leaves_unprovided` |  | open |
-| internal/cli | TestLintRulesFromConfig | ported | `henia-cli` | `henia_cli::tests::lint_rules_from_config` |  | open |
-| internal/cli | TestLintSemanticConfigAndJSON | ported | `henia-cli` | `henia_cli::tests::lint_semantic_config_and_json` |  | open |
-| internal/cli | TestLintSimilarityConfigAndJSON | ported | `henia-cli` | `henia_cli::tests::lint_similarity_config_and_json` |  | open |
-| internal/cli | TestProjectInstall | ported | `install` | `install::tests::project_install` |  | open |
-| internal/cli | TestProjectInstallConfig | ported | `install` | `install::tests::project_install_config` |  | open |
-| internal/cli | TestProjectInstallDefaultConfig | ported | `install` | `install::tests::project_install_default_config` |  | open |
-| internal/cli | TestProjectInstallHeadNotStale | ported | `install` | `install::tests::project_install_head_not_stale` |  | open |
-| internal/cli | TestProjectInstallNeedsProject | ported | `install` | `install::tests::project_install_needs_project` |  | open |
-| internal/cli | TestProjectSyncInstalls | ported | `install` | `install::tests::project_sync_installs` |  | open |
-| internal/cli | TestProjectTargets | ported | `install` | `install::tests::project_targets` |  | open |
-| internal/cli | TestQueryGroupCellLabels | ported | `henia-cli` | `henia_cli::tests::query_group_cell_labels` |  | open |
-| internal/cli | TestQueryGroupOutput | ported | `henia-cli` | `henia_cli::tests::query_group_output` |  | open |
+| internal/cli | TestGlobalInstallConfig | ported | `install` | `install::tests::cli::global_install_config` |  | done |
+| internal/cli | TestGlobalInstallIntoAnotherTargetKeepsTheFirst | ported | `install` | `install::tests::cli::global_install_into_another_target_keeps_the_first` | the kept-skill assertion needs `build::build` to render global-tier skills for `Install(Global)`; it skips `Tier::Global` packages (HRS-016 blocked) | open |
+| internal/cli | TestGlobalInstallKeepsHarnessStrictnessToItsOwner | ported | `install` | `install::tests::cli::global_install_keeps_harness_strictness_to_its_owner` |  | done |
+| internal/cli | TestGlobalInstallLayersUserConfigOverTheConfiguringPackage | ported | `install` | `install::tests::cli::global_install_layers_user_config_over_the_configuring_package` |  | done |
+| internal/cli | TestHelpDescribesCompilerBoundary | ported | `henia-cli` | `tests/read.rs::help_describes_compiler_boundary` |  | done |
+| internal/cli | TestInstallTargets | ported | `install` | `install::tests::cli::install_targets` |  | done |
+| internal/cli | TestLintDefaultsToPackageContents | ported | `henia-cli` | `tests/read.rs::lint_defaults_to_package_contents` |  | done |
+| internal/cli | TestLintJSONAndExitStatus | ported | `henia-cli` | `tests/read.rs::lint_json_and_exit_status` | AD-12: findings exit 1, errors exit 2 | done |
+| internal/cli | TestLintLoadsDependencyModules | ported | `henia-cli` | `tests/read.rs::lint_loads_dependency_modules` |  | done |
+| internal/cli | TestLintReportsSlotsResolutionLeavesUnprovided | ported | `henia-cli` | `tests/read.rs::lint_reports_slots_resolution_leaves_unprovided` |  | done |
+| internal/cli | TestLintRulesFromConfig | ported | `henia-cli` | `tests/read.rs::lint_rules_from_config` |  | done |
+| internal/cli | TestLintSemanticConfigAndJSON | ported | `henia-cli` | `tests/read.rs::lint_semantic_config_and_json` |  | done |
+| internal/cli | TestLintSimilarityConfigAndJSON | ported | `henia-cli` | `tests/read.rs::lint_similarity_config_and_json` |  | done |
+| internal/cli | TestProjectInstall | ported | `install` | `install::tests::cli::project_install` |  | done |
+| internal/cli | TestProjectInstallConfig | ported | `install` | `install::tests::cli::project_install_config` |  | done |
+| internal/cli | TestProjectInstallDefaultConfig | ported | `install` | `install::tests::cli::project_install_default_config` | AD-9: defaults are recorded `Seeded`, so `--force` keeps the seeded and user values instead of refilling them | done |
+| internal/cli | TestProjectInstallHeadNotStale | ported | `install` | `install::tests::cli::project_install_head_not_stale` |  | done |
+| internal/cli | TestProjectInstallNeedsProject | ported | `henia-cli` | `tests/cli.rs::project_install_needs_project` | HRS-016: the error comes from locating henia.toml through `Host::find_config` before any install input exists; the lib driver takes a resolved project (HRS-022) | open |
+| internal/cli | TestProjectSyncInstalls | ported | `install` | `install::tests::cli::project_sync_installs` |  | done |
+| internal/cli | TestProjectTargets | ported | `install` | `install::tests::cli::project_targets` |  | done |
+| internal/cli | TestQueryGroupCellLabels | ported | `henia-cli` | `tests/read.rs::query_group_cell_labels` |  | done |
+| internal/cli | TestQueryGroupOutput | ported | `henia-cli` | `tests/read.rs::query_group_output` |  | done |
 | internal/cli | TestQueryModelAcceptsRepoID | ported | `similarity` | `tests/similarity.rs::query_model_accepts_repo_id` | HRS-015: `similarity::model_dir` owns the `--model` and `SemanticSettings.model` selection | done |
-| internal/cli | TestQueryPathCollects | ported | `henia-cli` | `henia_cli::tests::query_path_collects` |  | open |
-| internal/cli | TestQueryPathMessages | ported | `henia-cli` | `henia_cli::tests::query_path_messages` |  | open |
-| internal/cli | TestQueryPathSkillGrouping | ported | `henia-cli` | `henia_cli::tests::query_path_skill_grouping` |  | open |
-| internal/cli | TestQuerySortKeepsRowsDifferingInSortVariable | ported | `henia-cli` | `henia_cli::tests::query_sort_keeps_rows_differing_in_sort_variable` |  | open |
-| internal/cli | TestQuerySortOrder | ported | `henia-cli` | `henia_cli::tests::query_sort_order` |  | open |
-| internal/cli | TestQuerySortReader | ported | `henia-cli` | `henia_cli::tests::query_sort_reader` |  | open |
-| internal/cli | TestStaleHead | ported | `install` | `install::tests::stale_head` |  | open |
+| internal/cli | TestQueryPathCollects | ported | `henia-cli` | `tests/read.rs::query_path_collects` |  | done |
+| internal/cli | TestQueryPathMessages | ported | `henia-cli` | `tests/read.rs::query_path_messages` |  | done |
+| internal/cli | TestQueryPathSkillGrouping | ported | `henia-cli` | `tests/read.rs::query_path_skill_grouping` |  | done |
+| internal/cli | TestQuerySortKeepsRowsDifferingInSortVariable | ported | `henia-cli` | `tests/read.rs::query_sort_keeps_rows_differing_in_sort_variable` |  | done |
+| internal/cli | TestQuerySortOrder | ported | `henia-cli` | `tests/read.rs::query_sort_order` |  | done |
+| internal/cli | TestQuerySortReader | ported | `henia-cli` | `tests/read.rs::query_sort_reader` |  | done |
+| internal/cli | TestStaleHead | ported | `install` | `install::tests::cli::stale_head` |  | done |
 
 ## internal/components
 
@@ -271,7 +271,7 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/lint | TestConfigRenderFailureIsInvalid | ported | `lint` | `lint::tests::config_render_failure_is_invalid` |  | done |
 | internal/lint | TestConfigRulesCanBeDisabled | ported | `lint` | `lint::tests::config_rules_can_be_disabled` |  | done |
 | internal/lint | TestConfigSchemaAndUnusedInputsArePerHarness | ported | `lint` | `lint::tests::config_schema_and_unused_inputs_are_per_harness` |  | done |
-| internal/lint | TestConfigurationAndFailures | ported | `lint` | `lint::tests::configuration_and_failures` | the missing-path case belongs to henia-cli (HRS-021), whose path arguments name documents | done |
+| internal/lint | TestConfigurationAndFailures | ported | `lint` | `lint::tests::configuration_and_failures` | the missing-path case is `tests/read.rs::configuration_and_failures` (henia-cli, HRS-021), whose path arguments name documents | done |
 | internal/lint | TestConfiguredProvidersAreLinted | ported | `lint` | `lint::tests::configured_providers_are_linted` |  | done |
 | internal/lint | TestDependencyAndBuiltinReferencesResolve | ported | `lint` | `lint::tests::dependency_and_builtin_references_resolve` |  | done |
 | internal/lint | TestDependencyProvidersCountForDeclaredSlots | ported | `lint` | `lint::tests::dependency_providers_count_for_declared_slots` |  | done |
@@ -322,7 +322,7 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/lint | TestTableRulesThroughNegation | ported | `lint` | `lint::tests::table_rules_through_negation` |  | done |
 | internal/lint | TestUnusedSlotIsCheckedPerHarness | ported | `lint` | `lint::tests::unused_slot_is_checked_per_harness` |  | done |
 | internal/lint | TestVendorRootYieldsNothing | ported | `host` | `host::tests::vendor_root_yields_nothing` | path collection is `host::System::walk` plus the CLI's path arguments (AD-14), not lint over a `Library` | open |
-| internal/lint | TestWalkLintsArtifactsAndSkillResources | ported | `lint` | `lint::tests::walk_lints_artifacts_and_skill_resources` | the library-membership half; the explicit-document half belongs to henia-cli (HRS-021), whose path arguments name documents | done |
+| internal/lint | TestWalkLintsArtifactsAndSkillResources | ported | `lint` | `lint::tests::walk_lints_artifacts_and_skill_resources` | the library-membership half; the explicit-document half is `tests/read.rs::walk_lints_artifacts_and_skill_resources` (henia-cli, HRS-021), whose path arguments name documents | done |
 
 ## internal/markup
 
@@ -568,8 +568,8 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/transform | TestMarkupPipeline | ported | `build` | `build::tests::transform::markup_pipeline` |  | done |
 | internal/transform | TestNestedFrontmatterTemplates | ported | `build` | `build::tests::transform::nested_frontmatter_templates` |  | done |
 | internal/transform | TestReferencesAfterCodeBlocks | ported | `build` | `build::tests::transform::references_after_code_blocks` |  | done |
-| internal/transform | TestRenderDocument | ported | `build` | `build::tests::transform::render_document` | the markdown case renders through the hybrid head; the full-body head case ports with `runtime::show` (HRS-021) | done |
-| internal/transform | TestRenderLinks | ported | `build` | `build::tests::transform::render_links` | the library-link cases render through the hybrid head; the full-body library-link case ports with `runtime::show` (HRS-021) | done |
+| internal/transform | TestRenderDocument | ported | `build` | `build::tests::transform::render_document` | the markdown case renders through the hybrid head; the full-body head case is `tests/read.rs::show_renders_for_the_caller` (HRS-021) | done |
+| internal/transform | TestRenderLinks | ported | `build` | `build::tests::transform::render_links` | the library-link cases render through the hybrid head; the full-body library-link case is `tests/read.rs::show_renders_for_the_caller` (HRS-021) | done |
 | internal/transform | TestTransformArtifact | ported | `build` | `build::tests::transform::transform_artifact` |  | done |
 | internal/transform | TestTransformKeyThenValueMapping | ported | `build` | `build::tests::transform::transform_key_then_value_mapping` |  | done |
 | internal/transform | TestTransformListingsByteIdentical | ported | `build` | `build::tests::transform::transform_listings_byte_identical` |  | done |
@@ -588,17 +588,17 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 
 | Package | Go test | Disposition | Rust module | Rust test | Reason | Status |
 |---|---|---|---|---|---|---|
-| internal/units | TestArrayEntries | ported | `install` | `install::tests::array_entries` |  | open |
-| internal/units | TestDefaultsCreateMissingFile | ported | `install` | `install::tests::defaults_create_missing_file` |  | open |
-| internal/units | TestDefaultsFillOnlyMissingLeaves | ported | `install` | `install::tests::defaults_fill_only_missing_leaves` | Install mapping: defaults become `CreateOnly` leaves | open |
-| internal/units | TestDroppedUnitsAreRemoved | ported | `install` | `install::tests::dropped_units_are_removed` |  | open |
-| internal/units | TestForceOverwritesDefaults | ported | `install` | `install::tests::force_keeps_seeded_defaults` | Install mapping: defaults are recorded `Seeded`; `--force` no longer refills them | open |
-| internal/units | TestOwnedConfigWinsOverDefaults | ported | `install` | `install::tests::owned_config_wins_over_defaults` |  | open |
-| internal/units | TestOwnedKeyEditedConflicts | ported | `install` | `install::tests::owned_key_edited_conflicts` |  | open |
-| internal/units | TestPreexistingKeyConflictsUnlessEqual | ported | `install` | `install::tests::preexisting_key_conflicts_unless_equal` |  | open |
-| internal/units | TestTomlCommentsBlockUnlessForced | ported | `install` | `install::tests::toml_comments_kept_in_place` | Install mapping: a TOML comment is no longer a conflict | open |
-| internal/units | TestUnchangedFileIsNotRewritten | ported | `install` | `install::tests::unchanged_file_is_not_rewritten` |  | open |
-| internal/units | TestUnitMovedToDefaultsIsReleased | ported | `install` | `install::tests::unit_moved_to_defaults_is_released` |  | open |
-| internal/units | TestUnownedKeysSurvive | ported | `install` | `install::tests::unowned_keys_survive` |  | open |
-| internal/units | TestValidateWarnsOnMergedResult | ported | `install` | `install::tests::validate_warns_on_merged_result` |  | open |
-| internal/units | TestYamlMerge | ported | `install` | `install::tests::yaml_merge` | Install mapping: YAML comments kept (HRS-033) | open |
+| internal/units | TestArrayEntries | ported | `install` | `install::tests::units::array_entries` |  | done |
+| internal/units | TestDefaultsCreateMissingFile | ported | `install` | `install::tests::units::defaults_create_missing_file` |  | done |
+| internal/units | TestDefaultsFillOnlyMissingLeaves | ported | `install` | `install::tests::units::defaults_fill_only_missing_leaves` | Install mapping: defaults become `CreateOnly` leaves | done |
+| internal/units | TestDroppedUnitsAreRemoved | ported | `install` | `install::tests::units::dropped_units_are_removed` | AD-9: a user-edited unit henia no longer declares is meros `Released` and keeps its value, not a conflict | done |
+| internal/units | TestForceOverwritesDefaults | ported | `install` | `install::tests::units::force_keeps_seeded_defaults` | Install mapping: defaults are recorded `Seeded`; `--force` no longer refills them | done |
+| internal/units | TestOwnedConfigWinsOverDefaults | ported | `install` | `install::tests::units::owned_config_wins_over_defaults` |  | done |
+| internal/units | TestOwnedKeyEditedConflicts | ported | `install` | `install::tests::units::owned_key_edited_conflicts` |  | done |
+| internal/units | TestPreexistingKeyConflictsUnlessEqual | ported | `install` | `install::tests::units::preexisting_key_conflicts_unless_equal` |  | done |
+| internal/units | TestTomlCommentsBlockUnlessForced | ported | `install` | `install::tests::units::toml_comments_kept_in_place` | Install mapping: a TOML comment is no longer a conflict | done |
+| internal/units | TestUnchangedFileIsNotRewritten | ported | `install` | `install::tests::units::unchanged_file_is_not_rewritten` | AD-9: the pre-existing file holds the claude profile's `$schema` unit, which the Go unit test had no profile for | done |
+| internal/units | TestUnitMovedToDefaultsIsReleased | ported | `install` | `install::tests::units::unit_moved_to_defaults_is_released` | AD-9: the record keeps a `Seeded` entry for the moved unit, so only the kept value and the missing conflict are asserted | done |
+| internal/units | TestUnownedKeysSurvive | ported | `install` | `install::tests::units::unowned_keys_survive` |  | done |
+| internal/units | TestValidateWarnsOnMergedResult | ported | `install` | `install::tests::units::validate_warns_on_merged_result` |  | done |
+| internal/units | TestYamlMerge | ported | `install` | `install::tests::units::yaml_merge` | Install mapping: YAML comments kept (HRS-033) | done |

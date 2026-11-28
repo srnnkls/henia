@@ -12,7 +12,7 @@ use satz::{Origin, Position};
 use super::Raised;
 use super::corpus::{RefNode, References, Staged, anchors, applications};
 use crate::artifact::{Artifact, Source};
-use crate::build::{self, BuildError, OutputContent, Plan};
+use crate::build::{self, BuildError, OutputContent, Plan, RenderContext};
 use crate::component::{self, Declaration, DocId, Expansion, Includes as _, Unit};
 use crate::config::{Config, Environment, Layer, merge};
 use crate::library::{Library, Tier};
@@ -78,7 +78,14 @@ pub(super) fn views(
         };
         let full = build::harness_config(name, &unheaded(table), config, layers)
             .unwrap_or_else(|_| harness.clone());
-        match build::plan(library, config, layers, declarations, &harness) {
+        match build::plan(
+            library,
+            config,
+            layers,
+            declarations,
+            &harness,
+            &RenderContext::Build,
+        ) {
             Ok(plan) => {
                 let view = View {
                     library,

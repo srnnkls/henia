@@ -8,8 +8,8 @@ use satz::markdown::{Document, Frontmatter};
 use serde_json::Value;
 
 use super::{
-    ArtifactId, BuildError, DocumentOutcome, HarnessBuild, OutputContent, OutputFile, OutputOrigin,
-    RenderContext, Warning,
+    ArtifactId, BuildError, DocumentOutcome, HarnessBuild, InstallScope, OutputContent, OutputFile,
+    OutputOrigin, RenderContext, Warning,
 };
 use crate::artifact::{self, Artifact, Source, SupportOrigin};
 use crate::component::{self, DeclOrigin, Declaration, DocId, Expansion, Targets, Unit};
@@ -36,7 +36,7 @@ pub(super) fn build(
     harnesses
         .iter()
         .map(|harness| {
-            let plan = plan(library, config, layers, declarations, harness)?;
+            let plan = plan(library, config, layers, declarations, harness, context)?;
             Build::new(library, config, harness, context).run(plan)
         })
         .collect()
@@ -77,13 +77,7 @@ pub(crate) fn targets(
     library: &Library,
     config: &Config,
 ) -> BTreeMap<HarnessName, BTreeMap<VarName, String>> {
-    let presets = crate::config::merge(
-        &[Layer::defaults()],
-        &Environment::default(),
-        &Extensions::embedded(),
-    )
-    .map(|defaults| defaults.harnesses().tables().clone())
-    .unwrap_or_default();
+    let presets = defaults().harnesses().tables().clone();
     let dependencies = library
         .packages()
         .iter()
@@ -106,6 +100,16 @@ pub(crate) fn targets(
         }
     }
     targets
+}
+
+/// The config of the embedded defaults alone.
+pub(crate) fn defaults() -> Config {
+    crate::config::merge(
+        &[Layer::defaults()],
+        &Environment::default(),
+        &Extensions::embedded(),
+    )
+    .unwrap_or_else(|_| unreachable!("the embedded defaults merge"))
 }
 
 /// What one harness expands and renders, for build and lint alike.
@@ -136,7 +140,8 @@ pub(crate) struct Pending<'a> {
     pub(crate) files: &'a [(RelPath, Source)],
 }
 
-/// The plan of `harness` over the built packages of `library`.
+/// The plan of `harness` over the packages of `library` that `context`
+/// renders.
 ///
 /// # Errors
 ///
@@ -148,21 +153,15 @@ pub(crate) fn plan<'a>(
     layers: &ProfileLayers,
     declarations: &[Declaration],
     harness: &HarnessConfig,
+    context: &RenderContext,
 ) -> Result<Plan<'a>, BuildError> {
-    let packages = Packages::new(library, declarations, layers);
-    let projected: BTreeSet<SkillId> = built_skills(library)
+    let packages = Packages::new(library, declarations, layers, context);
+    let projected: BTreeSet<SkillId> = built_skills(library, context)
         .filter(|skill| harness.projects_skill(skill.id().name()))
         .map(|skill| skill.id().clone())
         .collect();
-    let served = built_skills(library)
-        .filter(|skill| {
-            let manual = skill
-                .frontmatter()
-                .get("henia")
-                .and_then(|henia| henia.get("auto_invoke"))
-                == Some(&Value::Bool(false));
-            !projected.contains(skill.id()) || manual
-        })
+    let served = built_skills(library, context)
+        .filter(|skill| !projected.contains(skill.id()) || manual(skill))
         .map(|skill| skill.id().name().to_string())
         .collect();
     let mut planner = Planner {
@@ -189,18 +188,46 @@ pub(crate) fn plan<'a>(
     Ok(planner.plan)
 }
 
-/// The skills of the packages a build renders: every one but the global
-/// packages'.
-fn built_skills(library: &Library) -> impl Iterator<Item = &LibrarySkill> {
+/// Whether only the user invokes `skill`: its `henia.auto_invoke` is false.
+pub(crate) fn manual(skill: &LibrarySkill) -> bool {
+    skill
+        .frontmatter()
+        .get("henia")
+        .and_then(|henia| henia.get("auto_invoke"))
+        == Some(&Value::Bool(false))
+}
+
+/// The skills of the packages `context` renders.
+fn built_skills<'a>(
+    library: &'a Library,
+    context: &RenderContext,
+) -> impl Iterator<Item = &'a LibrarySkill> {
     library
         .ordered()
-        .filter(|(package, _, _)| package.tier() != Tier::Global)
+        .filter(|(package, _, _)| renders(context, package.tier()))
         .map(|(_, _, skill)| skill)
+}
+
+/// Whether `context` renders the packages of `tier`: a global install the
+/// global packages only, every other render all but them.
+fn renders(context: &RenderContext, tier: Tier) -> bool {
+    let global = matches!(context, RenderContext::Install(InstallScope::Global));
+    (tier == Tier::Global) == global
+}
+
+/// Whether a package of `tier` renders `context` with its own config's
+/// harness table: a global package in a global install, a dependency
+/// otherwise.
+fn owns_harness(context: &RenderContext, tier: Tier) -> bool {
+    match context {
+        RenderContext::Install(InstallScope::Global) => tier == Tier::Global,
+        _ => tier == Tier::Dependency,
+    }
 }
 
 /// The names each package's skills know: their frontmatter keys and
 /// `henia.variables`.
-fn known(library: &Library) -> BTreeMap<PackageName, BTreeSet<VarName>> {
+pub(crate) fn known(library: &Library) -> BTreeMap<PackageName, BTreeSet<VarName>> {
     let mut known: BTreeMap<PackageName, BTreeSet<VarName>> = BTreeMap::new();
     for (package, _, skill) in library.ordered() {
         let frontmatter = skill.frontmatter();
@@ -221,15 +248,21 @@ fn known(library: &Library) -> BTreeMap<PackageName, BTreeSet<VarName>> {
 }
 
 /// What each built package renders with: its components and, for a
-/// dependency that configures it, its own config.
+/// package that owns its harness, its own config.
 struct Packages<'a> {
     library: &'a Library,
     declarations: BTreeMap<PackageName, Vec<Declaration>>,
     layers: &'a ProfileLayers,
+    context: &'a RenderContext,
 }
 
 impl<'a> Packages<'a> {
-    fn new(library: &'a Library, project: &[Declaration], layers: &'a ProfileLayers) -> Self {
+    fn new(
+        library: &'a Library,
+        project: &[Declaration],
+        layers: &'a ProfileLayers,
+        context: &'a RenderContext,
+    ) -> Self {
         let declarations = library
             .packages()
             .iter()
@@ -239,6 +272,7 @@ impl<'a> Packages<'a> {
             library,
             declarations,
             layers,
+            context,
         }
     }
 
@@ -260,7 +294,9 @@ impl<'a> Packages<'a> {
         let own = self
             .package(name)
             .and_then(|package| match package.settings() {
-                PackageSettings::Configured(config) if package.tier() == Tier::Dependency => {
+                PackageSettings::Configured(config)
+                    if owns_harness(self.context, package.tier()) =>
+                {
                     Some(config.build())
                 }
                 _ => None,
@@ -276,7 +312,7 @@ impl<'a> Packages<'a> {
 
 /// The components a package's documents expand with: the project's, or a
 /// dependency's own over the built-ins.
-fn components(package: &Package, project: &[Declaration]) -> Vec<Declaration> {
+pub(crate) fn components(package: &Package, project: &[Declaration]) -> Vec<Declaration> {
     if package.tier() == Tier::Project {
         return project.to_vec();
     }
@@ -308,14 +344,20 @@ impl Planner<'_, '_> {
     fn skills(&mut self) -> Result<(), BuildError> {
         let library = self.library;
         for (package, _, skill) in library.ordered() {
-            if package.tier() == Tier::Global {
+            if !renders(self.packages.context, package.tier()) {
                 continue;
             }
             let harness = self.package_harness(package.name())?;
             let doc = DocId::Skill(skill.id().clone());
             let raw: serde_json::Map<String, Value> =
                 skill.frontmatter().clone().into_iter().collect();
-            let scope = self.scope(&harness, package.name(), &raw);
+            let scope = scope(
+                &self.known,
+                &self.plan.targets,
+                &harness,
+                package.name(),
+                &raw,
+            );
             for source in skill.files() {
                 let Some(rel) = skill
                     .relative(source)
@@ -379,7 +421,7 @@ impl Planner<'_, '_> {
                 let Some(package) = self
                     .packages
                     .package(&entry.package)
-                    .filter(|package| package.tier() != Tier::Global)
+                    .filter(|package| renders(self.packages.context, package.tier()))
                 else {
                     continue;
                 };
@@ -411,7 +453,13 @@ impl Planner<'_, '_> {
                 };
                 let harness = self.package_harness(package.name())?;
                 let raw = profile::json_frontmatter(frontmatter);
-                let scope = self.scope(&harness, package.name(), &raw);
+                let scope = scope(
+                    &self.known,
+                    &self.plan.targets,
+                    &harness,
+                    package.name(),
+                    &raw,
+                );
                 self.unit(
                     doc.clone(),
                     package,
@@ -451,28 +499,6 @@ impl Planner<'_, '_> {
             variables: harness.variables().clone(),
         });
         self.plan.sources.push((package.tier(), source));
-    }
-
-    /// The scope of a document of `package` with frontmatter `raw`: every
-    /// name its package knows and every variable of the target, then its
-    /// own and its harness's values, so another package's variables stay
-    /// blank in it.
-    fn scope(
-        &self,
-        harness: &HarnessConfig,
-        package: &PackageName,
-        raw: &serde_json::Map<String, Value>,
-    ) -> Scope {
-        let targets = &self.plan.targets;
-        let target = targets.harnesses.get(&targets.target).into_iter().flatten();
-        self.known
-            .get(package)
-            .into_iter()
-            .flatten()
-            .chain(target.map(|(name, _)| name))
-            .map(|name| (name.clone(), Binding::Absent))
-            .chain(harness.scope(raw))
-            .collect()
     }
 
     /// Records that the document `id`, read from `file`, failed with
@@ -551,7 +577,7 @@ impl<'a> Build<'a> {
             .collect();
         self.render(pending, expansions, &served)?;
         let failed: BTreeSet<_> = self.failures.iter().map(|(id, _)| id.clone()).collect();
-        let built: Vec<_> = built_skills(self.library)
+        let built: Vec<_> = built_skills(self.library, self.context)
             .filter(|skill| {
                 projected.contains(skill.id())
                     && !self.harness.hybrid_skill(skill.id().name())
@@ -756,7 +782,7 @@ impl<'a> Build<'a> {
             return Ok(());
         }
         let mut entries = Vec::new();
-        for skill in built_skills(self.library) {
+        for skill in built_skills(self.library, self.context) {
             let name = skill.id().name().to_string();
             if projected.contains(skill.id()) {
                 if name == "henia" {
@@ -787,8 +813,29 @@ impl<'a> Build<'a> {
     }
 }
 
+/// The scope of a document of `package` with frontmatter `raw`: every name
+/// its package knows and every variable of the target, then its own and its
+/// harness's values, so another package's variables stay blank in it.
+pub(crate) fn scope(
+    known: &BTreeMap<PackageName, BTreeSet<VarName>>,
+    targets: &Targets,
+    harness: &HarnessConfig,
+    package: &PackageName,
+    raw: &serde_json::Map<String, Value>,
+) -> Scope {
+    let target = targets.harnesses.get(&targets.target).into_iter().flatten();
+    known
+        .get(package)
+        .into_iter()
+        .flatten()
+        .chain(target.map(|(name, _)| name))
+        .map(|name| (name.clone(), Binding::Absent))
+        .chain(harness.scope(raw))
+        .collect()
+}
+
 /// The body of the Markdown file `source`, its frontmatter left out.
-fn body(source: &Source) -> Document {
+pub(crate) fn body(source: &Source) -> Document {
     let file = source.path().to_string_lossy();
     let text = source.text();
     let head = Frontmatter::parse(&file, text)

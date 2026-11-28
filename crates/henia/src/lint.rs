@@ -407,13 +407,14 @@ impl SemanticModel {
     }
 }
 
-/// What a lint run reads besides its inputs: the day, the model and the
-/// harness profiles.
+/// What a lint run reads besides its inputs: the day, the model, the
+/// harness profiles and the documents named to lint.
 #[derive(Debug, Clone)]
 pub struct LintEnv {
     today: SystemTime,
     model: Option<SemanticModel>,
     profiles: ProfileLayers,
+    documents: Vec<Source>,
 }
 
 impl LintEnv {
@@ -425,7 +426,17 @@ impl LintEnv {
             today,
             model,
             profiles,
+            documents: Vec::new(),
         }
+    }
+
+    /// Linting only `documents`: the library members among them as
+    /// members, the others as documents no package owns. Without any,
+    /// lint reads every library member.
+    #[must_use]
+    pub fn with_documents(mut self, documents: Vec<Source>) -> Self {
+        self.documents = documents;
+        self
     }
 }
 
@@ -639,9 +650,10 @@ pub fn lint(
         .find(|text| matches!(text.origin, LayerOrigin::Project(_)))
         .and_then(LayerSource::path)
         .map_or_else(|| PathBuf::from("henia.toml"), Path::to_owned);
+    let (docs, known) = corpus::Base::named(library, &env.documents);
     let base = corpus::Base {
-        docs: corpus::Base::documents(library),
-        known: corpus::Base::known(library),
+        docs,
+        known,
         slots: corpus::SlotFacts::new(library, config, &project_config),
         builtin: configs::builtins(&tables, &env.profiles),
         declarations,
@@ -813,6 +825,19 @@ pub fn test(rules: &RuleSet) -> Result<Vec<ExampleFailure>, LintError> {
         }
     }
     Ok(failures)
+}
+
+/// How many checks [`test`] runs: each example, and each rule without a
+/// stage.
+#[must_use]
+pub fn checks(rules: &RuleSet) -> usize {
+    let undeclared = rules
+        .plan()
+        .rules()
+        .iter()
+        .filter(|meta| rules.stage(&meta.id) == StageDecl::Undeclared)
+        .count();
+    undeclared + rules.plan().examples().len()
 }
 
 /// The source-stage corpus of an example: a project holding the one skill

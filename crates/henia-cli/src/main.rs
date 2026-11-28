@@ -9,6 +9,7 @@ mod failure;
 mod fmt;
 mod install;
 mod lint;
+mod load;
 mod packages;
 mod query;
 mod runtime;

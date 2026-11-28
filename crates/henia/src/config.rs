@@ -216,7 +216,6 @@ pub struct Config {
     build: BuildSettings,
     lint: LintSettings,
     slots: BTreeMap<SlotName, SlotSettings>,
-    #[expect(dead_code, reason = "read in HRS-016")]
     install: BTreeMap<HarnessName, InstallTarget>,
     #[cfg_attr(not(test), expect(dead_code, reason = "read in HRS-016"))]
     catalog_skill: CatalogSkill,
@@ -257,6 +256,11 @@ impl Config {
     #[must_use]
     pub fn slots(&self) -> &BTreeMap<SlotName, SlotSettings> {
         &self.slots
+    }
+
+    /// `[install]`.
+    pub(crate) fn install(&self) -> &BTreeMap<HarnessName, InstallTarget> {
+        &self.install
     }
 }
 
@@ -410,6 +414,13 @@ pub enum Clean {
 /// An `[install.<harness>] path`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallPath(PathBuf);
+
+impl InstallPath {
+    /// The path as written.
+    pub(crate) fn as_path(&self) -> &Path {
+        &self.0
+    }
+}
 
 /// `[install.<harness>]`.
 #[derive(Debug, Clone, PartialEq, Eq)]

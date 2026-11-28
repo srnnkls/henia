@@ -118,7 +118,8 @@ impl CorpusTree {
     }
 
     /// The environment queries over the corpus run in, counting from `now`:
-    /// every skill id targets its skill node.
+    /// every skill id targets its skill node, and outside a library every
+    /// other key the skill is known by too.
     #[must_use]
     pub fn environment(&self, now: SystemTime) -> Environment {
         let mut environment = Environment::new(now);
@@ -128,6 +129,11 @@ impl CorpusTree {
                     .targets
                     .entry(id.clone())
                     .or_insert_with(|| skill.id());
+            }
+        }
+        if self.keys == Keys::Bare {
+            for (key, node) in &self.skills {
+                environment.targets.entry(key.clone()).or_insert(*node);
             }
         }
         environment

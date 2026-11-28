@@ -57,8 +57,17 @@ fn settings(user: PreloadToml) -> Settings {
 
 /// henia-go's `unsandboxed` runner with `Timeout, Output = 200ms, 10`.
 fn limited() -> Settings {
+    unsandboxed("200ms")
+}
+
+/// The `limited` output budget with a timeout no loaded machine reaches.
+fn budgeted() -> Settings {
+    unsandboxed("10s")
+}
+
+fn unsandboxed(timeout: &str) -> Settings {
     settings(PreloadToml {
-        timeout: Some("200ms".into()),
+        timeout: Some(timeout.into()),
         output: Some(10),
         unsandboxed: Some("run".into()),
         ..PreloadToml::default()
@@ -79,30 +88,30 @@ fn text(result: &RunResult) -> String {
 #[test]
 fn run_limits() {
     let scratch = Scratch::new("limits");
-    let settings = limited();
 
     let start = Instant::now();
-    let timed_out = ran("echo started; sleep 5", &scratch.0, &settings, None);
+    let timed_out = ran(
+        "echo started; sleep 10",
+        &scratch.0,
+        &unsandboxed("1s"),
+        None,
+    );
     let elapsed = start.elapsed();
     assert_eq!(text(&timed_out), "started\n", "timeout output");
     assert_eq!(
         timed_out.notes,
-        [RunNote::TimedOut(Duration::from_millis(200))],
+        [RunNote::TimedOut(Duration::from_secs(1))],
         "timeout notes"
     );
-    assert!(elapsed < Duration::from_secs(3), "timeout took {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(5), "timeout took {elapsed:?}");
 
-    let cut = ran("printf 0123456789abcdef", &scratch.0, &settings, None);
+    let budget = budgeted();
+    let cut = ran("printf 0123456789abcdef", &scratch.0, &budget, None);
     assert_eq!(text(&cut), "0123456789", "budget output");
     let ten = NonZeroUsize::new(10).expect("10 is not zero");
     assert_eq!(cut.notes, [RunNote::Truncated(ten)], "budget notes");
 
-    let failed = ran(
-        "echo out; echo err >&2; exit 4",
-        &scratch.0,
-        &settings,
-        None,
-    );
+    let failed = ran("echo out; echo err >&2; exit 4", &scratch.0, &budget, None);
     assert_eq!(text(&failed), "out\nerr\n", "failure output");
     let four = NonZeroI32::new(4).expect("4 is not zero");
     assert_eq!(failed.notes, [RunNote::Exit(four)], "failure notes");

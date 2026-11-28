@@ -139,7 +139,6 @@ pub enum PackageSettings {
 pub struct PackageConfig {
     path: PathBuf,
     build: Config,
-    #[expect(dead_code, reason = "read in HRS-016")]
     harnesses: BTreeMap<HarnessName, profile::wire::HarnessTable>,
     slots: BTreeMap<SlotName, SlotSettings>,
     components: Vec<Declaration>,
@@ -171,6 +170,11 @@ impl PackageConfig {
 
     pub(crate) fn slots(&self) -> &BTreeMap<SlotName, SlotSettings> {
         &self.slots
+    }
+
+    /// The `[harness.X]` tables of the package's own henia.toml, as written.
+    pub(crate) fn harnesses(&self) -> &BTreeMap<HarnessName, profile::wire::HarnessTable> {
+        &self.harnesses
     }
 
     /// The config the package's own skills build with.
@@ -1028,7 +1032,7 @@ pub fn entries(library: &Library) -> Vec<wire::Entry> {
 /// The heading sections of a Markdown file's body, as byte offsets into the
 /// body: each runs from its heading's line to the next heading of its level
 /// or above.
-fn sections(file: &Path, text: &str) -> Vec<wire::Section> {
+pub(crate) fn sections(file: &Path, text: &str) -> Vec<wire::Section> {
     let tree = MARKDOWN.parse(&file.to_string_lossy(), text);
     let end = u32::try_from(tree.root().node().body.len()).unwrap_or(u32::MAX);
     let mut sections: Vec<wire::Section> = tree
@@ -1221,6 +1225,21 @@ pub fn package_file(library: &Library, id: &SkillId, path: &RelPath) -> Option<P
         .package_source(path)?;
     let root = skill.dir.parent()?.parent()?;
     Some(root.join(source.as_path()))
+}
+
+/// The artifact kind a document's file name or directory names: a main
+/// file such as `SKILL.md`, or a file of a `commands` or `agents` directory.
+#[must_use]
+pub fn artifact_kind(path: &Path) -> Option<ArtifactKind> {
+    let name = path.file_name()?.to_str()?;
+    let dir = path.parent()?.file_name()?.to_str()?;
+    [
+        ArtifactKind::Skills,
+        ArtifactKind::Commands,
+        ArtifactKind::Agents,
+    ]
+    .into_iter()
+    .find(|kind| artifact::main_file_name(*kind) == Some(name) || dir == kind.to_string())
 }
 
 /// The store key of the project at `real`, its symlink-free absolute path:

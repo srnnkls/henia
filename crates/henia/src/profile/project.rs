@@ -117,6 +117,15 @@ type Warnings = Vec<String>;
 /// its profile reads none of.
 pub(crate) type RenderedConfig = (Vec<(RelPath, OutputFile)>, Warnings, Vec<String>);
 
+/// How much of a skill body renders and how its links read.
+#[derive(Debug, Clone, Copy)]
+struct BodyView {
+    /// The head alone, its in-page links as library addresses.
+    head: bool,
+    /// Every relative link as its library address.
+    library_links: bool,
+}
+
 /// An artifact's kind, name and identity.
 struct Identity {
     kind: ArtifactKind,
@@ -128,6 +137,27 @@ impl HarnessConfig {
     /// The harness.
     pub(crate) fn name(&self) -> &HarnessName {
         &self.name
+    }
+
+    /// Whether problems warn or fail.
+    pub(crate) fn strictness(&self) -> Strictness {
+        self.strictness
+    }
+
+    /// The profile's config files; none for an unprofiled harness.
+    pub(crate) fn config_layout(&self) -> Option<&BTreeMap<FileId, super::ConfigFile>> {
+        match &self.profiling {
+            Profiling::Profiled { profile, .. } => Some(&profile.config_files),
+            Profiling::Unprofiled => None,
+        }
+    }
+
+    /// `[harness.X.default_config]` by config file name.
+    pub(crate) fn default_config(&self) -> Option<&BTreeMap<crate::name::FileName, Value>> {
+        match &self.profiling {
+            Profiling::Profiled { default_config, .. } => Some(&default_config.0),
+            Profiling::Unprofiled => None,
+        }
     }
 
     /// Its variables.
@@ -331,7 +361,14 @@ impl HarnessConfig {
         };
         let (mut frontmatter, sidecars, warnings) =
             self.frontmatter(&identity, &raw).map_err(fail)?;
-        let (rendered, references) = self.body(&identity, body, served, library).map_err(fail)?;
+        let hybrid = self.hybrid(&identity);
+        let view = BodyView {
+            head: hybrid,
+            library_links: hybrid,
+        };
+        let (rendered, references) = self
+            .body(&identity, body, served, library, view)
+            .map_err(fail)?;
         let rendered = self.preloaded(&identity, rendered, &mut frontmatter);
         let (text, spans) = unmarked(&rendered);
         let (document, shift) = document(&frontmatter, &text).map_err(fail)?;
@@ -464,6 +501,7 @@ impl HarnessConfig {
         body: &Document,
         served: &BTreeSet<String>,
         library: &Library,
+        view: BodyView,
     ) -> Result<(String, Vec<Reference>), String> {
         let skill = identity.kind == ArtifactKind::Skills;
         let mut text = crate::slots::expand(&body.to_string());
@@ -472,10 +510,10 @@ impl HarnessConfig {
         }
         let mut document = Document::parse(&body.file, &text).value;
         let head = document.unwrap_directive("head");
-        let hybrid = self.hybrid(identity);
-        let mut text = if hybrid { head } else { document }.to_string();
+        let mut text = if view.head { head } else { document }.to_string();
         if skill {
-            text = text::links(&text, served, hybrid.then_some(identity.name.as_str()));
+            let own = view.library_links.then_some(identity.name.as_str());
+            text = text::links(&text, served, own, view.head);
         }
         let own = skill.then_some(identity.name.as_str());
         let (text, references) = self.references(&text, own, served, library);
@@ -491,6 +529,36 @@ impl HarnessConfig {
             return Err(format!("render directives: {}", problems.join("; ")));
         }
         Ok((document.to_string(), references))
+    }
+
+    /// The body `henia show` prints of skill `id` from its expanded `body`: its
+    /// head alone when `head`, every relative link as its library address,
+    /// and references and links to a `served` skill as its `henia show`
+    /// command.
+    pub(crate) fn render_shown(
+        &self,
+        id: &crate::library::SkillId,
+        body: &Document,
+        served: &BTreeSet<String>,
+        library: &Library,
+        head: bool,
+    ) -> Result<String, BuildError> {
+        let identity = Identity {
+            kind: ArtifactKind::Skills,
+            name: id.name().to_string(),
+            id: ArtifactId::Skill(id.clone()),
+        };
+        let view = BodyView {
+            head,
+            library_links: true,
+        };
+        let (text, _) = self
+            .body(&identity, body, served, library, view)
+            .map_err(|message| BuildError::Document {
+                file: body.file.clone(),
+                message,
+            })?;
+        Ok(unmarked(&text).0)
     }
 
     /// `text` with its references rendered, without markers: the support

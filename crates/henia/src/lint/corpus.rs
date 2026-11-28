@@ -42,6 +42,9 @@ pub(super) enum DocKind {
     Agent,
     /// A dependency skill's `SKILL.md`, read for its names and sections.
     Dependency,
+    /// A document named to lint that no package owns, of the artifact kind
+    /// its path names.
+    Named(Option<ArtifactKind>),
 }
 
 /// A document's text at a later stage and how its body lines map back to
@@ -249,6 +252,34 @@ impl Base<'_> {
         docs
     }
 
+    /// The documents of `library` among `named`, and every other document
+    /// of `named` as one no package owns, with the files and directories
+    /// links may name; without any named, every document of `library`.
+    pub(super) fn named(library: &Library, named: &[Source]) -> (Vec<Doc>, BTreeSet<PathBuf>) {
+        let mut docs = Self::documents(library);
+        let mut known = Self::known(library);
+        if named.is_empty() {
+            return (docs, known);
+        }
+        let paths: BTreeSet<&Path> = named.iter().map(Source::path).collect();
+        docs.retain(|doc| doc.kind == DocKind::Dependency || paths.contains(doc.source.path()));
+        let members: BTreeSet<PathBuf> = docs
+            .iter()
+            .map(|doc| doc.source.path().to_owned())
+            .collect();
+        for source in named
+            .iter()
+            .filter(|source| !members.contains(source.path()))
+        {
+            known.extend(source.path().ancestors().map(Path::to_owned));
+            docs.push(Doc {
+                source: source.clone(),
+                kind: DocKind::Named(library::artifact_kind(source.path())),
+            });
+        }
+        (docs, known)
+    }
+
     /// Every file of the library and the directories holding them.
     pub(super) fn known(library: &Library) -> BTreeSet<PathBuf> {
         let mut known = BTreeSet::new();
@@ -295,7 +326,8 @@ impl Base<'_> {
                     }
                     DocKind::Command => library::Document::new(source, ArtifactKind::Commands),
                     DocKind::Agent => library::Document::new(source, ArtifactKind::Agents),
-                    DocKind::Resource => library::Document::plain(source),
+                    DocKind::Named(Some(kind)) => library::Document::new(source, kind),
+                    DocKind::Resource | DocKind::Named(None) => library::Document::plain(source),
                 };
                 let shared = matches!(doc.kind, DocKind::Skill | DocKind::Dependency)
                     && names.get(&dir_name(path)).is_some_and(|count| *count > 1);

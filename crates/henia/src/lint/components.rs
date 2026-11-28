@@ -41,7 +41,7 @@ pub(super) fn findings(
         .filter(|doc| match doc.kind {
             DocKind::Skill | DocKind::Command | DocKind::Agent => true,
             DocKind::Resource => markdown(&doc.source),
-            DocKind::Dependency => false,
+            DocKind::Dependency | DocKind::Named(_) => false,
         })
         .map(|doc| &doc.source)
         .filter(|source| !broken.contains(source.path()))

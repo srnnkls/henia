@@ -3,7 +3,10 @@
 mod harness;
 mod publish;
 
-pub(crate) use self::harness::{Plan, harness_config, plan, targets};
+pub(crate) use self::harness::{
+    Plan, body, components, defaults, harness_config, known, manual, plan, scope, targets,
+};
+pub(crate) use self::publish::materialize;
 pub(crate) mod text;
 
 use std::collections::BTreeMap;
