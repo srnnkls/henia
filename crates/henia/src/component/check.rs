@@ -104,16 +104,13 @@ impl Checker<'_> {
         });
         self.shift = shift;
         let document = MARKDOWN.document(&file, text.get(body..).unwrap_or_default());
-        for problem in document.problems {
-            let (id, message) = markup_problem(&problem.message);
-            self.diagnostics
-                .push(Diagnostic::error(id, self.at(&problem.origin), message));
-        }
+        self.diagnostics
+            .extend(markup_diagnostics(document.problems, shift));
         self.visit(&document.value.children);
     }
 
     fn at(&self, origin: &Origin) -> Origin {
-        origin.with_position(origin.position().map(|at| at.shifted(self.shift)))
+        shifted(origin, self.shift)
     }
 
     fn report(&mut self, id: DiagnosticId, item: &Item, message: String) {
@@ -154,6 +151,25 @@ impl Checker<'_> {
             self.report(id, item, message);
         });
     }
+}
+
+/// The diagnostics of the satz markup `problems` of a body `shift` lines
+/// below the top of its file.
+pub(crate) fn markup_diagnostics(
+    problems: Vec<satz::markdown::Problem>,
+    shift: u32,
+) -> Vec<Diagnostic> {
+    problems
+        .into_iter()
+        .map(|problem| {
+            let (id, message) = markup_problem(&problem.message);
+            Diagnostic::error(id, shifted(&problem.origin, shift), message)
+        })
+        .collect()
+}
+
+fn shifted(origin: &Origin, lines: u32) -> Origin {
+    origin.with_position(origin.position().map(|at| at.shifted(lines)))
 }
 
 /// The id and message of a satz markup problem, which prefixes known ids.

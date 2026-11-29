@@ -18,7 +18,7 @@ use henia::lint::{
 use henia::name::{PackageName, RuleId};
 
 use crate::exit::{Ended, FailOn};
-use crate::failure::Failure;
+use crate::failure::{Failure, io_message};
 use crate::load::{Context, Loaded};
 use crate::runtime::json;
 
@@ -70,7 +70,7 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     };
     let disabled = disable_layer(&args.disable)?;
     let loaded = context.config(&path, config.is_some(), &disabled)?;
-    let others = context.packages(&[]);
+    let others = context.packages(Some(&path), &[]);
     let modules = modules(&context)?;
     let rules =
         RuleSet::new(modules, loaded.config.lint()).map_err(|error| Failure::chain(&error))?;
@@ -102,11 +102,11 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     let mut extra = disabled;
     extra.push(
         Layer::parse(LayerOrigin::Defaults, VIEW_ARTIFACTS)
-            .map_err(|problems| joined(&problems))?,
+            .map_err(|problems| Failure::joined(&problems))?,
     );
     let build_config = context.config(&path, config.is_some(), &extra)?.config;
     let declarations = context.declarations();
-    let profiles = context.profile_layers();
+    let profiles = context.build_profile_layers(&context.dependencies());
     let builds = build::build(
         &library,
         &build_config,
@@ -116,7 +116,8 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     )
     .map_err(|error| Failure::chain(&error))?;
     let env = lint::LintEnv::new(SystemTime::now(), model(&context, &loaded)?, profiles)
-        .with_documents(documents);
+        .with_documents(documents)
+        .with_load_diagnostics(context.component_diagnostics());
     let outcome = lint::lint(
         &library,
         &loaded.config,
@@ -177,7 +178,8 @@ fn disable_layer(rules: &[RuleId]) -> Result<Vec<Layer>, Failure> {
         .collect();
     let text = format!("[lint]\ndisable = [{}]\n", quoted.join(", "));
     Ok(vec![
-        Layer::parse(LayerOrigin::Defaults, &text).map_err(|problems| joined(&problems))?,
+        Layer::parse(LayerOrigin::Defaults, &text)
+            .map_err(|problems| Failure::joined(&problems))?,
     ])
 }
 
@@ -285,12 +287,8 @@ fn package_contents(project: &Path, loaded: &Loaded) -> Vec<PathBuf> {
             add(root.join(kind.to_string()));
         }
     }
-    for table in tables.values() {
-        for file in table.files.iter().flatten().map(|(_, file)| file) {
-            if let Some(source) = &file.source {
-                add(project.join(source));
-            }
-        }
+    for source in crate::load::support_sources(project, &loaded.config) {
+        add(source);
     }
     paths
 }
@@ -330,13 +328,6 @@ fn collect(context: &Context, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Failure
         }
     }
     Ok(files.into_iter().collect())
-}
-
-fn io_message(error: &std::io::Error) -> String {
-    match error.kind() {
-        std::io::ErrorKind::NotFound => "no such file or directory".to_owned(),
-        _ => error.to_string(),
-    }
 }
 
 /// Whether `dir` or a directory above it holds a `SKILL.md`.
@@ -514,15 +505,4 @@ fn text(finding: &FindingJson) -> String {
         let _ = writeln!(out, "  note: {note}");
     }
     out
-}
-
-/// Every problem, one per line.
-fn joined<E: std::fmt::Display>(problems: &[E]) -> Failure {
-    Failure::new(
-        problems
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
 }

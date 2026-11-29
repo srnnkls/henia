@@ -21,7 +21,7 @@ use satz::similarity::Embed;
 pub use self::rules::RuleSet;
 use crate::artifact::Source;
 use crate::build::HarnessBuild;
-use crate::component::{self, Declaration};
+use crate::component::{Declaration, Diagnostic};
 use crate::config::{Config, LayerOrigin, LocalOf};
 use crate::library::{Library, Package, PackageSettings, Tier};
 use crate::name::{CommitId, HarnessName, NonEmpty, RuleId, grammar, text_name};
@@ -415,6 +415,7 @@ pub struct LintEnv {
     model: Option<SemanticModel>,
     profiles: ProfileLayers,
     documents: Vec<Source>,
+    loaded: Vec<Diagnostic>,
 }
 
 impl LintEnv {
@@ -427,6 +428,7 @@ impl LintEnv {
             model,
             profiles,
             documents: Vec::new(),
+            loaded: Vec::new(),
         }
     }
 
@@ -436,6 +438,14 @@ impl LintEnv {
     #[must_use]
     pub fn with_documents(mut self, documents: Vec<Source>) -> Self {
         self.documents = documents;
+        self
+    }
+
+    /// Reporting `diagnostics`, which loading the components raised, at the
+    /// source stage.
+    #[must_use]
+    pub fn with_load_diagnostics(mut self, diagnostics: Vec<Diagnostic>) -> Self {
+        self.loaded = diagnostics;
         self
     }
 }
@@ -498,8 +508,8 @@ struct Raised {
     notes: Vec<String>,
 }
 
-impl From<&component::Diagnostic> for Raised {
-    fn from(diagnostic: &component::Diagnostic) -> Self {
+impl From<&Diagnostic> for Raised {
+    fn from(diagnostic: &Diagnostic) -> Self {
         Self {
             rule: diagnostic.id().as_str().to_owned(),
             severity: diagnostic.severity(),
@@ -517,7 +527,10 @@ impl Raised {
             severity: self.severity,
             stage,
             undeclared: false,
-            at: located(self.origin.file(), &self.origin),
+            at: match self.origin.position() {
+                Some(_) => located(self.origin.file(), &self.origin),
+                None => Location::File(PathBuf::from(self.origin.file())),
+            },
             message: self.message,
             evidence: Evidence::None,
             notes: self.notes.into_iter().map(Note).collect(),
@@ -665,8 +678,15 @@ pub fn lint(
             .map(|model| Arc::clone(&model.embed)),
     };
     let model = env.model.as_ref().map(|model| &model.name);
-    let (checks, checked) =
-        components::findings(library, declarations, &base, &tables, &views, rules);
+    let (checks, checked) = components::findings(
+        library,
+        declarations,
+        &env.loaded,
+        &base,
+        &tables,
+        &views,
+        rules,
+    );
     let source = base.corpus(&BTreeMap::new());
     let mut findings = run(rules, StageKind::Source, &source, &Stage::Source, model)?;
     findings.extend(deprecated::findings(&base, rules));

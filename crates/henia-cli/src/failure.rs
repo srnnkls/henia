@@ -2,7 +2,7 @@
 //! status 2.
 
 use std::error::Error;
-use std::fmt;
+use std::{fmt, io};
 
 /// A command's failure, with its causes joined into one message.
 #[derive(Debug)]
@@ -23,6 +23,20 @@ impl Failure {
             source = cause.source();
         }
         Self(message)
+    }
+
+    /// Every problem, one per line.
+    pub(crate) fn joined<E: fmt::Display>(problems: &[E]) -> Self {
+        let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();
+        Self(lines.join("\n"))
+    }
+}
+
+/// `error` as henia-go words it: a missing file as Go's `ENOENT` text.
+pub(crate) fn io_message(error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::NotFound => "no such file or directory".to_owned(),
+        _ => error.to_string(),
     }
 }
 

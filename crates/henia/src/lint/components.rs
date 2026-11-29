@@ -13,7 +13,7 @@ use super::corpus::{Base, DocKind};
 use super::views::{HarnessView, Tables};
 use super::{Finding, PerHarness, Raised, Reach, RuleSet, Severity, Stage};
 use crate::artifact::Source;
-use crate::component::{self, DeclOrigin, Declaration, DiagnosticId};
+use crate::component::{self, DeclOrigin, Declaration, Diagnostic, DiagnosticId};
 use crate::library::{Library, LibrarySkill, Tier};
 use crate::name::VarName;
 use crate::reference::MARKDOWN;
@@ -23,6 +23,7 @@ use crate::template::{self, TemplateName};
 pub(super) fn findings(
     library: &Library,
     declarations: &[Declaration],
+    loaded: &[Diagnostic],
     base: &Base<'_>,
     tables: &Tables,
     views: &[HarnessView],
@@ -65,6 +66,7 @@ pub(super) fn findings(
             diagnostic.id() != DiagnosticId::UnusedComponent
                 || !user.contains(&PathBuf::from(diagnostic.origin().file()))
         })
+        .chain(loaded)
         .map(Raised::from)
         .collect();
     let table = by_name(declarations);

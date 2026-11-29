@@ -92,6 +92,31 @@ fn query_path_replaces_the_library() {
 }
 
 #[test]
+fn project_install_needs_project() {
+    let dir = workspace("install-needs-project");
+    let home = dir.join("home");
+    let output = Command::new(env!("CARGO_BIN_EXE_henia"))
+        .arg("install")
+        .current_dir(dir.join("project"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_STATE_HOME", home.join("state"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .output()
+        .unwrap_or_else(|err| panic!("henia install did not start: {err}"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.starts_with("Error: ") && stderr.contains("--global"),
+        "install outside a project points at --global:\n{}",
+        text(&output)
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+}
+
+#[test]
 fn an_unparsable_preload_skill_is_not_a_usage_error() {
     let dir = workspace("preload-skill");
     let output = henia(&dir, &["preload", "--skill", "Bad Name", "--", "date"]);

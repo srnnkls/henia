@@ -97,26 +97,26 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 |---|---|---|---|---|---|---|
 | internal/cli | TestApplyOwnsOnlyWhatItInstalled | ported | `install` | `install::tests::cli::apply_owns_only_what_it_installed` |  | done |
 | internal/cli | TestApplyRefusesSymlinkedDirectories | ported | `install` | `install::tests::cli::apply_refuses_symlinked_directories` |  | done |
-| internal/cli | TestBuildAddsProjectHarnessesToDependencyHarnesses | ported | `henia-cli` | `henia_cli::tests::build_adds_project_harnesses_to_dependency_harnesses` |  | open |
-| internal/cli | TestBuildAppliesProjectModesUnderDependencyHarness | ported | `henia-cli` | `henia_cli::tests::build_applies_project_modes_under_dependency_harness` |  | open |
-| internal/cli | TestBuildAppliesProjectStrictnessToDependencies | ported | `henia-cli` | `henia_cli::tests::build_applies_project_strictness_to_dependencies` |  | open |
-| internal/cli | TestBuildExplicitConfigOverridesSourceConfig | ported | `henia-cli` | `henia_cli::tests::build_explicit_config_overrides_source_config` |  | open |
-| internal/cli | TestBuildKeepsDependencyHarnessStrictnessToItsOwner | ported | `henia-cli` | `henia_cli::tests::build_keeps_dependency_harness_strictness_to_its_owner` |  | open |
-| internal/cli | TestBuildLayersUserAndProjectConfigOverADependencyHarness | ported | `henia-cli` | `henia_cli::tests::build_layers_user_and_project_config_over_a_dependency_harness` |  | open |
-| internal/cli | TestBuildMultipleHarnesses | ported | `henia-cli` | `henia_cli::tests::build_multiple_harnesses` |  | open |
-| internal/cli | TestBuildOutputSettingAndCLIOverride | ported | `henia-cli` | `henia_cli::tests::build_output_setting_and_cli_override` |  | open |
-| internal/cli | TestBuildPreflightAndSelection | ported | `henia-cli` | `henia_cli::tests::build_preflight_and_selection` |  | open |
-| internal/cli | TestBuildProfilesWithTemplatesAndSidecars | ported | `henia-cli` | `henia_cli::tests::build_profiles_with_templates_and_sidecars` |  | open |
-| internal/cli | TestBuildReadsSourceConfig | ported | `henia-cli` | `henia_cli::tests::build_reads_source_config` |  | open |
-| internal/cli | TestBuildReusesDependencyHarnesses | ported | `henia-cli` | `henia_cli::tests::build_reuses_dependency_harnesses` |  | open |
-| internal/cli | TestBuildWithoutSourceConfigReadsWorkingDirectoryConfig | ported | `henia-cli` | `henia_cli::tests::build_without_source_config_reads_working_directory_config` |  | open |
-| internal/cli | TestCheckoutsSwitchToALockThatDropsADeployedFile | ported | `henia-cli` | `henia_cli::tests::checkouts_switch_to_a_lock_that_drops_a_deployed_file` |  | open |
+| internal/cli | TestBuildAddsProjectHarnessesToDependencyHarnesses | ported | `henia-cli` | `tests/write.rs::build_adds_project_harnesses_to_dependency_harnesses` |  | done |
+| internal/cli | TestBuildAppliesProjectModesUnderDependencyHarness | ported | `henia-cli` | `tests/write.rs::build_applies_project_modes_under_dependency_harness` |  | done |
+| internal/cli | TestBuildAppliesProjectStrictnessToDependencies | ported | `henia-cli` | `tests/write.rs::build_applies_project_strictness_to_dependencies` |  | done |
+| internal/cli | TestBuildExplicitConfigOverridesSourceConfig | ported | `henia-cli` | `tests/write.rs::build_explicit_config_overrides_source_config` |  | done |
+| internal/cli | TestBuildKeepsDependencyHarnessStrictnessToItsOwner | ported | `henia-cli` | `tests/write.rs::build_keeps_dependency_harness_strictness_to_its_owner` |  | done |
+| internal/cli | TestBuildLayersUserAndProjectConfigOverADependencyHarness | ported | `henia-cli` | `tests/write.rs::build_layers_user_and_project_config_over_a_dependency_harness` |  | done |
+| internal/cli | TestBuildMultipleHarnesses | ported | `henia-cli` | `tests/write.rs::build_multiple_harnesses` |  | done |
+| internal/cli | TestBuildOutputSettingAndCLIOverride | ported | `henia-cli` | `tests/write.rs::build_output_setting_and_cli_override` |  | done |
+| internal/cli | TestBuildPreflightAndSelection | ported | `henia-cli` | `tests/write.rs::build_preflight_and_selection` | input migration: Go's flat `skills/a.md` and `skills/z.md` become named `skills/<name>/SKILL.md` documents; its no-output oracle held only because both failed the canonical-name check, and henia-go alpha.37 on the migrated fixture writes `skills/a` and exits 1 | done |
+| internal/cli | TestBuildProfilesWithTemplatesAndSidecars | ported | `henia-cli` | `tests/write.rs::build_profiles_with_templates_and_sidecars` |  | done |
+| internal/cli | TestBuildReadsSourceConfig | ported | `henia-cli` | `tests/write.rs::build_reads_source_config` |  | done |
+| internal/cli | TestBuildReusesDependencyHarnesses | ported | `henia-cli` | `tests/write.rs::build_reuses_dependency_harnesses` |  | done |
+| internal/cli | TestBuildWithoutSourceConfigReadsWorkingDirectoryConfig | ported | `henia-cli` | `tests/write.rs::build_without_source_config_reads_working_directory_config` |  | done |
+| internal/cli | TestCheckoutsSwitchToALockThatDropsADeployedFile | ported | `henia-cli` | `tests/write.rs::checkouts_switch_to_a_lock_that_drops_a_deployed_file` |  | done |
 | internal/cli | TestDefaultConfigNeedsMergedFile | ported | `install` | `install::tests::cli::default_config_needs_merged_file` |  | done |
-| internal/cli | TestFmtCheckListsChangedFilesWithoutWriting | ported | `henia-cli` | `henia_cli::tests::fmt_check_lists_changed_files_without_writing` |  | open |
-| internal/cli | TestFmtLeavesCanonicalFilesUntouched | ported | `henia-cli` | `henia_cli::tests::fmt_leaves_canonical_files_untouched` |  | open |
-| internal/cli | TestFmtRewritesNestedFencesIdempotently | ported | `henia-cli` | `henia_cli::tests::fmt_rewrites_nested_fences_idempotently` |  | open |
+| internal/cli | TestFmtCheckListsChangedFilesWithoutWriting | ported | `henia-cli` | `tests/fmt.rs::fmt_check_lists_changed_files_without_writing` |  | done |
+| internal/cli | TestFmtLeavesCanonicalFilesUntouched | ported | `henia-cli` | `tests/fmt.rs::fmt_leaves_canonical_files_untouched` |  | done |
+| internal/cli | TestFmtRewritesNestedFencesIdempotently | ported | `henia-cli` | `tests/fmt.rs::fmt_rewrites_nested_fences_idempotently` |  | done |
 | internal/cli | TestGlobalInstallConfig | ported | `install` | `install::tests::cli::global_install_config` |  | done |
-| internal/cli | TestGlobalInstallIntoAnotherTargetKeepsTheFirst | ported | `install` | `install::tests::cli::global_install_into_another_target_keeps_the_first` | the kept-skill assertion needs `build::build` to render global-tier skills for `Install(Global)`; it skips `Tier::Global` packages (HRS-016 blocked) | open |
+| internal/cli | TestGlobalInstallIntoAnotherTargetKeepsTheFirst | ported | `install` | `install::tests::cli::global_install_into_another_target_keeps_the_first` |  | done |
 | internal/cli | TestGlobalInstallKeepsHarnessStrictnessToItsOwner | ported | `install` | `install::tests::cli::global_install_keeps_harness_strictness_to_its_owner` |  | done |
 | internal/cli | TestGlobalInstallLayersUserConfigOverTheConfiguringPackage | ported | `install` | `install::tests::cli::global_install_layers_user_config_over_the_configuring_package` |  | done |
 | internal/cli | TestHelpDescribesCompilerBoundary | ported | `henia-cli` | `tests/read.rs::help_describes_compiler_boundary` |  | done |
@@ -132,7 +132,7 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/cli | TestProjectInstallConfig | ported | `install` | `install::tests::cli::project_install_config` |  | done |
 | internal/cli | TestProjectInstallDefaultConfig | ported | `install` | `install::tests::cli::project_install_default_config` | AD-9: defaults are recorded `Seeded`, so `--force` keeps the seeded and user values instead of refilling them | done |
 | internal/cli | TestProjectInstallHeadNotStale | ported | `install` | `install::tests::cli::project_install_head_not_stale` |  | done |
-| internal/cli | TestProjectInstallNeedsProject | ported | `henia-cli` | `tests/cli.rs::project_install_needs_project` | HRS-016: the error comes from locating henia.toml through `Host::find_config` before any install input exists; the lib driver takes a resolved project (HRS-022) | open |
+| internal/cli | TestProjectInstallNeedsProject | ported | `henia-cli` | `tests/cli.rs::project_install_needs_project` | the error comes from locating henia.toml through `Host::find_config` before any install input exists | done |
 | internal/cli | TestProjectSyncInstalls | ported | `install` | `install::tests::cli::project_sync_installs` |  | done |
 | internal/cli | TestProjectTargets | ported | `install` | `install::tests::cli::project_targets` |  | done |
 | internal/cli | TestQueryGroupCellLabels | ported | `henia-cli` | `tests/read.rs::query_group_cell_labels` |  | done |

@@ -259,7 +259,8 @@ impl Config {
     }
 
     /// `[install]`.
-    pub(crate) fn install(&self) -> &BTreeMap<HarnessName, InstallTarget> {
+    #[must_use]
+    pub fn install(&self) -> &BTreeMap<HarnessName, InstallTarget> {
         &self.install
     }
 }

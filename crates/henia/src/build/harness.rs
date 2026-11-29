@@ -4,6 +4,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
+use satz::Frontend as _;
 use satz::markdown::{Document, Frontmatter};
 use serde_json::Value;
 
@@ -12,11 +13,14 @@ use super::{
     OutputOrigin, RenderContext, Warning,
 };
 use crate::artifact::{self, Artifact, Source, SupportOrigin};
-use crate::component::{self, DeclOrigin, Declaration, DocId, Expansion, Targets, Unit};
+use crate::component::{
+    self, DeclOrigin, Declaration, Diagnostic, DocId, Expansion, Targets, Unit,
+};
 use crate::config::{ArtifactKind, Config, Environment, Layer};
 use crate::library::{self, Library, LibrarySkill, Package, PackageSettings, SkillId, Tier};
-use crate::name::{ArtifactName, HarnessName, PackageName, RelPath, VarName};
+use crate::name::{ArtifactName, HarnessName, NonEmpty, PackageName, RelPath, VarName};
 use crate::profile::{self, Extensions, HarnessConfig, ProfileError, ProfileLayers};
+use crate::reference::MARKDOWN;
 use crate::template::{Binding, Scope};
 
 /// Builds every harness `config` names.
@@ -27,19 +31,205 @@ pub(super) fn build(
     declarations: &[Declaration],
     context: &RenderContext,
 ) -> Result<Vec<HarnessBuild>, BuildError> {
-    let harnesses = config
-        .harnesses()
-        .tables()
-        .iter()
-        .map(|(name, table)| harness_config(name, table, config, layers))
-        .collect::<Result<Vec<_>, _>>()?;
-    harnesses
+    configs(library, config, layers, context)?
         .iter()
         .map(|harness| {
             let plan = plan(library, config, layers, declarations, harness, context)?;
             Build::new(library, config, harness, context).run(plan)
         })
         .collect()
+}
+
+/// Each harness `context` renders, parsed from [`tables`].
+pub(crate) fn configs(
+    library: &Library,
+    config: &Config,
+    layers: &ProfileLayers,
+    context: &RenderContext,
+) -> Result<Vec<HarnessConfig>, BuildError> {
+    tables(library, config, context)
+        .iter()
+        .map(|(name, (table, owner))| harness_config(name, table, owner, layers))
+        .collect()
+}
+
+/// Each harness `context` renders, its table and the config the table
+/// parses against: `config`'s, or, for a harness a package that owns its
+/// harness configures, the first such package's own with the project's
+/// modes and strictness and the project's support files beside its own.
+/// With such packages, `config` adds only the harnesses it names.
+pub(crate) fn tables<'c>(
+    library: &'c Library,
+    config: &'c Config,
+    context: &RenderContext,
+) -> BTreeMap<HarnessName, (profile::wire::HarnessTable, &'c Config)> {
+    let mut owned: BTreeMap<HarnessName, (profile::wire::HarnessTable, &'c Config)> =
+        BTreeMap::new();
+    for package in library.packages() {
+        let PackageSettings::Configured(own) = package.settings() else {
+            continue;
+        };
+        if !owns_harness(context, package.tier()) {
+            continue;
+        }
+        for name in own.harnesses().keys() {
+            let Some(table) = own.build().harnesses().tables().get(name) else {
+                continue;
+            };
+            if let Entry::Vacant(free) = owned.entry(name.clone()) {
+                let table = owner_table(library, config, context, name, package, table);
+                free.insert((table, own.build()));
+            }
+        }
+    }
+    let project = config.harnesses().tables().iter();
+    if owned.is_empty() {
+        return project
+            .map(|(name, table)| (name.clone(), (table.clone(), config)))
+            .collect();
+    }
+    if config.harnesses().selection() == crate::config::Selection::Named {
+        for (name, table) in project {
+            owned
+                .entry(name.clone())
+                .or_insert_with(|| (table.clone(), config));
+        }
+    }
+    owned
+}
+
+/// The table `package` gives the harness `name`: its support file sources
+/// rooted in the package, then the project's own beside them; the
+/// project's mode lists applied and its strictness.
+fn owner_table(
+    library: &Library,
+    config: &Config,
+    context: &RenderContext,
+    name: &HarnessName,
+    package: &Package,
+    table: &profile::wire::HarnessTable,
+) -> profile::wire::HarnessTable {
+    let mut table = table.clone();
+    for file in table.files.iter_mut().flat_map(BTreeMap::values_mut) {
+        if let Some(source) = file.source.as_mut()
+            && std::path::Path::new(source.as_str()).is_relative()
+        {
+            *source = package
+                .root()
+                .join(source.as_str())
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+    let project = config.harnesses().tables().get(name);
+    if let Some(files) = project.and_then(|project| project.files.as_ref()) {
+        let own = table.files.get_or_insert_with(BTreeMap::new);
+        for (path, file) in files {
+            own.entry(path.clone()).or_insert_with(|| file.clone());
+        }
+    }
+    table.strict = Some(project.and_then(|project| project.strict).unwrap_or(false));
+    if matches!(context, RenderContext::Install(InstallScope::Global)) {
+        return table;
+    }
+    let own = |kind: ArtifactKind| own_artifacts(library, kind);
+    let listed =
+        |kind: fn(&profile::wire::HarnessTable) -> &Option<profile::wire::ArtifactsToml>| {
+            project.and_then(|project| kind(project).as_ref())
+        };
+    table.skills = Some(project_modes(
+        table.skills.take(),
+        listed(|table| &table.skills),
+        &own(ArtifactKind::Skills),
+    ));
+    table.commands = Some(project_modes(
+        table.commands.take(),
+        listed(|table| &table.commands),
+        &own(ArtifactKind::Commands),
+    ));
+    table.agents = Some(project_modes(
+        table.agents.take(),
+        listed(|table| &table.agents),
+        &own(ArtifactKind::Agents),
+    ));
+    table
+}
+
+/// The names of the project package's artifacts of `kind`.
+fn own_artifacts(library: &Library, kind: ArtifactKind) -> Vec<String> {
+    let project = |package: &PackageName| {
+        library
+            .packages()
+            .iter()
+            .any(|known| known.name() == package && known.tier() == Tier::Project)
+    };
+    let documents = match kind {
+        ArtifactKind::Skills => {
+            return library
+                .ordered()
+                .filter(|(package, _, _)| package.tier() == Tier::Project)
+                .map(|(_, id, _)| id.name().to_string())
+                .collect();
+        }
+        ArtifactKind::Commands => library.commands(),
+        ArtifactKind::Agents => library.agents(),
+        ArtifactKind::Config => return Vec::new(),
+    };
+    documents
+        .iter()
+        .filter(|document| project(&document.package))
+        .filter_map(|document| artifact::document_name(document.main.path(), kind).ok())
+        .map(|name| name.to_string())
+        .collect()
+}
+
+/// `modes` with the project's `listed` modes applied, and the project's
+/// `own` artifacts it does not list given its default, static when it sets
+/// none.
+fn project_modes(
+    modes: Option<profile::wire::ArtifactsToml>,
+    listed: Option<&profile::wire::ArtifactsToml>,
+    own: &[String],
+) -> profile::wire::ArtifactsToml {
+    let mut modes = modes.unwrap_or_default();
+    let empty = profile::wire::ArtifactsToml::default();
+    let listed = listed.unwrap_or(&empty);
+    let fallback = listed
+        .default
+        .clone()
+        .unwrap_or_else(|| "static".to_owned());
+    let mut assigned: BTreeMap<String, String> = own
+        .iter()
+        .map(|name| (name.clone(), fallback.clone()))
+        .collect();
+    for (mode, names) in [
+        ("static", &listed.static_names),
+        ("dynamic", &listed.dynamic),
+        ("hybrid", &listed.hybrid),
+    ] {
+        for name in names.iter().flatten() {
+            assigned.insert(name.clone(), mode.to_owned());
+        }
+    }
+    let mut lists: BTreeMap<String, Vec<String>> = [
+        ("static", modes.static_names.take()),
+        ("dynamic", modes.dynamic.take()),
+        ("hybrid", modes.hybrid.take()),
+    ]
+    .into_iter()
+    .map(|(mode, names)| (mode.to_owned(), names.unwrap_or_default()))
+    .collect();
+    for (name, mode) in assigned {
+        for names in lists.values_mut() {
+            names.retain(|listed| *listed != name);
+        }
+        lists.entry(mode).or_default().push(name);
+    }
+    let mut take = |mode: &str| lists.remove(mode).filter(|names| !names.is_empty());
+    modes.static_names = take("static");
+    modes.dynamic = take("dynamic");
+    modes.hybrid = take("hybrid");
+    modes
 }
 
 /// The harness `name` of `config` as `table` configures it.
@@ -128,6 +318,8 @@ pub(crate) struct Plan<'a> {
     pub(crate) projected: BTreeSet<SkillId>,
     /// The documents that do not compile.
     pub(crate) failures: Vec<(ArtifactId, DocumentOutcome)>,
+    /// The markup problems of each skill's main document.
+    pub(crate) unparsed: BTreeMap<DocId, Vec<Diagnostic>>,
 }
 
 /// A document the harness renders, with its package's harness and the
@@ -181,6 +373,7 @@ pub(crate) fn plan<'a>(
             },
             projected,
             failures: Vec::new(),
+            unparsed: BTreeMap::new(),
         },
     };
     planner.skills()?;
@@ -358,6 +551,7 @@ impl Planner<'_, '_> {
                 package.name(),
                 &raw,
             );
+            let mut untemplated = None;
             for source in skill.files() {
                 let Some(rel) = skill
                     .relative(source)
@@ -373,7 +567,13 @@ impl Planner<'_, '_> {
                     continue;
                 }
                 let resource = DocId::Resource(skill.id().clone(), rel);
-                let document = body(source);
+                let document = templated_body(source, &scope).map_or_else(
+                    |message| {
+                        untemplated.get_or_insert((source.path().to_owned(), message));
+                        body(source)
+                    },
+                    |(document, _)| document,
+                );
                 self.unit(
                     resource,
                     package,
@@ -384,12 +584,32 @@ impl Planner<'_, '_> {
                 );
             }
             let main = Source::new(skill.main(), skill.main_text().to_owned());
-            let document = body(&main);
+            let document = match templated_body(&main, &scope) {
+                Ok((document, problems)) => {
+                    self.plan.unparsed.insert(doc.clone(), problems);
+                    document
+                }
+                Err(message) => {
+                    untemplated.get_or_insert((main.path().to_owned(), message));
+                    body(&main)
+                }
+            };
             self.unit(doc.clone(), package, main, document, &scope, &harness);
             if !self.plan.projected.contains(skill.id()) {
                 continue;
             }
             let id = ArtifactId::Skill(skill.id().clone());
+            if let Some((file, message)) = untemplated {
+                let canonical = file.to_string_lossy().into_owned();
+                let error = BuildError::Document {
+                    file: canonical.clone(),
+                    message: format!("error [invalid-template] {message}"),
+                };
+                self.plan
+                    .failures
+                    .push((id, DocumentOutcome::Failed { error, canonical }));
+                continue;
+            }
             match artifact::compile(skill, &harness) {
                 Ok(compiled) => self.plan.pending.push(Pending {
                     doc,
@@ -569,12 +789,26 @@ impl<'a> Build<'a> {
             targets,
             projected,
             failures,
+            mut unparsed,
             ..
         } = plan;
         self.failures = failures;
-        let expansions = component::expand(&units, &targets, self.library)
-            .into_iter()
-            .collect();
+        let mut expansions: BTreeMap<DocId, Expansion> =
+            component::expand(&units, &targets, self.library)
+                .into_iter()
+                .collect();
+        for (doc, problems) in &mut unparsed {
+            let expanded = expansions.remove(doc);
+            if let Some(Expansion::Diagnostics(diagnostics)) = &expanded {
+                problems.extend(diagnostics.iter().cloned());
+            }
+            let expansion = NonEmpty::new(std::mem::take(problems))
+                .map(Expansion::Diagnostics)
+                .or(expanded);
+            if let Some(expansion) = expansion {
+                expansions.insert(doc.clone(), expansion);
+            }
+        }
         self.render(pending, expansions, &served)?;
         let failed: BTreeSet<_> = self.failures.iter().map(|(id, _)| id.clone()).collect();
         let built: Vec<_> = built_skills(self.library, self.context)
@@ -594,7 +828,11 @@ impl<'a> Build<'a> {
                 && library::clean(&source.to_string_lossy())
                     .parse::<RelPath>()
                     .is_ok();
-            if file.origin() == SupportOrigin::Project && !local {
+            let packaged = source.is_absolute()
+                && self.library.packages().iter().any(|package| {
+                    package.tier() != Tier::Project && source.starts_with(package.root())
+                });
+            if file.origin() == SupportOrigin::Project && !local && !packaged {
                 return Err(BuildError::Harness {
                     harness: self.harness.name().clone(),
                     message: format!("invalid supporting file source {:?}", source.display()),
@@ -832,6 +1070,86 @@ pub(crate) fn scope(
         .map(|name| (name.clone(), Binding::Absent))
         .chain(harness.scope(raw))
         .collect()
+}
+
+/// The body of the Markdown file `source` rendered as a template over
+/// `scope`, its code spans and blocks kept literal, and the problems of its
+/// markup.
+///
+/// # Errors
+///
+/// When the body is no template or reads a name outside `scope`.
+pub(crate) fn templated_body(
+    source: &Source,
+    scope: &Scope,
+) -> Result<(Document, Vec<Diagnostic>), String> {
+    let file = source.path().to_string_lossy();
+    let text = source.text();
+    let (head, shift) = Frontmatter::parse(&file, text)
+        .value
+        .map_or((0, 0), |head| (head.body, head.lines));
+    let text = &text[head..];
+    let rendered = if text.contains("{{") || text.contains("{%") {
+        let (masked, code) = masked_code(&file, text);
+        let template = crate::template::parse(
+            crate::template::TemplateName::new(file.clone().into_owned()),
+            masked,
+        )
+        .map_err(|problem| problem.kind().to_string())?;
+        match crate::template::render(&template, scope, crate::template::Site::Body) {
+            crate::template::Rendered::Text(rendered) => unmasked(rendered, &code),
+            crate::template::Rendered::Undefined { names, .. } => {
+                return Err(format!("{} is undefined", names.first()));
+            }
+            crate::template::Rendered::Failed { message, .. } => return Err(message),
+        }
+    } else {
+        text.to_owned()
+    };
+    let parsed = Document::parse(&file, &rendered);
+    Ok((
+        parsed.value,
+        component::markup_diagnostics(parsed.problems, shift),
+    ))
+}
+
+/// `text` with each code span and block in place of a placeholder, and the
+/// code each placeholder stands for.
+fn masked_code(file: &str, text: &str) -> (String, Vec<String>) {
+    let tree = MARKDOWN.parse(file, text);
+    let mut spans: Vec<_> = tree
+        .root()
+        .descendants()
+        .filter(|node| node.node().kind == "code")
+        .filter_map(|node| Some(node.node().position.as_ref()?.span()))
+        .collect();
+    spans.sort_by_key(|span| span.start);
+    let mut masked = String::with_capacity(text.len());
+    let mut code = Vec::new();
+    let mut at = 0;
+    for span in spans {
+        if span.start < at {
+            continue;
+        }
+        masked.push_str(&text[at..span.start]);
+        masked.push_str(&placeholder(code.len()));
+        code.push(text[span.clone()].to_owned());
+        at = span.end;
+    }
+    masked.push_str(&text[at..]);
+    (masked, code)
+}
+
+/// `rendered` with each placeholder of [`masked_code`] its code again.
+fn unmasked(mut rendered: String, code: &[String]) -> String {
+    for (index, code) in code.iter().enumerate() {
+        rendered = rendered.replace(&placeholder(index), code);
+    }
+    rendered
+}
+
+fn placeholder(index: usize) -> String {
+    format!("\u{E000}{index}\u{E001}")
 }
 
 /// The body of the Markdown file `source`, its frontmatter left out.

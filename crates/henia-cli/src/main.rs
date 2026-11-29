@@ -88,6 +88,7 @@ impl Command {
 }
 
 fn main() -> ExitCode {
+    henia::preload::sandbox::helper(&std::env::args_os().collect::<Vec<_>>());
     let cli = Cli::parse();
     let ended = run(&cli);
     if let Err(failure) = &ended {
@@ -105,7 +106,7 @@ fn run(cli: &Cli) -> Result<Ended, Failure> {
         Command::Ls(args) => runtime::ls(args),
         Command::Show(args) => Ok(Ended::Shown(runtime::show(args))),
         Command::Context(args) => Ok(Ended::Context(runtime::context(args))),
-        Command::Preload(args) => Ok(runtime::preload(args)),
+        Command::Preload(args) => runtime::preload(args),
         Command::Query(args) => query::run(args, config),
         Command::Add(args) => packages::add(args),
         Command::Rm(args) => packages::rm(args),

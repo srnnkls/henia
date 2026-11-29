@@ -1181,3 +1181,56 @@ fn query_read_errors_exit_2() {
     );
     assert_eq!(output.status.code(), Some(2), "an unreadable model");
 }
+
+#[test]
+fn show_templates_skill_bodies() {
+    let scratch = Scratch::new("show-templates-skill-bodies");
+    scratch.put(
+        "project/.henia/skills/valued/SKILL.md",
+        "---\nname: valued\ndescription: Valued.\nhenia:\n  variables:\n    x: Valued.\n---\n\n# Valued\n\nValue {{ x }} in `{{ x }}`.\n",
+    );
+    let project = scratch.project();
+    let shown = scratch.run(&project, &["show", "valued"]);
+    assert_eq!(shown.status.code(), Some(0), "{}", stderr(&shown));
+    assert!(
+        stdout(&shown).contains("Value Valued. in `{{ x }}`."),
+        "show leaves the body untemplated:\n{}",
+        stdout(&shown)
+    );
+    let queried = stdout(&scratch.run(&project, &["query", "(paragraph :matches /Value/)"]));
+    assert!(
+        queried.contains("Value Valued."),
+        "the rendered query view leaves the body untemplated:\n{queried}"
+    );
+}
+
+#[test]
+fn lint_loads_profiles_a_dependency_defines() {
+    let scratch = Scratch::new("lint-loads-profiles-a-dependency-defines");
+    let project = scratch.project();
+    let key = henia::library::project_key(&project).to_string();
+    let store = scratch.data().join("henia/packages").join(key);
+    let profile = store.join("dep/.henia/harnesses/terse/transform.toml");
+    fs::create_dir_all(profile.parent().unwrap_or(&store))
+        .unwrap_or_else(|err| panic!("{}: {err}", profile.display()));
+    fs::write(&profile, "fields = ['name', 'description']\n")
+        .unwrap_or_else(|err| panic!("{}: {err}", profile.display()));
+    scratch.put(
+        "project/skills/own/SKILL.md",
+        "---\nname: own\ndescription: Own skill for tests.\n---\n\n# Own\n",
+    );
+    scratch.put(
+        "project/henia.toml",
+        "[harness.claude]\nprofile = \"terse\"\n",
+    );
+    let built = scratch.run(&project, &["build", "--output", "out"]);
+    assert_eq!(built.status.code(), Some(0), "build: {}", stderr(&built));
+    let output = scratch.run(&project, &["lint", "skills"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "lint misses the dependency's profile: {}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+}

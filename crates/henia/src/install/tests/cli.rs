@@ -137,7 +137,7 @@ fn install_targets() {
     );
     let present = BTreeSet::from([home.join(".claude"), PathBuf::from("/srv/codex")]);
     let found = targets(
-        &config,
+        config.install(),
         &env,
         TargetScope::Global(&present),
         &built(&["claude", "codex", "pi", "omp", "gemini"]),
@@ -155,7 +155,7 @@ fn install_targets() {
     let gemini = f.config("[install.gemini]\n");
     assert!(
         targets(
-            &gemini,
+            gemini.install(),
             &env,
             TargetScope::Global(&BTreeSet::new()),
             &BTreeSet::new()
@@ -173,7 +173,7 @@ fn project_targets() {
         "[install.codex]\npath = \".henia/codex\"\n[install.omp]\nenabled = false\n[install.abs]\npath = \"/srv/abs\"\n",
     );
     let found = targets(
-        &config,
+        config.install(),
         &env,
         TargetScope::Project(Path::new("/p")),
         &built(&["claude", "codex", "omp", "chatgpt", "abs", "github"]),
@@ -192,7 +192,7 @@ fn project_targets() {
     let pi = f.config("[install.pi]\n");
     assert!(
         targets(
-            &pi,
+            pi.install(),
             &env,
             TargetScope::Project(Path::new("/p")),
             &built(&["claude"])
@@ -203,7 +203,7 @@ fn project_targets() {
     let custom = f.config("[install.custom]\n");
     assert!(
         targets(
-            &custom,
+            custom.install(),
             &env,
             TargetScope::Project(Path::new("/p")),
             &built(&["custom"])
@@ -223,7 +223,7 @@ fn target_paths_are_cleaned_as_henia_go_joins_them() {
         "[install.claude]\npath = \".claude/\"\n[install.codex]\npath = \"./x\"\n[install.pi]\npath = \"../pi\"\n[install.omp]\npath = \"~/.omp/\"\n[install.abs]\npath = \"/srv/./abs\"\n",
     );
     let found = targets(
-        &config,
+        config.install(),
         &env,
         TargetScope::Project(Path::new("/p")),
         &built(&["claude", "codex", "pi", "omp", "abs"]),
@@ -241,7 +241,7 @@ fn target_paths_are_cleaned_as_henia_go_joins_them() {
     );
     let global = Fixture::global().config("[install.claude]\npath = \"~/./agents/../.claude/\"\n");
     let found = targets(
-        &global,
+        global.install(),
         &env,
         TargetScope::Global(&BTreeSet::new()),
         &built(&["claude"]),
@@ -292,7 +292,7 @@ fn project_install() {
     );
     let env = Environment::new(f.home(), BTreeMap::new());
     let found = targets(
-        &config,
+        config.install(),
         &env,
         TargetScope::Project(&f.root()),
         &built(&["claude", "codex"]),

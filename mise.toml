@@ -4,6 +4,7 @@ henia-go = "github:srnnkls/henia"
 [tools]
 cargo-deny = "0.22.0"
 "github:facebookincubator/scrut" = "0.4.3"
+"github:srnnkls/phora" = "0.5.0"
 # Parity oracle for re-recording expected output.
 henia-go = { version = "0.1.0-alpha.37", rename_exe = "henia-go" }
 
@@ -14,7 +15,7 @@ file = "git::https://github.com/srnnkls/loqui.git//bin/loqui?ref=9fb7a325a18dece
 description = "Run the scrut parity suites against the workspace henia"
 run = [
   "cargo build -p henia-cli",
-  "PATH=$PWD/target/debug:$PATH scrut test tests/*.md tests/contract/*.md",
+  "PATH=$PWD/target/debug:$PATH env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME scrut test tests/*.md tests/contract/*.md",
 ]
 
 [tasks."test:acceptance"]

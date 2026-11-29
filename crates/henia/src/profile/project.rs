@@ -135,7 +135,8 @@ struct Identity {
 
 impl HarnessConfig {
     /// The harness.
-    pub(crate) fn name(&self) -> &HarnessName {
+    #[must_use]
+    pub fn name(&self) -> &HarnessName {
         &self.name
     }
 
@@ -889,17 +890,31 @@ fn texts<K: ToString, V: ToString>(map: &BTreeMap<K, V>) -> Value {
     )
 }
 
-/// `value` with each string rendered as a template over `scope`.
+/// `value` with each string rendered as a template over `scope`, a name
+/// outside it blank, as henia-go renders a missing key.
 fn templated(value: &Value, scope: &Scope) -> Result<Value, String> {
     Ok(match value {
         Value::String(text) if text.contains("{{") || text.contains("{%") => {
             let template =
                 template::parse(TemplateName::new("frontmatter".to_owned()), text.clone())
                     .map_err(|problem| problem.kind().to_string())?;
+            let blank = |names: &crate::name::NonEmpty<VarName>| -> Scope {
+                scope
+                    .clone()
+                    .into_iter()
+                    .chain(names.iter().map(|name| (name.clone(), Binding::Absent)))
+                    .collect()
+            };
             match template::render(&template, scope, Site::Frontmatter) {
                 Rendered::Text(text) => Value::String(text),
                 Rendered::Undefined { names, .. } => {
-                    return Err(format!("{} is undefined", names.first()));
+                    match template::render(&template, &blank(&names), Site::Frontmatter) {
+                        Rendered::Text(text) => Value::String(text),
+                        Rendered::Undefined { names, .. } => {
+                            return Err(format!("{} is undefined", names.first()));
+                        }
+                        Rendered::Failed { message, .. } => return Err(message),
+                    }
                 }
                 Rendered::Failed { message, .. } => return Err(message),
             }

@@ -5,6 +5,7 @@ mod publish;
 
 pub(crate) use self::harness::{
     Plan, body, components, defaults, harness_config, known, manual, plan, scope, targets,
+    templated_body,
 };
 pub(crate) use self::publish::materialize;
 pub(crate) mod text;
@@ -173,6 +174,38 @@ impl HarnessBuild {
     pub fn failures(&self) -> &[(ArtifactId, DocumentOutcome)] {
         &self.failures
     }
+
+    /// The build with each Markdown support file read through `host` from
+    /// below `root`, expanded for `config`, passed through `resolve` and held
+    /// as its bytes; a file that does not read stays as it is.
+    #[must_use]
+    pub fn resolve_support(
+        mut self,
+        host: &impl crate::host::Host,
+        root: Option<&Path>,
+        config: &HarnessConfig,
+        library: &Library,
+        resolve: impl Fn(&str) -> String,
+    ) -> Self {
+        for (path, file) in &mut self.files {
+            let markdown = path
+                .as_path()
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
+            if !markdown || !matches!(file.content, OutputContent::Support { .. }) {
+                continue;
+            }
+            let Ok((bytes, _)) = materialize(host, root, file, Some(config), library) else {
+                continue;
+            };
+            let resolved = match String::from_utf8(bytes) {
+                Ok(text) => resolve(&text).into_bytes(),
+                Err(error) => error.into_bytes(),
+            };
+            file.content = OutputContent::Bytes(resolved);
+        }
+        self
+    }
 }
 
 /// A build warning.
@@ -324,6 +357,22 @@ pub fn build(
     context: RenderContext,
 ) -> Result<Vec<HarnessBuild>, BuildError> {
     harness::build(library, config, layers, declarations, &context)
+}
+
+/// The config of each harness `context` renders: the harness tables of
+/// `config`, or, for a harness a package that owns its harness configures,
+/// that package's own with the project's modes and strictness.
+///
+/// # Errors
+///
+/// When a harness table does not parse.
+pub fn harnesses(
+    library: &Library,
+    config: &Config,
+    layers: &ProfileLayers,
+    context: &RenderContext,
+) -> Result<Vec<HarnessConfig>, BuildError> {
+    harness::configs(library, config, layers, context)
 }
 
 /// What a publish wrote and which documents it left out.

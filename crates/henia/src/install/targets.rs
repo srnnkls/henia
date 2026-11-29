@@ -1,10 +1,10 @@
 //! Where each harness installs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use super::{AbsDir, InstallError};
-use crate::config::{Config, Environment, InstallTarget};
+use crate::config::{Environment, InstallTarget};
 use crate::name::HarnessName;
 
 /// Whether harnesses install into a project or the user's harness homes.
@@ -48,8 +48,8 @@ const HOMES: [(&str, Option<&str>, &str); 4] = [
     ("omp", None, "~/.omp/agent"),
 ];
 
-/// The install targets of the harnesses `built` produces and those
-/// `[install]` lists, by harness name: a disabled one installs nowhere, a
+/// The install targets of the harnesses `built` produces and those the
+/// `[install]` tables `install` list, by harness name: a disabled one installs nowhere, a
 /// `path` is used as given (`~/` expanded, relative to the project root in
 /// a project), else the harness's project directory or home; a global
 /// install skips an unlisted harness whose home does not exist.
@@ -59,12 +59,11 @@ const HOMES: [(&str, Option<&str>, &str); 4] = [
 /// When a listed harness has no known directory and no `path`, or a project
 /// build does not produce a listed harness.
 pub fn targets(
-    config: &Config,
+    install: &BTreeMap<HarnessName, InstallTarget>,
     env: &Environment,
     scope: TargetScope<'_>,
     built: &BTreeSet<HarnessName>,
 ) -> Result<Vec<HarnessTarget>, InstallError> {
-    let install = config.install();
     let names: BTreeSet<&HarnessName> = built.iter().chain(install.keys()).collect();
     let mut found = Vec::new();
     for name in names {
@@ -120,6 +119,20 @@ pub fn targets(
         });
     }
     Ok(found)
+}
+
+/// Each harness home henia knows, named by its variable or at its default,
+/// cleaned.
+#[must_use]
+pub fn homes(env: &Environment) -> Vec<(HarnessName, AbsDir)> {
+    HOMES
+        .iter()
+        .filter_map(|(name, _, _)| {
+            let name: HarnessName = name.parse().ok()?;
+            let home = AbsDir::try_from(home(&name, env)?).ok()?;
+            Some((name, home))
+        })
+        .collect()
 }
 
 fn home(harness: &HarnessName, env: &Environment) -> Option<PathBuf> {

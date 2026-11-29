@@ -2,11 +2,11 @@
 
 use std::path::PathBuf;
 
-use henia::library::{self, Address, Lookup, Resolved, SkillRef};
-use henia::name::{CommandLine, HarnessName};
+use henia::library::{self, Address, Library, Lookup, Resolved, SkillId, SkillRef};
+use henia::name::{CommandLine, HarnessName, NonEmpty};
 use henia::preload::{self, Command};
 use henia::runtime::{
-    self, Answers, ContextShown, Delivered, PreloadsRun, Reading, ShowView, Shown,
+    self, Answers, ContextShown, Delivered, PreloadsRun, Reading, Runner, ShowView, Shown, Stopped,
 };
 
 use crate::exit::{Ended, PreloadExit};
@@ -154,7 +154,13 @@ pub(crate) fn show(args: &ShowArgs) -> Shown {
     };
     let installed = context.installed(&caller);
     let settings = context.runtime();
-    let shown = runtime::show(reading, address, view, &installed, &settings);
+    let mut shown = runtime::show(reading, address, view, &installed, &settings);
+    let removed = NonEmpty::new(context.component_diagnostics());
+    if let (Shown::Body { .. }, Some(diagnostics), Some(id)) =
+        (&shown, removed, skill_of(&library, &args.address))
+    {
+        shown = Shown::RenderStopped(Stopped::new(id, caller.clone(), diagnostics));
+    }
     match &shown {
         Shown::Body {
             text,
@@ -169,11 +175,33 @@ pub(crate) fn show(args: &ShowArgs) -> Shown {
                 print!("henia: preloads not run: {error}\n\n");
             }
             let answers = Answers::new(reading);
-            print!("{}{listing}", expand_own(&answers, text));
+            let body = match (settings.preload(), skill_of(&library, &args.address)) {
+                (Ok(run), Some(id)) => {
+                    let runner = Runner::new(&context.host, run, &context.project);
+                    runtime::expand(text, |found| {
+                        Some(answers.deliver(&runner, &id, found.command()))
+                    })
+                }
+                _ => expand_own(&answers, text),
+            };
+            print!("{body}{listing}");
         }
         other => print!("{other}"),
     }
     shown
+}
+
+/// The skill `address` names in `library`.
+fn skill_of(library: &Library, address: &str) -> Option<SkillId> {
+    match library::lookup(library, &address.parse::<Address>().ok()?) {
+        Lookup::Found(
+            Resolved::Skill(id)
+            | Resolved::Module(id, _)
+            | Resolved::Directory(id, _)
+            | Resolved::File(id, _),
+        ) => Some(id),
+        Lookup::Missing(_) => None,
+    }
 }
 
 /// `text` with henia's own preloads answered in-process.
@@ -211,14 +239,36 @@ pub(crate) fn json(value: &impl serde::Serialize) -> Result<String, Failure> {
     serde_json::to_string_pretty(value).map_err(|error| Failure::chain(&error))
 }
 
-#[expect(clippy::todo, reason = "ported in HRS-022")]
-pub(crate) fn preload(args: &PreloadArgs) -> Ended {
+pub(crate) fn preload(args: &PreloadArgs) -> Result<Ended, Failure> {
     let exit = if args.exit_code {
         PreloadExit::Outcome
     } else {
         PreloadExit::Success
     };
-    let skill = args.skill.parse::<SkillRef>();
-    let _ = (skill, &args.command, &args.runtime, exit);
-    todo!()
+    let context = args.runtime.context()?;
+    let library = context.library(&args.runtime.packages);
+    let caller = context.caller(args.runtime.harness.as_ref());
+    let layers = context.package_layers(&library);
+    let declarations = context.declarations();
+    let answers = Answers::new(Reading {
+        library: &library,
+        caller: &caller,
+        layers: &layers,
+        declarations: &declarations,
+    });
+    let settings = context.runtime();
+    let runner = settings
+        .preload()
+        .as_ref()
+        .map(|preloads| Runner::new(&context.host, preloads, &context.project));
+    let preloaded = answers.preload(
+        runner.as_ref().map_err(|error| *error),
+        &args.skill,
+        &args.command,
+    );
+    print!("{}", preloaded.text);
+    Ok(Ended::Preload {
+        outcome: preloaded.outcome,
+        exit,
+    })
 }

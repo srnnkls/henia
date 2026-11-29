@@ -461,6 +461,12 @@ pub enum Sandbox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillDir(PathBuf);
 
+impl SkillDir {
+    pub(crate) fn new(dir: PathBuf) -> Self {
+        Self(dir)
+    }
+}
+
 /// What running a checked command produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunResult {
@@ -533,6 +539,121 @@ pub enum RunNote {
     Exit(NonZeroI32),
     /// Failed to run.
     Error(String),
+}
+
+impl Refusal {
+    /// A refusal of text that is not one of the skill's preloads.
+    pub(crate) fn not_a_preload(reason: String) -> Self {
+        Self {
+            rule: Rule::NotAPreload,
+            reason,
+        }
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "blocked by {}: {}", self.rule, self.reason)
+    }
+}
+
+impl fmt::Display for Rule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Builtin(rule) => write!(f, "henia/{rule}"),
+            Self::Config => f.write_str("henia.toml"),
+            Self::Policy { name, rule: None } => f.write_str(name),
+            Self::Policy {
+                name,
+                rule: Some(rule),
+            } => write!(f, "{name}/{rule}"),
+            Self::NotAPreload => f.write_str("henia/not-a-preload"),
+        }
+    }
+}
+
+impl fmt::Display for BuiltinRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Redirect => "redirect",
+            Self::DynamicCommand => "dynamic-command",
+            Self::Privilege => "privilege",
+            Self::Uninspectable => "uninspectable",
+            Self::Unparseable => "unparseable",
+            Self::FileWrite => "file-write",
+            Self::HttpMethod => "http-method",
+            Self::Remote => "remote",
+            Self::ProcessControl => "process-control",
+            Self::Daemon => "daemon",
+            Self::Git => "git",
+            Self::Package => "package",
+            Self::Gh => "gh",
+            Self::Graphql => "graphql",
+            Self::SkillPath => "skill-path",
+        })
+    }
+}
+
+impl fmt::Display for PolicyFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TimedOut(after) => write!(f, "timed out after {}", go_duration_text(*after)),
+            Self::Failed(cause) => f.write_str(cause),
+            Self::Unreadable(answer) => write!(f, "unreadable response {answer:?}"),
+            Self::UnknownDecision(decision) => write!(f, "unknown decision {decision:?}"),
+        }
+    }
+}
+
+impl fmt::Display for RunNote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Truncated(bytes) => write!(f, "henia: output truncated at {bytes} bytes"),
+            Self::TimedOut(after) => {
+                write!(f, "henia: timed out after {}", go_duration_text(*after))
+            }
+            Self::Exit(status) => write!(f, "henia: exit status {status}"),
+            Self::Error(error) => write!(f, "henia: {error}"),
+        }
+    }
+}
+
+/// `duration` as Go's `time.Duration.String` prints it, such as `1.5s`,
+/// `1m30s` or `250ms`.
+fn go_duration_text(duration: Duration) -> String {
+    fn fraction(value: u128, digits: u32) -> (String, u128) {
+        let scale = 10_u128.pow(digits);
+        let written = format!("{:0width$}", value % scale, width = digits as usize);
+        let written = written.trim_end_matches('0');
+        let text = if written.is_empty() {
+            String::new()
+        } else {
+            format!(".{written}")
+        };
+        (text, value / scale)
+    }
+    let nanos = duration.as_nanos();
+    if nanos == 0 {
+        return "0s".to_owned();
+    }
+    if nanos < 1_000_000_000 {
+        let (unit, digits) = if nanos < 1_000 {
+            ("ns", 0)
+        } else if nanos < 1_000_000 {
+            ("µs", 3)
+        } else {
+            ("ms", 6)
+        };
+        let (fraction, whole) = fraction(nanos, digits);
+        return format!("{whole}{fraction}{unit}");
+    }
+    let (fraction, seconds) = fraction(nanos, 9);
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    match (hours, minutes) {
+        (0, 0) => format!("{seconds}{fraction}s"),
+        (0, _) => format!("{minutes}m{seconds}{fraction}s"),
+        _ => format!("{hours}h{minutes}m{seconds}{fraction}s"),
+    }
 }
 
 impl fmt::Display for OwnCommand {

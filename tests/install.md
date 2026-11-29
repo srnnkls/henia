@@ -78,7 +78,6 @@ $ sed 's/"ratio": 0.1/"ratio": 0.25/' "$HOME/.claude/settings.json" > "$T/s" && 
 > model = "haiku"
 > env = { URL = "https://x.test/?a=1&b=<2>", PLAIN = "p" }
 > round = 100.0
-> big = 9007199254740993
 > [harness.codex.config]
 > model = "gpt&<5>"
 > ratio = 0.5

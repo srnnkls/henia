@@ -17,6 +17,7 @@ use satz::lint::Severity;
 use satz::markdown::{Document, Frontmatter, Item};
 use serde_json::Value;
 
+pub(crate) use check::markup_diagnostics;
 pub use check::{check, typed};
 pub use expand::{DocId, Includes, Targets, Unit, expand};
 
@@ -850,7 +851,7 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    fn error(id: DiagnosticId, origin: Origin, message: String) -> Self {
+    pub(crate) fn error(id: DiagnosticId, origin: Origin, message: String) -> Self {
         Self {
             id,
             severity: Severity::Error,
@@ -888,6 +889,28 @@ impl Diagnostic {
     #[must_use]
     pub fn notes(&self) -> &[String] {
         &self.notes
+    }
+}
+
+/// As henia-go prints it: `path[:line:column]: severity [id] message`, each
+/// note indented below.
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.origin.file())?;
+        if let Some(at) = self.origin.position() {
+            write!(f, ":{}:{}", at.line(), at.column())?;
+        }
+        write!(
+            f,
+            ": {} [{}] {}",
+            self.severity,
+            self.id.as_str(),
+            self.message
+        )?;
+        for note in &self.notes {
+            write!(f, "\n  note: {note}")?;
+        }
+        Ok(())
     }
 }
 
@@ -1111,6 +1134,24 @@ fn whole_file(file: &str) -> Origin {
     Origin::new(file, None)
         .or_else(|_| Origin::new("-", None))
         .unwrap_or_else(|_| unreachable!("the origin names a file"))
+}
+
+/// The diagnostics `component::load`'s `problems` raise in every document
+/// of their package: a `.henia/templates` directory is henia-go's
+/// `removed-composition`.
+#[must_use]
+pub fn load_diagnostics(problems: &[Problem<ComponentError>]) -> Vec<Diagnostic> {
+    problems
+        .iter()
+        .filter(|problem| matches!(problem.kind(), ComponentError::RemovedTemplates))
+        .map(|problem| {
+            Diagnostic::error(
+                DiagnosticId::RemovedComposition,
+                problem.origin().clone(),
+                problem.kind().to_string(),
+            )
+        })
+        .collect()
 }
 
 /// The declarations in effect: the built-ins, then

@@ -7,19 +7,28 @@ use std::fmt::{self, Write as _};
 use std::path::Path;
 
 use satz::Frontend as _;
+use satz::Origin;
 use satz::markdown::Frontmatter;
 use serde_json::{Map, Value};
 
 use crate::artifact::Source;
 use crate::build::{self, BuildError};
-use crate::component::{self, Declaration, Diagnostic, DocId, Expansion, Targets, Unit};
+use crate::component::{
+    self, Declaration, Diagnostic, DiagnosticId, DocId, Expansion, Targets, Unit,
+};
 use crate::config::{Config, Disclosure, RuntimeSettings};
+use crate::host::Host;
 use crate::library::{
     self, Address, AddressError, Library, LibrarySkill, Lookup, Miss, Package, PackageSettings,
     Part, Resolved, Resource, SkillId, SkillRef, Tier,
 };
-use crate::name::{Anchor, HarnessName, NonEmpty, PackageName, RelPath, Revision12, SkillName};
-use crate::preload::{self, Command, Discovered, OwnCommand, Placement, PreloadConfigError, Shape};
+use crate::name::{
+    Anchor, CommandLine, HarnessName, NonEmpty, PackageName, RelPath, Revision12, SkillName,
+};
+use crate::preload::{
+    self, Asker, Command, Discovered, Outcome, OwnCommand, Placement, PreloadConfigError, Refusal,
+    Sandbox, Shape, SkillDir,
+};
 use crate::profile::{HarnessConfig, ProfileLayers, wire::HarnessTable};
 use crate::reference::{MARKDOWN, RefTarget};
 use crate::slots::{self, Payload, Presentation, Provider, SlotName, ValueKind};
@@ -338,14 +347,21 @@ impl fmt::Display for Stopped {
             self.caller.to_string()
         )?;
         for diagnostic in &self.diagnostics {
-            let origin = diagnostic.origin();
-            match origin.position() {
-                Some(at) => write!(f, "{}:{}:{}: ", origin.file(), at.line(), at.column())?,
-                None => write!(f, "{}: ", origin.file())?,
-            }
-            writeln!(f, "{}", diagnostic.message())?;
+            writeln!(f, "{diagnostic}")?;
         }
         Ok(())
+    }
+}
+
+impl Stopped {
+    /// The render of `skill` for `caller` that `diagnostics` stopped.
+    #[must_use]
+    pub fn new(skill: SkillId, caller: Caller, diagnostics: NonEmpty<Diagnostic>) -> Self {
+        Self {
+            skill,
+            caller,
+            diagnostics,
+        }
     }
 }
 
@@ -457,7 +473,7 @@ pub fn show(
     };
     let resolved = match library::lookup(library, &address) {
         Lookup::Found(resolved) => resolved,
-        Lookup::Missing(miss) => return Shown::Missing(missed(library, &address, &miss)),
+        Lookup::Missing(miss) => return Shown::Missing(missed(library, address.skill(), &miss)),
     };
     let id = match &resolved {
         Resolved::Skill(id)
@@ -616,7 +632,9 @@ pub fn context(reading: Reading<'_>, skill: Result<SkillRef, AddressError>) -> C
     let id = match library::lookup(library, &address) {
         Lookup::Found(Resolved::Skill(id)) => id,
         Lookup::Found(_) => unreachable!("a whole-skill address resolves to its skill"),
-        Lookup::Missing(miss) => return ContextShown::Missing(missed(library, &address, &miss)),
+        Lookup::Missing(miss) => {
+            return ContextShown::Missing(missed(library, address.skill(), &miss));
+        }
     };
     let Some(found) = library.skill(&id) else {
         unreachable!("lookup resolves to a library skill");
@@ -785,6 +803,90 @@ pub fn fence(indent: &str, command: &str, output: &str) -> String {
     out
 }
 
+/// Where foreign preloads run: in the project, through the host, under the
+/// preload settings and the platform's sandbox, probed on first use.
+pub struct Runner<'a, H> {
+    host: &'a H,
+    settings: &'a preload::Settings,
+    project: &'a Path,
+    sandbox: OnceCell<Option<Sandbox>>,
+}
+
+impl<'a, H: Host> Runner<'a, H> {
+    /// Runs preloads in `project` through `host` under `settings`.
+    #[must_use]
+    pub fn new(host: &'a H, settings: &'a preload::Settings, project: &'a Path) -> Self {
+        Self {
+            host,
+            settings,
+            project,
+            sandbox: OnceCell::new(),
+        }
+    }
+
+    /// Checks `command`, asks the policy about it and runs it in the sandbox.
+    fn run(&self, asker: &Asker, dir: &Path, command: &CommandLine) -> Outcome {
+        let consulted = preload::consult(
+            self.host,
+            &Command::Foreign(command.clone()),
+            self.settings,
+            &SkillDir::new(dir.to_owned()),
+            self.project,
+            asker,
+        );
+        let checked = match consulted {
+            Ok(checked) => checked,
+            Err(outcome) => return outcome,
+        };
+        let sandbox = *self.sandbox.get_or_init(preload::sandbox::probe);
+        match preload::sandbox::run(&checked, self.project, self.settings, sandbox) {
+            Ok(run) => preload::outcome(Ok(checked), run),
+            Err(outcome) => outcome,
+        }
+    }
+}
+
+/// What `henia preload` prints and the outcome it ends with.
+#[derive(Debug, Clone)]
+pub struct Preloaded {
+    /// The printed text.
+    pub text: String,
+    /// The outcome.
+    pub outcome: Outcome,
+}
+
+/// What a run delivers below its command, as henia-go prints it.
+fn delivered(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Ran { output, notes } => {
+            let mut text = String::from_utf8_lossy(output).into_owned();
+            if notes.is_empty() {
+                return text;
+            }
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            let notes: Vec<String> = notes.iter().map(ToString::to_string).collect();
+            text + &notes.join("\n")
+        }
+        Outcome::Refused(refusal) => format!("henia: {refusal}"),
+        Outcome::RefusedAfterRewrite { refusal, policy } => {
+            format!("henia: {refusal} (after {policy} rewrote it)")
+        }
+        Outcome::PolicyFailed { policy, cause } => {
+            format!("henia: blocked: {policy} failed: {cause}")
+        }
+        Outcome::NoBash => "henia: not run: bash not found".to_owned(),
+        Outcome::Unsandboxable => "henia: not run: no write sandbox is available here; set [preload] unsandboxed = \"run\" in the user henia.toml to run preloads without one".to_owned(),
+        Outcome::Undeclared { skill } => format!(
+            "henia: {}",
+            Refusal::not_a_preload(format!("{skill} declares no such preload"))
+        ),
+        Outcome::ConfigError(error) => format!("henia: preload not run: {error}"),
+        Outcome::MissingSkill(_) => unreachable!("a missing skill is named where it is looked up"),
+    }
+}
+
 /// The in-process answers to henia's own preloads: slots, contents and
 /// context, against the library as the caller reads it.
 pub struct Answers<'a> {
@@ -875,13 +977,154 @@ impl<'a> Answers<'a> {
         Ok(found)
     }
 
+    /// What `command`, a preload of `skill`, delivers: henia's own answer,
+    /// else the outcome of running it.
+    pub fn deliver(
+        &self,
+        runner: &Runner<'_, impl Host>,
+        skill: &SkillId,
+        command: &CommandLine,
+    ) -> Delivered {
+        if let Command::Own(own) = preload::classify(command)
+            && let Some(answer) = self.answer(&own)
+        {
+            return Delivered::Resolved(answer);
+        }
+        Delivered::Ran(delivered(&self.run(runner, skill, command)))
+    }
+
+    /// `henia preload`: `command` when the skill written `skill` declares
+    /// it, answered or run as `show` delivers it, above its outcome.
+    pub fn preload(
+        &self,
+        runner: Result<&Runner<'_, impl Host>, &PreloadConfigError>,
+        skill: &str,
+        command: &CommandLine,
+    ) -> Preloaded {
+        let library = self.renderer.library;
+        let shown = |outcome: Outcome| Preloaded {
+            text: fence("", command.as_str(), &delivered(&outcome)),
+            outcome,
+        };
+        let Ok(written) = skill.parse::<SkillRef>() else {
+            return shown(Outcome::Refused(Refusal::not_a_preload(no_skill(skill))));
+        };
+        let id = match library::lookup(library, &Address::for_path(&written, "")) {
+            Lookup::Found(Resolved::Skill(id)) => id,
+            Lookup::Found(_) => unreachable!("a whole-skill address resolves to its skill"),
+            Lookup::Missing(miss) => {
+                let reason = missed(library, &written, &miss);
+                return Preloaded {
+                    text: fence(
+                        "",
+                        command.as_str(),
+                        &format!("henia: {}", Refusal::not_a_preload(reason)),
+                    ),
+                    outcome: Outcome::MissingSkill(miss),
+                };
+            }
+        };
+        if !self.declares(&id, command) {
+            return shown(Outcome::Undeclared {
+                skill: library::reference(library, &id),
+            });
+        }
+        let runner = match runner {
+            Ok(runner) => runner,
+            Err(error) => {
+                let outcome = Outcome::ConfigError(error.clone());
+                return Preloaded {
+                    text: format!("{}\n", delivered(&outcome)),
+                    outcome,
+                };
+            }
+        };
+        if let Command::Own(own) = preload::classify(command)
+            && let Some(answer) = self.answer(&own)
+        {
+            return Preloaded {
+                text: indented("", &answer),
+                outcome: Outcome::Ran {
+                    output: answer.into_bytes(),
+                    notes: Vec::new(),
+                },
+            };
+        }
+        shown(self.run(runner, &id, command))
+    }
+
+    /// Runs `command`, a foreign preload of `skill`, asking the policy as
+    /// the skill and the caller.
+    fn run(
+        &self,
+        runner: &Runner<'_, impl Host>,
+        skill: &SkillId,
+        command: &CommandLine,
+    ) -> Outcome {
+        let library = self.renderer.library;
+        let Some(found) = library.skill(skill) else {
+            unreachable!("a looked up skill is in the library");
+        };
+        let tier = library
+            .packages()
+            .iter()
+            .find(|package| package.name() == skill.package())
+            .map_or(Tier::Global, Package::tier);
+        let asker = Asker {
+            skill: skill.name().clone(),
+            package: skill.package().clone(),
+            tier,
+            caller: self.renderer.caller.clone(),
+        };
+        runner.run(&asker, found.dir(), command)
+    }
+
+    /// Whether `skill` declares `command`: its own `show --head`, `--toc`
+    /// or `context`, or a preload of its body as it renders neutrally or for
+    /// any harness its package configures.
+    fn declares(&self, skill: &SkillId, command: &CommandLine) -> bool {
+        if let Command::Own(
+            OwnCommand::ShowHead(own) | OwnCommand::ShowToc(own) | OwnCommand::Context(own),
+        ) = preload::classify(command)
+            && own.to_string() == skill.name().as_str()
+        {
+            return true;
+        }
+        let renderer = &self.renderer;
+        let harnesses = renderer
+            .library
+            .packages()
+            .iter()
+            .find(|package| package.name() == skill.package())
+            .and_then(|package| match package.settings() {
+                PackageSettings::Configured(config) => {
+                    Some(config.harnesses().keys().cloned().collect::<Vec<_>>())
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        std::iter::once(Caller::Neutral)
+            .chain(harnesses.into_iter().map(Caller::Harness))
+            .any(|caller| {
+                let reading = Reading {
+                    library: renderer.library,
+                    caller: &caller,
+                    layers: renderer.layers,
+                    declarations: renderer.declarations,
+                };
+                preload::find(&Renderer::new(reading).body(skill))
+                    .iter()
+                    .any(|found| preload::declares(found.command(), command))
+            })
+    }
+
     fn skill(&self, skill: &SkillRef) -> Result<SkillId, String> {
         let library = self.renderer.library;
         let address = Address::for_path(skill, "");
         match library::lookup(library, &address) {
             Lookup::Found(Resolved::Skill(id)) => Ok(id),
             Lookup::Found(_) => unreachable!("a whole-skill address resolves to its skill"),
-            Lookup::Missing(miss) => Err(missed(library, &address, &miss)),
+            Lookup::Missing(miss) => Err(missed(library, address.skill(), &miss)),
         }
     }
 
@@ -1044,26 +1287,48 @@ impl<'a> Renderer<'a> {
                 harnesses: build::targets(self.library, &config),
                 target,
             };
-            let units = self.units(&targets);
-            component::expand(&units, &targets, self.library)
-                .into_iter()
-                .collect()
+            let (units, untemplated) = self.units(&targets);
+            let mut expansions: BTreeMap<DocId, Expansion> =
+                component::expand(&units, &targets, self.library)
+                    .into_iter()
+                    .collect();
+            for (doc, diagnostic) in untemplated {
+                let diagnostics = NonEmpty::new(vec![diagnostic])
+                    .unwrap_or_else(|| unreachable!("one diagnostic is not empty"));
+                expansions.insert(doc, Expansion::Diagnostics(diagnostics));
+            }
+            expansions
         })
     }
 
-    /// A unit per skill document of the library, resources included.
-    fn units(&self, targets: &Targets) -> Vec<Unit> {
+    /// A unit per skill document of the library, resources included, its
+    /// body templated as build templates it, and the `invalid-template`
+    /// diagnostic of each body that does not template.
+    fn units(&self, targets: &Targets) -> (Vec<Unit>, Vec<(DocId, Diagnostic)>) {
         let known = build::known(self.library);
         let mut units = Vec::new();
+        let mut untemplated = Vec::new();
         for (package, id, skill) in self.library.ordered() {
             let (harness, _) = self.package_harness(package);
             let declarations = build::components(package, self.declarations);
             let raw: Map<String, Value> = skill.frontmatter().clone().into_iter().collect();
             let scope = build::scope(&known, targets, &harness, package.name(), &raw);
-            let mut unit = |doc, source: &Source| {
+            let mut unit = |doc: DocId, source: &Source| {
+                let document = build::templated_body(source, &scope).map_or_else(
+                    |message| {
+                        let origin = Origin::new(source.path().to_string_lossy(), None)
+                            .unwrap_or_else(|_| unreachable!("the origin names a file"));
+                        untemplated.push((
+                            doc.clone(),
+                            Diagnostic::error(DiagnosticId::InvalidTemplate, origin, message),
+                        ));
+                        build::body(source)
+                    },
+                    |(document, _)| document,
+                );
                 units.push(Unit {
                     doc,
-                    document: build::body(source),
+                    document,
                     declarations: declarations.clone(),
                     scope: scope.clone(),
                     variables: harness.variables().clone(),
@@ -1087,7 +1352,7 @@ impl<'a> Renderer<'a> {
             let main = Source::new(skill.main(), skill.main_text().to_owned());
             unit(DocId::Skill(id.clone()), &main);
         }
-        units
+        (units, untemplated)
     }
 
     /// The harness the skills of `package` render with for the caller: the
@@ -1175,12 +1440,9 @@ fn stale(
 }
 
 /// Why the skill of `address` is missing, as henia-go words it.
-fn missed(library: &Library, address: &Address, miss: &Miss) -> String {
-    let written = address.skill();
+fn missed(library: &Library, written: impl fmt::Display, miss: &Miss) -> String {
     match miss {
-        Miss::NoSkill { .. } => {
-            format!("no skill named \"{written}\" in the library; henia ls lists them")
-        }
+        Miss::NoSkill { .. } => no_skill(written),
         Miss::Ambiguous { candidates, .. } => {
             let ids: Vec<String> = candidates.iter().map(ToString::to_string).collect();
             format!("\"{written}\" is ambiguous; name one of {}", ids.join(", "))
@@ -1205,6 +1467,10 @@ fn missed(library: &Library, address: &Address, miss: &Miss) -> String {
             library::reference(library, skill)
         ),
     }
+}
+
+fn no_skill(written: impl fmt::Display) -> String {
+    format!("no skill named \"{written}\" in the library; henia ls lists them")
 }
 
 fn dotted(path: &NonEmpty<crate::name::ModuleSegment>) -> String {

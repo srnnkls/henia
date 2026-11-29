@@ -7,7 +7,7 @@ mod targets;
 mod units;
 pub mod wire;
 
-pub use targets::{HarnessTarget, TargetScope, targets};
+pub use targets::{HarnessTarget, TargetScope, homes, targets};
 pub use units::config_targets;
 
 use std::collections::BTreeMap;
@@ -412,7 +412,8 @@ impl Report {
         &self.units
     }
 
-    /// The config files whose henia-go units the install migrated.
+    /// The config files whose henia-go units the install migrated; a
+    /// `Conflicts` report carries a migration not yet written.
     #[must_use]
     pub fn migrated(&self) -> &BTreeMap<AbsPath, Migration> {
         &self.migrated
@@ -554,9 +555,12 @@ pub fn install(host: &impl Host, request: &Request<'_>) -> Result<InstallOutcome
         migrated,
         ..Report::default()
     };
-    let previous = record
+    let mut previous = record
         .switch(&request.target)
         .unwrap_or_else(|| RecordSet::empty(request.target.clone()));
+    if let Units::Meros(records) = &mut previous.units {
+        records.retain(|file, _| host.canonicalize(file.as_path()).is_ok());
+    }
     let whole = files::plan(host, request, &previous)?;
     let mut plans = Vec::new();
     for target in config_targets(request.config, request.build, &previous, &request.roots)? {

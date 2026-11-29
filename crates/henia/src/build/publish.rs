@@ -26,12 +26,15 @@ pub(super) fn publish(
         .iter()
         .find(|package| package.tier() == Tier::Project)
         .map(|package| package.root().to_owned());
+    let tables = super::harness::tables(library, config, &super::RenderContext::Build);
     let harnesses = builds
         .iter()
         .map(|build| {
-            let table = config.harnesses().tables().get(build.harness());
-            let harness = table
-                .map(|table| super::harness::harness_config(build.harness(), table, config, layers))
+            let harness = tables
+                .get(build.harness())
+                .map(|(table, owner)| {
+                    super::harness::harness_config(build.harness(), table, owner, layers)
+                })
                 .transpose()?;
             Ok((build.harness().clone(), harness))
         })
@@ -321,17 +324,20 @@ impl<H: Host> Writer<'_, H> {
         for build in builds {
             let dir = output.join(build.harness.as_str());
             let mut artifacts = 0;
+            let mut config = false;
             for (path, file) in &build.files {
                 let at = dir.join(path.as_path());
                 if let Err(error) = self.file(&build.harness, &at, file) {
                     errors.push((at, error));
                     continue;
                 }
-                if matches!(file.origin, OutputOrigin::Main(_) | OutputOrigin::Catalog) {
-                    artifacts += 1;
+                match file.origin {
+                    OutputOrigin::Main(_) | OutputOrigin::Catalog => artifacts += 1,
+                    OutputOrigin::Config(_) => config = true,
+                    _ => {}
                 }
             }
-            written.insert(build.harness.clone(), artifacts);
+            written.insert(build.harness.clone(), artifacts + usize::from(config));
         }
         (written, errors)
     }
