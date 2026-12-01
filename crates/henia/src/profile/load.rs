@@ -356,7 +356,7 @@ fn config_file(
     Ok(ConfigFile {
         path,
         root,
-        schema: toml.schema.map(SchemaUrl),
+        schema: toml.schema.filter(|url| !url.is_empty()).map(SchemaUrl),
         mode,
         value,
         arrays,

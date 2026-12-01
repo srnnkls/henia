@@ -366,6 +366,28 @@ $ cat /tmp/henia-test-config/claude/.mcp.json /tmp/henia-test-config/claude/sett
 $ rm -rf /tmp/henia-test-config
 ```
 
+## Empty Config Schema
+
+A profile layer's `schema = ""` means no schema: the config file has no
+`$schema` key, and build and lint check it against nothing.
+
+```scrut
+$ E="$T/empty-schema"; mkdir -p "$E/skills/a" "$E/.henia/harnesses/claude"
+> printf -- '---\nname: a\ndescription: A.\n---\n\n# A\n' > "$E/skills/a/SKILL.md"
+> printf '[config.files.main]\nschema = ""\n' > "$E/.henia/harnesses/claude/transform.toml"
+> printf '[harness.claude]\nprofile = "claude"\nartifacts = ["skills", "config"]\nstrict = true\n\n[harness.claude.config.permissions]\nallow = ["Read"]\n' > "$E/henia.toml"
+> cd "$E" && henia build --output out 2>&1; henia lint 2>&1; echo "lint exit $?"; cat out/claude/settings.json; cd - > /dev/null
+Built 2 artifact(s) in out
+lint exit 0
+{
+  "permissions": {
+    "allow": [
+      "Read"
+    ]
+  }
+}
+```
+
 ## Reference Forms
 
 Changed from henia-go (AD-13): the sugar and the long form are new, and each

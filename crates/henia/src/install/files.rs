@@ -101,6 +101,7 @@ pub(super) fn plan(
             file,
             Some(request.config),
             request.library,
+            request.build.served(),
         )?;
         let (state, unchanged) = state(host, group, rel, &bytes)?;
         group.files.push(Planned {

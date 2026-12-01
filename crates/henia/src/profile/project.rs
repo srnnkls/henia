@@ -618,10 +618,15 @@ impl HarnessConfig {
         Ok(unmarked(&text).0)
     }
 
-    /// `text` with its references rendered, without markers: the support
-    /// file form.
-    pub(crate) fn render_references(&self, text: &str, library: &Library) -> String {
-        unmarked(&self.references(text, None, &BTreeSet::new(), library).0).0
+    /// `text` with its references rendered, without markers, and those to a
+    /// `served` skill as its `henia show` command: the support file form.
+    pub(crate) fn render_references(
+        &self,
+        text: &str,
+        served: &BTreeSet<String>,
+        library: &Library,
+    ) -> String {
+        unmarked(&self.references(text, None, served, library).0).0
     }
 
     /// `text` with each reference the harness renders replaced, between
@@ -1018,25 +1023,24 @@ struct Written {
 }
 
 /// `body` under its `frontmatter`, as henia-go's `Artifact.Render` writes
-/// it, and the leading newlines dropped from `body`.
+/// it, and the leading newlines dropped from a `body` without frontmatter.
 fn document(frontmatter: &Map<String, Value>, body: &str) -> Result<(Written, usize), String> {
-    let trimmed = body.trim_start_matches('\n');
-    let dropped = body.len() - trimmed.len();
     if frontmatter.is_empty() {
+        let trimmed = body.trim_start_matches('\n');
         return Ok((
             Written {
                 text: trimmed.to_owned(),
                 header: 0,
             },
-            dropped,
+            body.len() - trimmed.len(),
         ));
     }
     let header = format!("---\n{}---\n\n", yaml(&Value::Object(frontmatter.clone()))?);
     Ok((
         Written {
             header: header.len(),
-            text: header + trimmed,
+            text: header + body,
         },
-        dropped,
+        0,
     ))
 }

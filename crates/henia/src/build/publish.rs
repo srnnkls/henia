@@ -327,7 +327,7 @@ impl<H: Host> Writer<'_, H> {
             let mut config = false;
             for (path, file) in &build.files {
                 let at = dir.join(path.as_path());
-                if let Err(error) = self.file(&build.harness, &at, file) {
+                if let Err(error) = self.file(build, &at, file) {
                     errors.push((at, error));
                     continue;
                 }
@@ -342,9 +342,16 @@ impl<H: Host> Writer<'_, H> {
         (written, errors)
     }
 
-    fn file(&self, harness: &HarnessName, at: &Path, file: &OutputFile) -> Result<(), BuildError> {
-        let config = self.harnesses.get(harness).and_then(Option::as_ref);
-        let (bytes, mode) = materialize(self.host, self.root, file, config, self.library)?;
+    fn file(&self, build: &HarnessBuild, at: &Path, file: &OutputFile) -> Result<(), BuildError> {
+        let config = self.harnesses.get(&build.harness).and_then(Option::as_ref);
+        let (bytes, mode) = materialize(
+            self.host,
+            self.root,
+            file,
+            config,
+            self.library,
+            &build.served,
+        )?;
         self.host.write(at, &bytes)?;
         self.host.set_mode(at, mode)?;
         Ok(())
@@ -352,8 +359,8 @@ impl<H: Host> Writer<'_, H> {
 }
 
 /// The bytes and mode of `file`: its bytes, a copy of its source, or its
-/// support source below `root` expanded for `config`, else with its
-/// replacements alone.
+/// support source below `root` expanded for `config` with the `served`
+/// skills, else with its replacements alone.
 ///
 /// # Errors
 ///
@@ -364,6 +371,7 @@ pub(crate) fn materialize(
     file: &OutputFile,
     config: Option<&HarnessConfig>,
     library: &Library,
+    served: &BTreeSet<String>,
 ) -> Result<(Vec<u8>, FileMode), HostError> {
     Ok(match &file.content {
         OutputContent::Bytes(bytes) => (bytes.clone(), file.mode),
@@ -379,7 +387,7 @@ pub(crate) fn materialize(
             let bytes = host.read(&source)?;
             let bytes = match config {
                 Some(config) => {
-                    super::expand_support(&source, &bytes, replacements, config, library)
+                    super::expand_served(&source, &bytes, replacements, config, library, served)
                 }
                 None => super::text::replace(&bytes, replacements),
             };

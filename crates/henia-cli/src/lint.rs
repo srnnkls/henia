@@ -433,7 +433,9 @@ impl View {
         Ok(documents)
     }
 
-    /// A project package per root, named `project` and `project.<n>`.
+    /// A project package per root, named `project` and `project.<n>`, with
+    /// the package files outside its artifact directories that its skills
+    /// map as resources.
     fn packages(&self, context: &Context) -> Vec<(Package, Vec<Source>)> {
         self.roots
             .iter()
@@ -444,12 +446,21 @@ impl View {
                 } else {
                     format!("project.{at}").parse().ok()?
                 };
+                let artifacts = ["skills", "commands", "agents"].map(|dir| root.join(dir));
+                let resources = if root.ends_with(STAND_IN) {
+                    Vec::new()
+                } else {
+                    context.sources(root)
+                };
                 let sources = files
                     .iter()
                     .filter_map(|(member, real)| {
                         let text = String::from_utf8(context.host.read(real).ok()?).ok()?;
                         Some(Source::new(member.clone(), text))
                     })
+                    .chain(resources.into_iter().filter(|source| {
+                        !artifacts.iter().any(|dir| source.path().starts_with(dir))
+                    }))
                     .collect();
                 Some((
                     Package::new(

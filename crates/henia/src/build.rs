@@ -10,7 +10,7 @@ pub(crate) use self::harness::{
 pub(crate) use self::publish::materialize;
 pub(crate) mod text;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::component::{Declaration, Diagnostic};
@@ -143,6 +143,7 @@ pub struct HarnessBuild {
     warnings: Vec<Warning>,
     failures: Vec<(ArtifactId, DocumentOutcome)>,
     transforms: BTreeMap<ArtifactId, String>,
+    served: BTreeSet<String>,
 }
 
 impl HarnessBuild {
@@ -183,6 +184,11 @@ impl HarnessBuild {
         self.transforms.get(id).map(String::as_str)
     }
 
+    /// The skills the harness serves through `henia show`.
+    pub(crate) fn served(&self) -> &BTreeSet<String> {
+        &self.served
+    }
+
     /// The build with each Markdown support file read through `host` from
     /// below `root`, expanded for `config`, passed through `resolve` and held
     /// as its bytes; a file that does not read stays as it is.
@@ -203,7 +209,8 @@ impl HarnessBuild {
             if !markdown || !matches!(file.content, OutputContent::Support { .. }) {
                 continue;
             }
-            let Ok((bytes, _)) = materialize(host, root, file, Some(config), library) else {
+            let Ok((bytes, _)) = materialize(host, root, file, Some(config), library, &self.served)
+            else {
                 continue;
             };
             let resolved = match String::from_utf8(bytes) {
@@ -451,6 +458,26 @@ pub fn expand_support(
     harness: &HarnessConfig,
     library: &Library,
 ) -> Vec<u8> {
+    expand_served(
+        path,
+        bytes,
+        replacements,
+        harness,
+        library,
+        &BTreeSet::new(),
+    )
+}
+
+/// [`expand_support`] with references to a `served` skill rendered as its
+/// `henia show` command.
+pub(crate) fn expand_served(
+    path: &Path,
+    bytes: &[u8],
+    replacements: &[(String, String)],
+    harness: &HarnessConfig,
+    library: &Library,
+    served: &BTreeSet<String>,
+) -> Vec<u8> {
     let markdown = path
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
@@ -458,7 +485,7 @@ pub fn expand_support(
         .ok()
         .filter(|_| markdown)
         .map(|text| {
-            let text = harness.render_references(text, library);
+            let text = harness.render_references(text, served, library);
             text::listings(&crate::slots::expand(&text), None).into_bytes()
         });
     text::replace(expanded.as_deref().unwrap_or(bytes), replacements)

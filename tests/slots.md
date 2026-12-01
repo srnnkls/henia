@@ -408,3 +408,55 @@ Branching:
 
 # gbranch
 ```
+
+An inlined slot keeps a project provider that keeps the global fallbacks beside
+it, as `slots --explain` selects both.
+
+```scrut
+$ skill "$G/acme/skills/orient" 'henia:\n  slots:\n    code.orientation:\n' ''
+> skill "$G/acme/skills/gmap" 'henia:\n  provides:\n    code.orientation:\n' '\nRun the map.\n'
+> O="$T/orient"; mkdir -p "$O" && git -C "$O" init -q
+> skill "$O/.henia/skills/local-orient" 'henia:\n  provides:\n    code.orientation: {priority: fallback}\n' '\nRead the tree.\n'
+> skill "$O/skills/demo" '' ''
+> mk "$O/AGENTS.md" '# Agents\n\n:slot[code.orientation]{.inline}\n\nDone.\n'
+> mk "$O/henia.toml" '[harness.claude]\nartifacts = ["skills"]\n\n[harness.claude.files]\n"CLAUDE.md" = { source = "AGENTS.md" }\n'
+> (cd "$O" && henia build >/dev/null && cat .henia/build/claude/CLAUDE.md)
+# Agents
+
+# local-orient
+
+Read the tree.
+
+# gmap
+
+Run the map.
+
+Done.
+```
+
+## Linting
+
+An offer of a slot nothing declares reports `unknown-slot` alone, whatever
+its kind.
+
+```scrut
+$ L="$T/undeclared"; mkdir -p "$L" && git -C "$L" init -q
+> skill "$L/skills/style" 'henia:\n  provides:\n    code.style.rust: {path: rust.md}\n    code.validation.rust: {command: cargo build}\n' ''
+> mk "$L/skills/style/rust.md" '# Rust\n'
+> (cd "$L" && henia lint; echo "exit $?") 2>&1
+skills/style/SKILL.md:6:5: error [unknown-slot] "code.style.rust" is not declared by any scanned document
+skills/style/SKILL.md:7:5: error [unknown-slot] "code.validation.rust" is not declared by any scanned document
+Error: lint found 2 diagnostic(s)
+exit 1
+```
+
+Lint does not check an offer's kind against a declared slot's type.
+
+```scrut
+$ L="$T/declared"; mkdir -p "$L" && git -C "$L" init -q
+> skill "$L/skills/code" 'henia:\n  slots:\n    code.style:\n' '\n:slot[code.style]\n'
+> skill "$L/skills/style" 'henia:\n  provides:\n    code.style.rust: {path: rust.md}\n' ''
+> mk "$L/skills/style/rust.md" '# Rust\n'
+> (cd "$L" && henia lint; echo "exit $?") 2>&1
+exit 0
+```

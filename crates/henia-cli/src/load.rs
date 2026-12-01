@@ -348,7 +348,7 @@ impl Context {
 
     /// The files of the package at `root`: its skills, commands and
     /// agents, and every file when a skill maps package resources.
-    fn sources(&self, root: &Path) -> Vec<Source> {
+    pub(crate) fn sources(&self, root: &Path) -> Vec<Source> {
         let mut paths: Vec<PathBuf> = ["skills", "commands", "agents"]
             .iter()
             .flat_map(|dir| self.host.walk(&root.join(dir)).unwrap_or_default())

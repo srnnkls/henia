@@ -101,6 +101,17 @@ fn config(text: &str) -> Config {
     )])
 }
 
+/// The `[harness.X]` tables of the package config `text`, as written.
+fn written_tables(text: &str) -> BTreeMap<HarnessName, HarnessTable> {
+    toml::from_str::<crate::config::wire::HeniaToml>(text)
+        .unwrap_or_else(|error| panic!("{text:?} parses: {error}"))
+        .harness
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, table)| (parsed(&name), table))
+        .collect()
+}
+
 /// `[harness.<name>]` holding `settings`, then each `(table, body)` as
 /// `[harness.<name>.<table>]`.
 fn harness(name: &str, settings: &str, tables: &[(&str, &str)]) -> String {
@@ -435,10 +446,11 @@ fn dependency_skills_render_with_their_package_settings() {
     let dep_root = "/deps/dep";
     let dep_config = PathBuf::from(format!("{dep_root}/henia.toml"));
     let project_tables = harness("t", "", &[("tools", "read = \"ProjRead\"\n")]);
+    let dep_tables = harness("t", "", &[("tools", "bash = \"DepBash\"\n")]);
     let dep_build = merged(&[
         layer(
             LayerOrigin::Package(parsed("dep"), dep_config.clone()),
-            &harness("t", "", &[("tools", "bash = \"DepBash\"\n")]),
+            &dep_tables,
         ),
         layer(
             LayerOrigin::ProjectOverride(PathBuf::from(PROJECT_CONFIG)),
@@ -452,7 +464,7 @@ fn dependency_skills_render_with_their_package_settings() {
         PackageSettings::Configured(Box::new(PackageConfig::new(
             dep_config,
             dep_build,
-            BTreeMap::new(),
+            written_tables(&dep_tables),
             BTreeMap::new(),
             Vec::new(),
         ))),
@@ -475,14 +487,15 @@ fn dependency_skills_render_with_their_package_settings() {
         RenderContext::Build,
     );
     assert_eq!(
-        body(emitted(&builds, "t", "skills/borrowed/SKILL.md")),
-        "Run `ProjRead` and `DepBash`.\n",
-        "a dependency skill takes its package's tools under the project's"
-    );
-    assert_eq!(
         body(emitted(&builds, "t", "skills/local/SKILL.md")),
-        "Run `ProjRead` and `!bash`.\n",
-        "a dependency's tools stay out of project skills"
+        "Run `ProjRead` and `DepBash`.\n",
+        "a project skill takes the owning dependency's tools under the project's"
+    );
+    assert!(
+        !harness_build(&builds, "t")
+            .files
+            .contains_key(&parsed::<RelPath>("skills/borrowed/SKILL.md")),
+        "a dependency skill stays dynamic under the harness its package owns"
     );
 }
 
@@ -1537,7 +1550,7 @@ fn configured_dependency(
         PackageSettings::Configured(Box::new(PackageConfig::new(
             config_path,
             build,
-            BTreeMap::new(),
+            written_tables(harness_text),
             BTreeMap::new(),
             components,
         ))),
@@ -1603,18 +1616,12 @@ fn dependency_harness_defaults() {
             "---\nform: text\nbody:\n  kind: none\n---\n{{% if {name} is defined %}}{{{{ {name} }}}}{{% endif %}}\n"
         )
     };
-    for (case, variables, own_text, dep_text) in [
-        (
-            "dependency defaults",
-            "",
-            "Flavor: .",
-            "Flavor: dependency, mode: strict.",
-        ),
+    for (case, variables, own_text) in [
+        ("dependency defaults", "", "Flavor: dependency."),
         (
             "project overrides",
             "flavor = \"project\"\n",
             "Flavor: project.",
-            "Flavor: project, mode: strict.",
         ),
     ] {
         let fake = Fake::default();
@@ -1648,13 +1655,15 @@ fn dependency_harness_defaults() {
             RenderContext::Build,
         )
         .unwrap_or_else(|error| panic!("{case}: the build publishes: {error}"));
-        for (skill, want) in [("own", own_text), ("dep", dep_text)] {
-            let document = published_text(&fake, &format!("/out/claude/skills/{skill}/SKILL.md"));
-            assert!(
-                document.contains(want),
-                "{case}: {skill}: {document:?} lacks {want:?}"
-            );
-        }
+        let document = published_text(&fake, "/out/claude/skills/own/SKILL.md");
+        assert!(
+            document.contains(own_text),
+            "{case}: own: {document:?} lacks {own_text:?}"
+        );
+        assert!(
+            !fake.exists("/out/claude/skills/dep/SKILL.md"),
+            "{case}: a dependency skill stays dynamic under the harness its package owns"
+        );
     }
 }
 
@@ -2251,13 +2260,55 @@ fn a_condition_reads_its_own_package_variables() {
     );
     let local = emitted(&builds, "t", "skills/local/SKILL.md");
     assert!(
-        local.contains("Shared.") && !local.contains("Dep only."),
-        "a project skill does not read a dependency's variables: {local}"
+        local.contains("Shared.") && local.contains("Dep only."),
+        "a project skill reads the owning dependency's variables: {local}"
     );
-    let borrowed = emitted(&builds, "t", "skills/borrowed/SKILL.md");
     assert!(
-        borrowed.contains("Dep only."),
-        "a dependency skill reads its own variables: {borrowed}"
+        !harness_build(&builds, "t")
+            .files
+            .contains_key(&parsed::<RelPath>("skills/borrowed/SKILL.md")),
+        "a dependency skill stays dynamic under the harness its package owns"
+    );
+}
+
+#[test]
+fn project_skills_render_under_the_harness_a_dependency_owns() {
+    let dep_root = "/p/.henia/sources/dep";
+    let project_text = harness("claude", "", &[("tools", "read = \"ProjRead\"\n")]);
+    let dependency = configured_dependency(
+        dep_root,
+        &harness(
+            "claude",
+            "",
+            &[
+                ("tools", "bash = \"DepBash\"\n"),
+                ("variables", "model_strong = \"DEP\"\n"),
+            ],
+        ),
+        &project_text,
+        &[],
+    );
+    let text = "Run `!read` and `!bash`. Model: {{ model_strong }}.\n";
+    let library = library::open(vec![
+        (
+            project_package(),
+            sources(ROOT, &[skill("local", "", text)]),
+        ),
+        (
+            dependency,
+            sources(dep_root, &[skill("borrowed", "", text)]),
+        ),
+    ]);
+    let builds = built_in(
+        &library,
+        &config(&project_text),
+        &declarations(&[]),
+        RenderContext::Build,
+    );
+    assert_eq!(
+        body(emitted(&builds, "claude", "skills/local/SKILL.md")),
+        "Run `ProjRead` and `DepBash`. Model: DEP.\n",
+        "the first dependency that writes a harness owns it, the project's table over its own"
     );
 }
 

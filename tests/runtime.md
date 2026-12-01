@@ -68,6 +68,20 @@ $ C="$T/no-catalog"; mkdir -p "$C/skills/a" "$C/skills/b"
 a
 ```
 
+A harness file renders references as its harness's skills do: a dynamic skill
+as its `henia show` command, a built skill as its invocation.
+
+```scrut
+$ I="$T/instructions"; mk "$I/skills/test/SKILL.md" '---\nname: test\ndescription: Test.\n---\n\n# Test\n'
+> mk "$I/skills/fix/SKILL.md" '---\nname: fix\ndescription: Fix.\n---\n\n# Fix\n'
+> mk "$I/AGENTS.md" '# Agents\n\nRun :$test, or :$fix.\n'
+> printf '[harness.claude]\nprofile = "claude"\nartifacts = ["skills"]\n\n[harness.claude.skills]\ndefault = "dynamic"\nstatic = ["fix"]\n\n[harness.claude.files]\n"CLAUDE.md" = { source = "AGENTS.md" }\n' > "$I/henia.toml"
+> henia build "$I" --output "$T/instructions-build" > /dev/null && cat "$T/instructions-build/claude/CLAUDE.md"
+# Agents
+
+Run `henia show test`, or `/fix`.
+```
+
 ## Catalog
 
 ```scrut
@@ -828,6 +842,86 @@ Checks:
 
 Use `henia show checks` first.
 
+```
+
+A dependency's skill is hybrid like a project skill, whether or not its package
+has a `henia.toml`: claude gets the head preload, not the skill's body.
+
+```scrut
+$ D="$T/dep"; mk "$D/skills/dep/SKILL.md" '---\nname: dep\ndescription: Dependency guide.\n---\n\n# Dep\n\nBody text.\n'
+> mk "$D/henia.toml" ''
+> git -C "$D" init -q && git -C "$D" add -A && git -C "$D" -c user.name=t -c user.email=t@t commit -qm init
+> C="$T/consumer"; mkdir -p "$C" && git -C "$C" init -q
+> printf '[dependencies.dep]\npath = "../dep"\nskills = ["dep"]\n\n[harness.claude]\nprofile = "claude"\nartifacts = ["skills"]\n\n[harness.claude.skills]\ndefault = "dynamic"\nhybrid = ["dep"]\n' > "$C/henia.toml"
+> (cd "$C" && henia sync > /dev/null && henia build --output "$T/consumer-build" > /dev/null) && cat "$T/consumer-build/claude/skills/dep/SKILL.md"
+---
+allowed-tools: Bash(henia show *)
+description: Dependency guide.
+name: dep
+---
+
+!`henia show dep --head`
+```
+
+A dependency whose `henia.toml` configures no harness renders with the
+project's harness settings, not only its modes.
+
+```scrut
+$ D="$T/plain"; mk "$D/skills/tooled/SKILL.md" '---\nname: tooled\ndescription: Tooled.\n---\n\n# Tooled\n\nRun `!bash`.\n'
+> mk "$D/henia.toml" ''
+> git -C "$D" init -q && git -C "$D" add -A && git -C "$D" -c user.name=t -c user.email=t@t commit -qm init
+> C="$T/plain-consumer"; mkdir -p "$C" && git -C "$C" init -q
+> printf '[dependencies.plain]\npath = "../plain"\nskills = ["tooled"]\n\n[harness.claude]\nprofile = "claude"\nartifacts = ["skills"]\n\n[harness.claude.tools]\nbash = "Shell"\n' > "$C/henia.toml"
+> (cd "$C" && henia sync > /dev/null && henia build --output "$T/plain-build" > /dev/null) && sed -n '/^# Tooled/,$p' "$T/plain-build/claude/skills/tooled/SKILL.md"
+# Tooled
+
+Run `Shell`.
+```
+
+Each dependency that configures the harness keeps its own skill modes, the
+project's listed modes applied over them.
+
+```scrut
+$ for i in 1 2; do D="$T/owner$i"
+>   mk "$D/skills/o${i}a/SKILL.md" "---\nname: o${i}a\ndescription: A $i.\n---\n\n# O${i}a\n\nBody.\n"
+>   mk "$D/skills/o${i}b/SKILL.md" "---\nname: o${i}b\ndescription: B $i.\n---\n\n# O${i}b\n\nBody.\n"
+>   if [ $i = 1 ]; then mode=static; else mode=dynamic; fi
+>   printf '[harness.claude]\nprofile = "claude"\nartifacts = ["skills"]\n\n[harness.claude.skills]\ndefault = "%s"\nhybrid = ["o%sb"]\n' "$mode" "$i" > "$D/henia.toml"
+>   git -C "$D" init -q && git -C "$D" add -A && git -C "$D" -c user.name=t -c user.email=t@t commit -qm init
+> done
+> C="$T/owners-consumer"; mkdir -p "$C" && git -C "$C" init -q
+> printf '[dependencies.owner1]\npath = "../owner1"\nskills = ["o1a", "o1b"]\n\n[dependencies.owner2]\npath = "../owner2"\nskills = ["o2a", "o2b"]\n\n[harness.claude]\nprofile = "claude"\nartifacts = ["skills"]\n\n[harness.claude.skills]\nhybrid = ["o1a"]\n' > "$C/henia.toml"
+> (cd "$C" && henia sync > /dev/null && henia build --output "$T/owners-build" > /dev/null) && (cd "$T/owners-build/claude/skills" && ls && cat o2b/SKILL.md)
+henia
+o1a
+o1b
+o2b
+---
+allowed-tools: Bash(henia show *)
+description: B 2.
+name: o2b
+---
+
+!`henia show o2b --head`
+```
+
+A hybrid skill without head blocks keeps henia-go's blank lines after its
+frontmatter.
+
+```scrut
+$ B="$T/bare"; mk "$B/skills/bare/SKILL.md" '---\nname: bare\ndescription: Bare.\n---\n\n# Bare\n\nText.\n'
+> printf '[harness.codex]\nprofile = "codex"\nartifacts = ["skills"]\n\n[harness.codex.skills]\nhybrid = ["bare"]\n' > "$B/henia.toml"
+> henia build "$B" --output "$T/bare-build" > /dev/null && cat -e "$T/bare-build/codex/skills/bare/SKILL.md"
+---$
+description: Bare.$
+name: bare$
+---$
+$
+$
+$
+run first: `henia show bare --toc`$
+$
+run first: `henia context bare`$
 ```
 
 ```scrut

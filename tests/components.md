@@ -195,6 +195,20 @@ run first: `henia context git`
 - Read the guide.
 ```
 
+## Kept directives
+
+With `directives = "keep"`, a kept container is re-fenced to its nesting after
+the components inside it expand.
+
+```scrut
+$ proj kept && printf 'directives = "keep"\n' >> henia.toml && comp routes
+> mk .henia/components/instruction.md '---\nform: container\ndoc: Kept.\nattributes:\n  priority:\n    type: enum\n    values: [high]\nbody:\n  kind: markdown\nrender: keep\n---\n'
+> skill code '' '# Code\n\n::::instruction{priority=high}\n:::routes\n| Argument | Action |\n|---|---|\n| fix | debug |\n:::\n\nNo inference.\n::::\n\nEnd.\n'
+> out codex code | grep '^:'
+:::instruction{priority="high"}
+:::
+```
+
 ## Directive-free skills
 
 A skill without directives builds exactly as before components, whatever
@@ -227,6 +241,18 @@ $
 ~~~go$
 x := 1$
 ~~~$
+```
+
+Blank lines between the frontmatter and the body stay as written.
+
+```scrut
+$ proj spaced && mk skills/spaced/SKILL.md '---\nname: spaced\ndescription: Spaced.\n---\n\n\n# Spaced\n\nText.\n'
+> out codex spaced > /dev/null; sed '1,/^---$/d' "$(built codex spaced)" | cat -e
+$
+$
+# Spaced$
+$
+Text.$
 ```
 
 ## Harness selection

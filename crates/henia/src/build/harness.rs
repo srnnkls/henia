@@ -130,9 +130,22 @@ fn owner_table(
         }
     }
     table.strict = Some(project.and_then(|project| project.strict).unwrap_or(false));
+    owner_modes(library, config, context, name, table)
+}
+
+/// `table` with the project's mode lists for the harness `name` applied,
+/// outside a global install.
+fn owner_modes(
+    library: &Library,
+    config: &Config,
+    context: &RenderContext,
+    name: &HarnessName,
+    mut table: profile::wire::HarnessTable,
+) -> profile::wire::HarnessTable {
     if matches!(context, RenderContext::Install(InstallScope::Global)) {
         return table;
     }
+    let project = config.harnesses().tables().get(name);
     let own = |kind: ArtifactKind| own_artifacts(library, kind);
     let listed =
         |kind: fn(&profile::wire::HarnessTable) -> &Option<profile::wire::ArtifactsToml>| {
@@ -349,15 +362,7 @@ pub(crate) fn plan<'a>(
     harness: &HarnessConfig,
     context: &RenderContext,
 ) -> Result<Plan<'a>, BuildError> {
-    let packages = Packages::new(library, declarations, layers, context);
-    let projected: BTreeSet<SkillId> = built_skills(library, context)
-        .filter(|skill| harness.projects_skill(skill.id().name()))
-        .map(|skill| skill.id().clone())
-        .collect();
-    let served = built_skills(library, context)
-        .filter(|skill| !projected.contains(skill.id()) || manual(skill))
-        .map(|skill| skill.id().name().to_string())
-        .collect();
+    let packages = Packages::new(library, config, declarations, layers, context);
     let mut planner = Planner {
         library,
         packages: &packages,
@@ -369,12 +374,12 @@ pub(crate) fn plan<'a>(
             units: Vec::new(),
             sources: Vec::new(),
             pending: Vec::new(),
-            served,
+            served: BTreeSet::new(),
             targets: Targets {
                 target: harness.name().clone(),
                 harnesses: targets(library, config),
             },
-            projected,
+            projected: BTreeSet::new(),
             failures: Vec::new(),
             failed: BTreeMap::new(),
         },
@@ -382,7 +387,12 @@ pub(crate) fn plan<'a>(
     planner.skills()?;
     planner.documents()?;
     planner.check();
-    Ok(planner.plan)
+    let mut plan = planner.plan;
+    plan.served = built_skills(library, context)
+        .filter(|skill| !plan.projected.contains(skill.id()) || manual(skill))
+        .map(|skill| skill.id().name().to_string())
+        .collect();
+    Ok(plan)
 }
 
 /// Whether only the user invokes `skill`: its `henia.auto_invoke` is false.
@@ -448,6 +458,7 @@ pub(crate) fn known(library: &Library) -> BTreeMap<PackageName, BTreeSet<VarName
 /// package that owns its harness, its own config.
 struct Packages<'a> {
     library: &'a Library,
+    config: &'a Config,
     declarations: BTreeMap<PackageName, Vec<Declaration>>,
     layers: &'a ProfileLayers,
     context: &'a RenderContext,
@@ -456,6 +467,7 @@ struct Packages<'a> {
 impl<'a> Packages<'a> {
     fn new(
         library: &'a Library,
+        config: &'a Config,
         project: &[Declaration],
         layers: &'a ProfileLayers,
         context: &'a RenderContext,
@@ -467,6 +479,7 @@ impl<'a> Packages<'a> {
             .collect();
         Self {
             library,
+            config,
             declarations,
             layers,
             context,
@@ -481,29 +494,37 @@ impl<'a> Packages<'a> {
     }
 
     /// The harness a package's documents render for: its own config's
-    /// table, the project's settings layered over it, when it configures
-    /// the harness.
+    /// table with the project's mode lists when it writes one for the
+    /// harness, else the project's.
     fn harness(
         &self,
         name: &PackageName,
         project: &HarnessConfig,
     ) -> Result<HarnessConfig, BuildError> {
-        let own = self
+        let harness = project.name();
+        let owner = self
             .package(name)
             .and_then(|package| match package.settings() {
-                PackageSettings::Configured(config)
-                    if owns_harness(self.context, package.tier()) =>
+                PackageSettings::Configured(own)
+                    if owns_harness(self.context, package.tier())
+                        && own.harnesses().contains_key(harness) =>
                 {
-                    Some(config.build())
+                    let table = own.build().harnesses().tables().get(harness)?;
+                    Some((own.build(), table))
                 }
                 _ => None,
             });
-        let table =
-            own.and_then(|config| Some((config, config.harnesses().tables().get(project.name())?)));
-        match table {
-            Some((config, table)) => harness_config(project.name(), table, config, self.layers),
-            None => Ok(project.clone()),
-        }
+        let Some((own, table)) = owner else {
+            return Ok(project.clone());
+        };
+        let table = owner_modes(
+            self.library,
+            self.config,
+            self.context,
+            harness,
+            table.clone(),
+        );
+        harness_config(harness, &table, own, self.layers)
     }
 }
 
@@ -599,9 +620,10 @@ impl Planner<'_, '_> {
             };
             self.untransformed(&main, &raw, &harness);
             self.unit(doc.clone(), package, main, document, &scope, &harness);
-            if !self.plan.projected.contains(skill.id()) {
+            if !harness.projects_skill(skill.id().name()) {
                 continue;
             }
+            self.plan.projected.insert(skill.id().clone());
             let id = ArtifactId::Skill(skill.id().clone());
             if let Some((file, message)) = untemplated {
                 let canonical = file.to_string_lossy().into_owned();
@@ -838,13 +860,20 @@ impl<'a> Build<'a> {
             component::expand_for_render(&units, &targets, self.library, &failed)
                 .into_iter()
                 .collect();
+        let whole: BTreeSet<ArtifactId> = pending
+            .iter()
+            .filter(|document| match &document.id {
+                ArtifactId::Skill(id) => !document.harness.hybrid_skill(id.name()),
+                _ => false,
+            })
+            .map(|document| document.id.clone())
+            .collect();
         self.render(pending, expansions, &served)?;
         let failed: BTreeSet<_> = self.failures.iter().map(|(id, _)| id.clone()).collect();
         let built: Vec<_> = built_skills(self.library, self.context)
             .filter(|skill| {
-                projected.contains(skill.id())
-                    && !self.harness.hybrid_skill(skill.id().name())
-                    && !failed.contains(&ArtifactId::Skill(skill.id().clone()))
+                let id = ArtifactId::Skill(skill.id().clone());
+                whole.contains(&id) && !failed.contains(&id)
             })
             .collect();
         for skill in built {
@@ -906,6 +935,7 @@ impl<'a> Build<'a> {
             warnings: self.warnings,
             failures: self.failures,
             transforms: self.transforms,
+            served,
         })
     }
 

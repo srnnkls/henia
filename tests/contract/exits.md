@@ -47,6 +47,37 @@ $ henia lint "$T/clean"; echo "exit $?"
 exit 0
 ```
 
+A package resource the package holds lints clean from the package root.
+
+```scrut
+$ mk "$T/pkg/skills/guide/SKILL.md" '---\nname: guide\ndescription: Guide.\nhenia:\n  resources:\n    package:\n      blueprints/: blueprints/\n---\n\n# Guide\n'
+> mk "$T/pkg/blueprints/README.md" '# Blueprints\n'
+> (cd "$T/pkg" && henia lint); echo "exit $?"
+exit 0
+```
+
+A link into a package-mapped resource resolves through the mapping: a mapped
+file and its headings lint clean, a missing file or heading is broken.
+
+```scrut
+$ mk "$T/mapped/skills/guide/SKILL.md" '---\nname: guide\ndescription: Guide.\nhenia:\n  resources:\n    package:\n      languages/: languages/\n---\n\n# Guide\n\nSee [naming](languages/rust/quality.md#naming), [gone](languages/rust/gone.md) and [nowhere](languages/rust/quality.md#nowhere).\n\nRun `henia show guide/languages/rust/quality.md`.\n'
+> mk "$T/mapped/languages/rust/quality.md" '# Quality\n\n## Naming\n\nName well.\n'
+> (cd "$T/mapped" && henia lint); echo "exit $?"
+skills/guide/SKILL.md:12:50: warning [broken-link] local reference does not exist: languages/rust/gone.md
+skills/guide/SKILL.md:12:85: warning [broken-link] Markdown heading anchor does not exist: languages/rust/quality.md#nowhere
+exit 0
+```
+
+A broken `henia show` reference in inline code is reported at the column
+after its opening backtick.
+
+```scrut
+$ mk "$T/shown/skills/guide/SKILL.md" '---\nname: guide\ndescription: Guide.\n---\n\n# Guide\n\nRun `henia show guide/a.md`.\n'
+> (cd "$T/shown" && henia lint); echo "exit $?"
+skills/guide/SKILL.md:8:6: warning [broken-link] local reference does not exist: henia show guide/a.md
+exit 0
+```
+
 ```scrut
 $ henia lint; echo "exit $?"; henia lint --strict; echo "exit $?"
 .henia/skills/code/SKILL.md:8:6: warning [broken-link] local reference does not exist: notes.md

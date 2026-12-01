@@ -281,7 +281,8 @@ pub(crate) fn failed<'a>(
 }
 
 /// `build` with henia's own preloads in its Markdown support files, read
-/// from below `root`, answered for its harness.
+/// from below `root`, answered for its harness over the library the
+/// project's runtime commands read, the global packages' without a project.
 pub(crate) fn resolved(
     context: &Context,
     prepared: &Prepared,
@@ -289,10 +290,18 @@ pub(crate) fn resolved(
     config: &HarnessConfig,
     root: Option<&Path>,
 ) -> HarnessBuild {
+    let runtime;
+    let library = match root {
+        Some(_) => {
+            runtime = context.library(&[]);
+            &runtime
+        }
+        None => &prepared.library,
+    };
     let caller = Caller::Harness(build.harness().clone());
-    let layers = context.package_layers(&prepared.library);
+    let layers = context.package_layers(library);
     let answers = Answers::new(Reading {
-        library: &prepared.library,
+        library,
         caller: &caller,
         layers: &layers,
         declarations: &prepared.declarations,

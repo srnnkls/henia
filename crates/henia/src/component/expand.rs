@@ -353,16 +353,26 @@ impl<I: Includes> Expander<'_, '_, I> {
         self.call(item, declaration, body)
     }
 
-    /// `item` as written, its children expanded unless they are text.
-    fn keep(&mut self, mut item: Item, body: Option<&[Item]>) -> Vec<Item> {
+    /// `item` as written, its children expanded unless they are text; with
+    /// children that expanded, re-fenced to its new nesting.
+    fn keep(&mut self, item: Item, body: Option<&[Item]>) -> Vec<Item> {
         let text = self
             .table
             .get(directive_name(&item))
             .is_some_and(|declaration| matches!(declaration.body, BodySpec::Text { .. }));
-        if !text {
-            item.children = self.items(std::mem::take(&mut item.children), body);
+        if text {
+            return vec![item];
         }
-        vec![item]
+        let children = self.items(item.children.clone(), body);
+        if children == item.children {
+            return vec![item];
+        }
+        let mut refenced = Item::new(item.kind.clone(), item.origin.clone());
+        refenced.attrs.clone_from(&item.attrs);
+        refenced.text.clone_from(&item.text);
+        refenced.expansion.clone_from(&item.expansion);
+        refenced.children = children;
+        item.replace([refenced])
     }
 
     /// Renders a call of a component with a template, its body expanded

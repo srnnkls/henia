@@ -92,6 +92,8 @@ pub(super) struct RefNode {
 pub(super) struct Base<'a> {
     pub(super) docs: Vec<Doc>,
     pub(super) known: BTreeSet<PathBuf>,
+    /// The package files mapped into skills, by their path inside the skill.
+    pub(super) mapped: BTreeMap<PathBuf, Source>,
     /// Whether a path outside `known` exists.
     pub(super) exists: fn(&Path) -> bool,
     pub(super) slots: SlotFacts,
@@ -163,9 +165,7 @@ impl SlotFacts {
                 | InvalidCause::Application(message)
                 | InvalidCause::Config(message) => message,
                 InvalidCause::NoSkill(skill) => format!("no skill {skill} to provide it"),
-                InvalidCause::Payload { expected, found } => {
-                    format!("slot {slot} takes a {expected}, not a {found}")
-                }
+                InvalidCause::Payload { .. } => continue,
                 InvalidCause::MissingPath(path) => format!("{path} does not exist"),
             };
             facts
@@ -219,7 +219,8 @@ impl Base<'_> {
                         DocKind::Resource
                     },
                 })),
-                Tier::Dependency | Tier::Global => {
+                Tier::Global => {}
+                Tier::Dependency => {
                     docs.extend(
                         skill
                             .files()
@@ -297,6 +298,20 @@ impl Base<'_> {
         (docs, known)
     }
 
+    /// The package files `henia.resources.package` maps into each skill,
+    /// by their path inside it.
+    pub(super) fn mapped(library: &Library) -> BTreeMap<PathBuf, Source> {
+        library
+            .ordered()
+            .flat_map(|(_, _, skill)| {
+                skill
+                    .package_files()
+                    .iter()
+                    .map(|(rel, source)| (skill.dir().join(rel.as_path()), source.clone()))
+            })
+            .collect()
+    }
+
     /// Every file of the library and the directories holding them.
     pub(super) fn known(library: &Library) -> BTreeSet<PathBuf> {
         let mut known = BTreeSet::new();
@@ -369,7 +384,7 @@ impl Base<'_> {
             .filter(|node| node.node().kind == "file")
             .filter_map(|node| Some((node.id(), node.node().attrs.get("file")?.clone())))
             .collect();
-        let mut anchors = Anchors::new(staged, &self.docs);
+        let mut anchors = Anchors::new(staged, &self.docs, &self.mapped);
         let mut alternates = Vec::new();
         for (file, path) in files {
             let Some(doc) = sources.get(&path) else {
@@ -484,7 +499,8 @@ impl Base<'_> {
         anchor: &str,
         anchors: &mut Anchors<'_>,
     ) -> Vec<(&'static str, String)> {
-        if !self.known.contains(local) && !(self.exists)(local) {
+        if !self.known.contains(local) && !self.mapped.contains_key(local) && !(self.exists)(local)
+        {
             return vec![("exists", "false".to_owned())];
         }
         let mut attrs = vec![("exists", "true".to_owned())];
@@ -516,6 +532,11 @@ impl Base<'_> {
             })
             .collect();
         for (id, mut link, dir) in links {
+            let inside = link.origin.position().map(|at| {
+                Position::new(at.span(), at.line()..=at.end_line(), at.column() + 1)
+                    .unwrap_or_else(|_| at.clone())
+            });
+            link.origin = link.origin.with_position(inside);
             let path = link.attrs.get("path").cloned();
             if let (Some(dir), Some(path)) = (dir.filter(|dir| !dir.is_empty()), path) {
                 let local = Path::new(&dir).join(path);
@@ -689,12 +710,21 @@ struct Anchors<'s> {
 }
 
 impl<'s> Anchors<'s> {
-    fn new(staged: &'s BTreeMap<PathBuf, Staged>, docs: &'s [Doc]) -> Self {
+    fn new(
+        staged: &'s BTreeMap<PathBuf, Staged>,
+        docs: &'s [Doc],
+        mapped: &'s BTreeMap<PathBuf, Source>,
+    ) -> Self {
         Self {
             staged,
             texts: docs
                 .iter()
                 .map(|doc| (doc.source.path(), doc.source.text()))
+                .chain(
+                    mapped
+                        .iter()
+                        .map(|(path, source)| (path.as_path(), source.text())),
+                )
                 .collect(),
             read: BTreeMap::new(),
         }

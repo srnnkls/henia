@@ -679,6 +679,7 @@ pub fn lint(
     let base = corpus::Base {
         docs,
         known,
+        mapped: corpus::Base::mapped(library),
         exists: env.exists,
         slots: corpus::SlotFacts::new(library, config, &project_config),
         builtin: configs::builtins(&tables, &env.profiles),
@@ -896,6 +897,7 @@ fn example_corpus(text: &str, today: SystemTime) -> corpus::Built {
     let base = corpus::Base {
         docs: corpus::Base::documents(&library),
         known: corpus::Base::known(&library),
+        mapped: corpus::Base::mapped(&library),
         exists: |_| false,
         slots: corpus::SlotFacts::new(&library, &config, &root.join("henia.toml")),
         builtin: Vec::new(),
