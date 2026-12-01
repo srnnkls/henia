@@ -1078,18 +1078,21 @@ fn forge(scratch: &Scratch) -> PathBuf {
 }
 
 fn locked_commit(scratch: &Scratch) -> String {
-    let lock: toml::Table = toml::from_str(&read(&scratch.path("project/henia.lock")))
-        .unwrap_or_else(|err| panic!("henia.lock: {err}"));
-    lock["sources"]
-        .as_array()
-        .and_then(|sources| {
-            sources
-                .iter()
-                .find(|source| source["name"].as_str() == Some("loqui"))
-        })
+    locked_commit_in(&scratch.path("project/henia.lock"))
+        .unwrap_or_else(|| panic!("henia.lock locks no loqui"))
+}
+
+/// The commit the lock at `path` pins loqui to; `None` without one.
+fn locked_commit_in(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let lock: toml::Table =
+        toml::from_str(&text).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    lock.get("sources")?
+        .as_array()?
+        .iter()
+        .find(|source| source["name"].as_str() == Some("loqui"))
         .and_then(|source| source["commit"].as_str())
-        .unwrap_or_else(|| panic!("henia.lock locks no loqui: {lock}"))
-        .to_owned()
+        .map(str::to_owned)
 }
 
 fn declared(scratch: &Scratch) -> Option<toml::Value> {
@@ -1494,5 +1497,91 @@ fn build_keeps_code_literal_in_body_templates() {
             && code.matches("{{ nowhere }}").count() == 2
             && code.contains("`{% endraw %}`"),
         "code changed under the body template:\n{code}"
+    );
+}
+
+#[test]
+fn sync_global_reads_and_locks_in_the_henia_config_dir() {
+    let scratch = Scratch::new("sync-global-reads-and-locks-in-the-henia-config-dir");
+    let repo = forge(&scratch);
+    let commit = scratch.git(&repo, &["rev-parse", "HEAD"]);
+    let user = scratch.path("dotfiles/henia");
+    put(
+        &user.join("henia.toml"),
+        "[dependencies.loqui]\nrepo = \"srnnkls/loqui\"\n",
+    );
+    let synced = scratch.run_with(
+        &scratch.project(),
+        &["sync", "--global", "--no-install"],
+        &[("HENIA_CONFIG_DIR", utf8(&user))],
+    );
+    assert_eq!(
+        locked_commit_in(&user.join("henia.lock")),
+        Some(commit),
+        "sync --global did not lock the HENIA_CONFIG_DIR manifest there:\n{}",
+        text(&synced)
+    );
+    assert!(
+        !scratch.path("home/config/henia/henia.lock").exists(),
+        "sync --global wrote the lock under XDG_CONFIG_HOME"
+    );
+}
+
+#[test]
+fn build_loads_the_user_config_from_the_henia_config_dir() {
+    let scratch = Scratch::new("build-loads-the-user-config-from-the-henia-config-dir");
+    let user = scratch.path("dotfiles/henia");
+    put(
+        &user.join("henia.toml"),
+        "[harness.mine.variables]\nteam = \"dotfiles\"\n",
+    );
+    put(
+        &user.join("henia.local.toml"),
+        "[harness.mine.variables]\nlead = \"local\"\n",
+    );
+    put(
+        &user.join("components/note.md"),
+        "---\nform: leaf\nbody:\n  kind: none\n---\nA user note.\n",
+    );
+    put(
+        &user.join("harnesses/custom/transform.toml"),
+        "[skill]\nfields = [\"name\", \"description\"]\n",
+    );
+    scratch.put(
+        "home/config/henia/henia.toml",
+        "[harness.mine.variables]\nteam = \"xdg\"\n",
+    );
+    scratch.put(
+        "project/henia.toml",
+        "[harness.mine]\nprofile = \"custom\"\n",
+    );
+    scratch.put(
+        "project/.henia/skills/own/SKILL.md",
+        "---\nname: own\ndescription: Own.\nlicense: MIT\n---\n\n# Own\n\nAsk {{ team }} and {{ lead }}.\n\n::include{component=\"note\"}\n",
+    );
+    let output = scratch.path("out");
+    let built = scratch.run_with(
+        &scratch.project(),
+        &["build", "--output", utf8(&output)],
+        &[("HENIA_CONFIG_DIR", utf8(&user))],
+    );
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "the user layers did not load from HENIA_CONFIG_DIR:\n{}",
+        text(&built)
+    );
+    let skill = read(&output.join("mine/skills/own/SKILL.md"));
+    assert!(
+        skill.contains("Ask dotfiles and local."),
+        "the user henia.toml and .local did not load from HENIA_CONFIG_DIR:\n{skill}"
+    );
+    assert!(
+        skill.contains("A user note."),
+        "the user component did not load from HENIA_CONFIG_DIR:\n{skill}"
+    );
+    assert!(
+        !skill.contains("license:"),
+        "the user profile did not load from HENIA_CONFIG_DIR:\n{skill}"
     );
 }

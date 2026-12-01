@@ -167,7 +167,8 @@ directive parsers read the same nesting.
 ## Declaring
 
 Henia reads components from `.henia/components/<name>.md` in the project,
-which shadows `$XDG_CONFIG_HOME/henia/components/<name>.md`. A skill package
+which shadows `components/<name>.md` in the user config directory,
+`$HENIA_CONFIG_DIR` or else `$XDG_CONFIG_HOME/henia`. A skill package
 dependency resolves its skills against its own `.henia/components/` only.
 
 | Field | Values |

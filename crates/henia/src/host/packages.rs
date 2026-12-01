@@ -25,7 +25,8 @@ pub enum Platform {
 
 /// henia's directories as adrg/xdg resolves them: an `XDG_*` variable that
 /// is absolute once `~` or `$HOME` at its start expands, else the platform's
-/// default, each joined with `henia`.
+/// default, each joined with `henia`. An absolute `HENIA_CONFIG_DIR` is the
+/// whole config directory, ahead of `XDG_CONFIG_HOME`.
 #[must_use]
 pub fn resolve_directories(platform: Platform, env: &Environment) -> wire::Directories {
     let home = env.home();
@@ -46,15 +47,14 @@ pub fn resolve_directories(platform: Platform, env: &Environment) -> wire::Direc
             home.join(".cache"),
         ),
     };
-    let dir = |name: &str, fallback: PathBuf| {
+    let absolute = |name: &str| {
         env.var(name)
             .map(|value| expand_home(value, home))
             .filter(|path| path.is_absolute())
-            .unwrap_or(fallback)
-            .join("henia")
     };
+    let dir = |name: &str, fallback: PathBuf| absolute(name).unwrap_or(fallback).join("henia");
     wire::Directories {
-        config: dir("XDG_CONFIG_HOME", config),
+        config: absolute("HENIA_CONFIG_DIR").unwrap_or_else(|| dir("XDG_CONFIG_HOME", config)),
         data: dir("XDG_DATA_HOME", data),
         state: dir("XDG_STATE_HOME", state),
         cache: dir("XDG_CACHE_HOME", cache),

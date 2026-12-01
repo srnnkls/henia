@@ -236,6 +236,10 @@ Parsing is stricter at the edges. Each of these was accepted by henia-go:
 | A slot `path` offer with `..` | resolved outside the skill | an invalid offer |
 | `henia lint` and `henia query` without `--config` | read `./henia.toml`, else no project config | find the project config as every other command does |
 
+`HENIA_CONFIG_DIR` sets the user config directory, which holds the user
+`henia.toml`, its `.local`, `henia.lock`, `components/`, `harnesses/` and
+`lint/`. henia-go always read `$XDG_CONFIG_HOME/henia`.
+
 Output differs where the engines differ:
 
 - Markdown parses as CommonMark, without goldmark's quirks, and positions are

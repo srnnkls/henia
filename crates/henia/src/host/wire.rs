@@ -5,7 +5,8 @@ use std::path::PathBuf;
 /// henia's XDG directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Directories {
-    /// `$XDG_CONFIG_HOME/henia`: the user henia.toml and layers.
+    /// `$HENIA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/henia`: the user
+    /// henia.toml and layers.
     pub config: PathBuf,
     /// `$XDG_DATA_HOME/henia`: global packages.
     pub data: PathBuf,

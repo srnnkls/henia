@@ -107,7 +107,8 @@ skill's resources.
 Profiles merge from three places, later ones over earlier:
 
 1. the bundled profile, built into Henia;
-2. `~/.config/henia/harnesses/<profile>/transform.toml`;
+2. `harnesses/<profile>/transform.toml` in the user config directory,
+   `$HENIA_CONFIG_DIR` or else `~/.config/henia/`;
 3. `<project>/.henia/harnesses/<profile>/transform.toml`, where the project is
    the directory that holds the selected `henia.toml`.
 

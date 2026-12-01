@@ -190,11 +190,12 @@ An `update` resolves the new lock in a store of its own, discarded afterwards.
 A project without dependencies, or with a `path` dependency, keeps a store of
 its own named after the project directory plus a hash of its path. Henia
 removes the stores nothing has read or synced for 30 days. `--global` uses the user
-`henia.toml` in `$XDG_CONFIG_HOME/henia/` and installs into
-`$XDG_DATA_HOME/henia/packages/global/`, which every project reads. Unset
-`XDG_*` variables fall back to the platform's directories: `~/.config`,
-`~/.local/share` and `~/.local/state` on Linux, `~/Library/Application Support`
-on macOS.
+`henia.toml` and writes its `henia.lock` in the user config directory, and
+installs into `$XDG_DATA_HOME/henia/packages/global/`, which every project
+reads. The user config directory is `$HENIA_CONFIG_DIR`, else
+`$XDG_CONFIG_HOME/henia/`. Unset `XDG_*` variables fall back to the platform's
+directories: `~/.config`, `~/.local/share` and `~/.local/state` on Linux,
+`~/Library/Application Support` on macOS.
 
 ## Installing
 

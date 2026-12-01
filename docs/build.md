@@ -267,7 +267,8 @@ with `AGENTS.md` above. The source resolves inside the input directory, or
 inside the skill package whose harness lists the file, and the destination
 inside the harness root. A file only the user henia.toml lists belongs to the
 user's harness homes: `henia install --global` resolves it in
-`~/.config/henia/`, and project builds leave it out. Markdown sources render their references
+the user config directory, `$HENIA_CONFIG_DIR` or else `~/.config/henia/`,
+and project builds leave it out. Markdown sources render their references
 in the harness's syntax and resolve their directives first; `replace` then
 applies literal replacements, all at once. Other sources copy verbatim apart
 from `replace`.
@@ -363,7 +364,8 @@ sets `strict`; otherwise their unsupported frontmatter stays a warning.
 ## Configuration
 
 Henia merges the bundled defaults, `~/.config/henia/henia.toml`, then the
-project's `henia.toml`. A package that configures a harness merges between the
+project's `henia.toml`. `HENIA_CONFIG_DIR` replaces `~/.config/henia/` as the
+directory of the user henia.toml, its `.local`, components and profiles. A package that configures a harness merges between the
 defaults and the user henia.toml, so the user's personal settings override the
 package's in `henia install --global`, and a project's harness table overrides
 both. Tables merge recursively, scalars override (`false` included), and arrays
