@@ -52,7 +52,7 @@ impl Scratch {
     }
 
     /// `henia args` in `cwd`, with nothing of the caller's environment but
-    /// `PATH`.
+    /// `PATH` and no git checkout above the scratch.
     fn run(&self, cwd: &Path, args: &[&str]) -> Output {
         self.run_with(cwd, args, &[])
     }
@@ -72,6 +72,7 @@ impl Scratch {
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("HENIA_HARNESS", "none")
+            .env("GIT_CEILING_DIRECTORIES", &self.0)
             .envs(vars.iter().copied())
             .output()
             .unwrap_or_else(|err| panic!("henia {args:?} did not start: {err}"))

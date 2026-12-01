@@ -47,7 +47,7 @@ impl Scratch {
     }
 
     /// `henia args` in `cwd` for `harness`, with nothing of the caller's
-    /// environment but `PATH`.
+    /// environment but `PATH` and no git checkout above the scratch.
     fn run_as(&self, harness: &str, cwd: &Path, args: &[&str]) -> Output {
         let home = self.path("home");
         Command::new(env!("CARGO_BIN_EXE_henia"))
@@ -61,6 +61,7 @@ impl Scratch {
             .env("XDG_CACHE_HOME", home.join("cache"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("HENIA_HARNESS", harness)
+            .env("GIT_CEILING_DIRECTORIES", &self.0)
             .output()
             .unwrap_or_else(|err| panic!("henia {args:?} did not start: {err}"))
     }

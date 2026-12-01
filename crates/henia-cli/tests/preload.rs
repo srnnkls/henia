@@ -46,7 +46,7 @@ impl Scratch {
     }
 
     /// `henia args` in the project, with nothing of the caller's environment
-    /// but `PATH`, behind `bin`.
+    /// but `PATH`, behind `bin`, and no git checkout above the scratch.
     fn run(&self, args: &[&str]) -> Output {
         let home = self.path("home");
         let mut path = vec![self.path("bin")];
@@ -67,6 +67,7 @@ impl Scratch {
             .env("XDG_CACHE_HOME", home.join("cache"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("HENIA_HARNESS", "none")
+            .env("GIT_CEILING_DIRECTORIES", &self.0)
             .output()
             .unwrap_or_else(|err| panic!("henia {args:?} did not start: {err}"))
     }

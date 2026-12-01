@@ -32,7 +32,7 @@ impl Scratch {
     }
 
     /// `henia fmt args` in the project, with nothing of the caller's
-    /// environment but `PATH`.
+    /// environment but `PATH` and no git checkout above the scratch.
     fn fmt(&self, args: &[&Path]) -> Output {
         let home = self.0.join("home");
         Command::new(env!("CARGO_BIN_EXE_henia"))
@@ -47,6 +47,7 @@ impl Scratch {
             .env("XDG_CACHE_HOME", home.join("cache"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("HENIA_HARNESS", "none")
+            .env("GIT_CEILING_DIRECTORIES", &self.0)
             .output()
             .unwrap_or_else(|err| panic!("henia fmt {args:?} did not start: {err}"))
     }
