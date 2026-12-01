@@ -121,7 +121,7 @@ pub(crate) fn links(
         let Some(span) = node.position.as_ref().map(satz::Position::span) else {
             continue;
         };
-        let (start, label) = (span.start + shift, span.end + shift);
+        let (start, label) = label_span(text, span.start + shift..span.end + shift);
         let Some(end) = link_end(text, start, label) else {
             continue;
         };
@@ -148,6 +148,21 @@ pub(crate) fn links(
         edits.push((start - 1..end, replacement));
     }
     apply(text, edits)
+}
+
+/// The link text around `span`, which starts and ends inside the delimiters
+/// of emphasis that wraps the whole text.
+fn label_span(text: &str, span: Range<usize>) -> (usize, usize) {
+    let delimiter = |byte: Option<&u8>| matches!(byte, Some(b'*' | b'_' | b'~'));
+    let bytes = text.as_bytes();
+    let (mut start, mut end) = (span.start, span.end);
+    while start > 0 && delimiter(bytes.get(start - 1)) {
+        start -= 1;
+    }
+    while delimiter(bytes.get(end)) {
+        end += 1;
+    }
+    (start, end)
 }
 
 /// The end of the inline link whose text spans `start..label`: past the

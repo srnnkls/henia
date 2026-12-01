@@ -23,7 +23,7 @@ use crate::library::{
     Part, Resolved, Resource, SkillId, SkillRef, Tier,
 };
 use crate::name::{
-    Anchor, CommandLine, HarnessName, NonEmpty, PackageName, RelPath, Revision12, SkillName,
+    Anchor, CommandLine, HarnessName, NonEmpty, PackageName, RelPath, Revision12, Sha256, SkillName,
 };
 use crate::preload::{
     self, Asker, Command, Discovered, Outcome, OwnCommand, Placement, PreloadConfigError, Refusal,
@@ -80,6 +80,15 @@ pub struct Reading<'a> {
     pub declarations: &'a [Declaration],
 }
 
+/// Where `show` keeps the bodies it renders between runs, by a key over
+/// every input a render reads.
+pub trait RenderCache {
+    /// The body kept under `key`.
+    fn get(&self, key: &str) -> Option<String>;
+    /// Keeps `body` under `key`.
+    fn put(&self, key: &str, body: &str);
+}
+
 /// The profile layers each package's harnesses load.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PackageLayers {
@@ -88,21 +97,15 @@ pub struct PackageLayers {
 }
 
 impl PackageLayers {
-    /// The `layers` of each package of `library` at its project root, as
-    /// henia-go's `Package.ProjectRoot` names it: the directory above a
-    /// `.henia` root, else the root.
+    /// The `layers` of each package of `library` at its
+    /// [`library::project_root`].
     #[must_use]
     pub fn new(library: &Library, layers: impl Fn(&Path) -> ProfileLayers) -> Self {
         let packages = library
             .packages()
             .iter()
             .map(|package| {
-                let root = package.root();
-                let project = if root.file_name().is_some_and(|name| name == ".henia") {
-                    root.parent().unwrap_or(root)
-                } else {
-                    root
-                };
+                let project = library::project_root(package.root());
                 (package.name().clone(), layers(project))
             })
             .collect();
@@ -463,6 +466,7 @@ pub fn show(
     view: ShowView,
     installed: &InstalledRevisions,
     settings: &RuntimeSettings,
+    cache: &dyn RenderCache,
 ) -> Shown {
     let Reading {
         library, caller, ..
@@ -504,7 +508,7 @@ pub fn show(
             return show_resource(skill, &name, file.as_path(), section.as_ref(), view);
         }
     }
-    let renderer = Renderer::new(reading);
+    let renderer = Renderer::new(reading).cached(cache);
     let body = match renderer.rendered(&id, false) {
         Rendered::Body(body) => body,
         Rendered::Stopped(stopped) => return Shown::RenderStopped(stopped),
@@ -666,6 +670,23 @@ pub fn rendered_bodies(reading: Reading<'_>) -> BTreeMap<SkillId, String> {
         .library
         .ordered()
         .map(|(_, id, _)| (id.clone(), renderer.body(id)))
+        .collect()
+}
+
+/// The text before and after the name in the code spans each library
+/// skill's references to skills render as for the caller, for the skills
+/// whose package configures the caller's harness.
+#[must_use]
+pub fn skill_syntax(reading: Reading<'_>) -> BTreeMap<SkillId, (String, String)> {
+    let renderer = Renderer::new(reading);
+    reading
+        .library
+        .ordered()
+        .filter_map(|(package, id, _)| {
+            let (harness, named) = renderer.package_harness(package);
+            let (prefix, suffix) = harness.skill_syntax().filter(|_| named)?;
+            Some((id.clone(), (prefix.to_owned(), suffix.to_owned())))
+        })
         .collect()
 }
 
@@ -1199,6 +1220,8 @@ struct Renderer<'a> {
     layers: &'a PackageLayers,
     declarations: &'a [Declaration],
     expansions: OnceCell<BTreeMap<DocId, Expansion>>,
+    cache: Option<&'a dyn RenderCache>,
+    inputs: OnceCell<Sha256>,
 }
 
 impl<'a> Renderer<'a> {
@@ -1209,7 +1232,31 @@ impl<'a> Renderer<'a> {
             layers: reading.layers,
             declarations: reading.declarations,
             expansions: OnceCell::new(),
+            cache: None,
+            inputs: OnceCell::new(),
         }
+    }
+
+    /// The renderer, keeping its bodies in `cache`.
+    fn cached(self, cache: &'a dyn RenderCache) -> Self {
+        Self {
+            cache: Some(cache),
+            ..self
+        }
+    }
+
+    /// The cache key of the body of `id`, or its head alone: the digest of
+    /// the henia version and every input a render reads.
+    fn key(&self, id: &SkillId, head: bool) -> String {
+        let inputs = self.inputs.get_or_init(|| {
+            let inputs = format!(
+                "{:?}\0{:?}\0{:?}\0{:?}",
+                self.caller, self.layers, self.declarations, self.library
+            );
+            Sha256::of(inputs.as_bytes())
+        });
+        let key = format!("{}\0{inputs}\0{id}\0{head}", env!("CARGO_PKG_VERSION"));
+        Sha256::of(key.as_bytes()).to_string()
     }
 
     /// The full body, a stopped render's message in its place.
@@ -1232,11 +1279,20 @@ impl<'a> Renderer<'a> {
         };
         let (harness, named) = self.package_harness(package);
         let served = self.served(package, &harness, named);
+        let key = self.cache.map(|cache| (cache, self.key(id, head)));
+        if let Some(body) = key.as_ref().and_then(|(cache, key)| cache.get(key)) {
+            return Rendered::Body(body);
+        }
         let doc = DocId::Skill(id.clone());
         match self.expansions().get(&doc) {
             Some(Expansion::Expanded(body)) => {
                 match harness.render_shown(id, body, &served, self.library, head) {
-                    Ok(text) => Rendered::Body(text),
+                    Ok(text) => {
+                        if let Some((cache, key)) = &key {
+                            cache.put(key, &text);
+                        }
+                        Rendered::Body(text)
+                    }
                     Err(cause) => Rendered::Body(format!(
                         "henia: rendering {id} for {:?} failed ({}); canonical text follows\n\n{canonical}",
                         self.caller.to_string(),
@@ -1287,27 +1343,22 @@ impl<'a> Renderer<'a> {
                 harnesses: build::targets(self.library, &config),
                 target,
             };
-            let (units, untemplated) = self.units(&targets);
-            let mut expansions: BTreeMap<DocId, Expansion> =
-                component::expand(&units, &targets, self.library)
-                    .into_iter()
-                    .collect();
-            for (doc, diagnostic) in untemplated {
-                let diagnostics = NonEmpty::new(vec![diagnostic])
-                    .unwrap_or_else(|| unreachable!("one diagnostic is not empty"));
-                expansions.insert(doc, Expansion::Diagnostics(diagnostics));
-            }
-            expansions
+            let (units, failed) = self.units(&targets);
+            component::expand_for_render(&units, &targets, self.library, &failed)
+                .into_iter()
+                .collect()
         })
     }
 
     /// A unit per skill document of the library, resources included, its
-    /// body templated as build templates it, and the `invalid-template`
-    /// diagnostic of each body that does not template.
-    fn units(&self, targets: &Targets) -> (Vec<Unit>, Vec<(DocId, Diagnostic)>) {
+    /// body templated as build templates it, and the errors of each file
+    /// before expansion: the `invalid-template` of a body that does not
+    /// template and the source-stage component checks.
+    fn units(&self, targets: &Targets) -> (Vec<Unit>, BTreeMap<String, Vec<Diagnostic>>) {
         let known = build::known(self.library);
         let mut units = Vec::new();
-        let mut untemplated = Vec::new();
+        let mut failures = Vec::new();
+        let mut checked: BTreeMap<&PackageName, (Vec<Source>, Vec<Declaration>)> = BTreeMap::new();
         for (package, id, skill) in self.library.ordered() {
             let (harness, _) = self.package_harness(package);
             let declarations = build::components(package, self.declarations);
@@ -1318,14 +1369,20 @@ impl<'a> Renderer<'a> {
                     |message| {
                         let origin = Origin::new(source.path().to_string_lossy(), None)
                             .unwrap_or_else(|_| unreachable!("the origin names a file"));
-                        untemplated.push((
-                            doc.clone(),
-                            Diagnostic::error(DiagnosticId::InvalidTemplate, origin, message),
+                        failures.push(Diagnostic::error(
+                            DiagnosticId::InvalidTemplate,
+                            origin,
+                            message,
                         ));
                         build::body(source)
                     },
                     |(document, _)| document,
                 );
+                checked
+                    .entry(package.name())
+                    .or_insert_with(|| (Vec::new(), declarations.clone()))
+                    .0
+                    .push(source.clone());
                 units.push(Unit {
                     doc,
                     document,
@@ -1351,8 +1408,19 @@ impl<'a> Renderer<'a> {
             }
             let main = Source::new(skill.main(), skill.main_text().to_owned());
             unit(DocId::Skill(id.clone()), &main);
+            failures.extend(build::untransformed(&main, &raw, &harness));
         }
-        (units, untemplated)
+        let packages = checked.iter().map(|(package, (sources, declarations))| {
+            (*package, sources.as_slice(), declarations.as_slice())
+        });
+        let mut failed = build::source_checks(packages, &known, targets);
+        for diagnostic in failures {
+            failed
+                .entry(diagnostic.origin().file().to_owned())
+                .or_default()
+                .push(diagnostic);
+        }
+        (units, failed)
     }
 
     /// The harness the skills of `package` render with for the caller: the
@@ -1387,7 +1455,7 @@ fn neutral_name() -> HarnessName {
 
 /// The merged config of the project package and its henia.toml, else the
 /// defaults and `henia.toml`.
-fn project_config(library: &Library) -> (Config, std::path::PathBuf) {
+pub(crate) fn project_config(library: &Library) -> (Config, std::path::PathBuf) {
     let project = library
         .packages()
         .iter()
@@ -1440,7 +1508,8 @@ fn stale(
 }
 
 /// Why the skill of `address` is missing, as henia-go words it.
-fn missed(library: &Library, written: impl fmt::Display, miss: &Miss) -> String {
+#[must_use]
+pub fn missed(library: &Library, written: impl fmt::Display, miss: &Miss) -> String {
     match miss {
         Miss::NoSkill { .. } => no_skill(written),
         Miss::Ambiguous { candidates, .. } => {

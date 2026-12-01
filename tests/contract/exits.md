@@ -123,7 +123,7 @@ build empty: exit 2 stdout 0 stderr Error:
 Changed from henia-go (AD-12): nothing to lint exits 2.
 
 ```scrut
-$ cd "$T/empty" && henia lint; echo "exit $?"; cd "$P"
+$ cd "$T/empty" && henia lint 2>&1; echo "exit $?"; cd "$P"
 Error: no package contents to lint: no skills, commands or agents under the project or its .henia; pass the paths to lint
 exit 2
 ```
@@ -146,6 +146,23 @@ A `--config` file that does not exist is a config error too.
 ```scrut
 $ henia --config nope.toml lint > "$T/out" 2> "$T/err"; echo "exit $? stdout $(wc -c < "$T/out" | tr -d ' ') $(grep -o nope.toml "$T/err")"
 exit 2 stdout 0 nope.toml
+```
+
+An install that meets a file henia did not install, or one edited since,
+prints its error alone, here for an edited skill and an edited config unit.
+
+```scrut
+$ I="$T/conflict"; mkdir -p "$I/skills/code" && git -C "$I" init -q && cd "$I"
+> printf -- '---\nname: code\ndescription: Code.\n---\n\n# Code\n' > skills/code/SKILL.md
+> printf '[harness.claude]\nartifacts = ["skills", "config"]\n\n[harness.claude.config]\nmodel = "opus"\n' > henia.toml
+> henia install > /dev/null 2>&1; printf 'edited\n' >> .claude/skills/code/SKILL.md
+> henia install > "$T/out" 2> "$T/err"; echo "stdout $(wc -c < "$T/out" | tr -d ' ')"; sed "s|$T/||" "$T/err"
+> henia install --force > /dev/null 2>&1; sed 's/"opus"/"sonnet"/' .claude/settings.json > "$T/s" && mv "$T/s" .claude/settings.json
+> henia install > "$T/out" 2> "$T/err"; echo "stdout $(wc -c < "$T/out" | tr -d ' ')"; sed "s|$T/||" "$T/err"; cd "$P"
+stdout 0
+Error: install claude: claude: not installed by henia or edited since: conflict/.claude/skills/code/SKILL.md; edit the Henia config to match, move the files away, or pass --force
+stdout 0
+Error: install claude: claude: not installed by henia or edited since: conflict/.claude/settings.json: model not installed by henia or edited since; edit the Henia config to match, move the files away, or pass --force
 ```
 
 ## Query

@@ -1267,3 +1267,43 @@ fn strict_harness_fails_on_a_schema_violation() {
         ),
     }
 }
+
+#[test]
+fn project() {
+    let preloads = crate::build::text::preloads;
+    let body = "Status: !`git status --short`\n\n- Log:\n\n  ```!\n  echo 'a'\n  git log -1\n  ```\n\nShown, not run: `` !`date` ``\n";
+    let native = "Status: !`henia preload --skill s -- 'git status --short'`\n\n- Log:\n\n  ```!\n  henia preload --skill s -- 'echo '\\''a'\\''\n  git log -1'\n  ```\n\nShown, not run: `` !`date` ``\n";
+    let run_first = "Status: the output of `henia preload --skill s -- 'git status --short'`\n\n- Log:\n\n  Run first:\n\n  ```bash\n  henia preload --skill s -- 'echo '\\''a'\\''\n  git log -1'\n  ```\n\nShown, not run: `` !`date` ``\n";
+    let own = "Commits:\n\n!`henia slots --markdown git.commits`\n\nTone !`henia slots --inline release.tone` here.\n\n!`henia show s --toc`\n";
+    let own_run_first = "Commits:\n\nrun first: `henia slots --markdown git.commits`\n\nTone the output of `henia slots --inline release.tone` here.\n\nrun first: `henia show s --toc`\n";
+    let cases = [
+        ("native", body, true, native),
+        ("run first", body, false, run_first),
+        (
+            "backticks",
+            "!`` echo `x` ``\n",
+            true,
+            "!`` henia preload --skill s -- 'echo `x`' ``\n",
+        ),
+        ("own native", own, true, own),
+        ("own run first", own, false, own_run_first),
+        ("unchanged", "plain\n", true, "plain\n"),
+    ];
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(name, body, native, want)| {
+            let got = preloads(body, "s", *native).0;
+            (got != *want).then(|| format!("{name}:\n  got  {got:?}\n  want {want:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(
+        preloads(&format!("{own}!`date`\n"), "s", true).1,
+        [
+            "Bash(henia slots *)",
+            "Bash(henia show *)",
+            "Bash(henia preload *)"
+        ],
+        "tools"
+    );
+}

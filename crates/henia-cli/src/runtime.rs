@@ -2,11 +2,13 @@
 
 use std::path::PathBuf;
 
-use henia::library::{self, Address, Library, Lookup, Resolved, SkillId, SkillRef};
-use henia::name::{CommandLine, HarnessName, NonEmpty};
+use henia::host::Host as _;
+use henia::library::{self, Address, Library, Lookup, Miss, Part, Resolved, SkillId, SkillRef};
+use henia::name::{CommandLine, HarnessName, NonEmpty, Sha256};
 use henia::preload::{self, Command};
 use henia::runtime::{
-    self, Answers, ContextShown, Delivered, PreloadsRun, Reading, Runner, ShowView, Shown, Stopped,
+    self, Answers, ContextShown, Delivered, PreloadsRun, Reading, RenderCache, Runner, ShowView,
+    Shown, Stopped,
 };
 
 use crate::exit::{Ended, PreloadExit};
@@ -143,6 +145,15 @@ pub(crate) fn show(args: &ShowArgs) -> Shown {
         }
     };
     let library = context.library(&args.runtime.packages);
+    if let Some(miss) = address
+        .as_ref()
+        .ok()
+        .and_then(|address| module_and_directory(&context, &library, address))
+    {
+        let shown = Shown::Missing(miss);
+        print!("{shown}");
+        return shown;
+    }
     let caller = context.caller(args.runtime.harness.as_ref());
     let layers = context.package_layers(&library);
     let declarations = context.declarations();
@@ -154,7 +165,8 @@ pub(crate) fn show(args: &ShowArgs) -> Shown {
     };
     let installed = context.installed(&caller);
     let settings = context.runtime();
-    let mut shown = runtime::show(reading, address, view, &installed, &settings);
+    let cache = DiskCache::new(&context);
+    let mut shown = runtime::show(reading, address, view, &installed, &settings, &cache);
     let removed = NonEmpty::new(context.component_diagnostics());
     if let (Shown::Body { .. }, Some(diagnostics), Some(id)) =
         (&shown, removed, skill_of(&library, &args.address))
@@ -189,6 +201,85 @@ pub(crate) fn show(args: &ShowArgs) -> Shown {
         other => print!("{other}"),
     }
     shown
+}
+
+/// Rendered bodies under `$XDG_CACHE_HOME/henia/render`, keyed also by the
+/// running executable, so a rebuilt henia renders again.
+struct DiskCache<'a> {
+    context: &'a Context,
+    executable: String,
+}
+
+impl<'a> DiskCache<'a> {
+    fn new(context: &'a Context) -> Self {
+        let executable = std::env::current_exe()
+            .and_then(std::fs::metadata)
+            .map(|meta| {
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                    .unwrap_or_default();
+                format!("{} {}", meta.len(), modified.as_nanos())
+            })
+            .unwrap_or_default();
+        Self {
+            context,
+            executable,
+        }
+    }
+
+    fn path(&self, key: &str) -> PathBuf {
+        let key = Sha256::of(format!("{}\0{key}", self.executable).as_bytes()).to_string();
+        self.context
+            .dirs
+            .cache
+            .join("render")
+            .join(&key[..2])
+            .join(&key)
+    }
+}
+
+/// An entry is the digest of its body, a newline and the body, so a cut or
+/// mixed entry reads as a miss.
+impl RenderCache for DiskCache<'_> {
+    fn get(&self, key: &str) -> Option<String> {
+        let bytes = self.context.host.read(&self.path(key)).ok()?;
+        let entry = String::from_utf8(bytes).ok()?;
+        let (digest, body) = entry.split_once('\n')?;
+        (Sha256::of(body.as_bytes()).to_string() == digest).then(|| body.to_owned())
+    }
+
+    fn put(&self, key: &str, body: &str) {
+        let path = self.path(key);
+        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+        let entry = format!("{}\n{body}", Sha256::of(body.as_bytes()));
+        let host = &self.context.host;
+        if host.write(&temporary, entry.as_bytes()).is_err()
+            || host.rename(&temporary, &path).is_err()
+        {
+            let _ = host.remove(&temporary);
+        }
+    }
+}
+
+/// Why `address` names nothing when its module is a file and, on disk, an
+/// empty directory too, which the library's files do not show.
+fn module_and_directory(context: &Context, library: &Library, address: &Address) -> Option<String> {
+    let Part::Module { path, .. } = address.part() else {
+        return None;
+    };
+    let Lookup::Found(Resolved::Module(skill, file)) = library::lookup(library, address) else {
+        return None;
+    };
+    let dir = file.as_path().with_extension("");
+    context.host.is_dir(&dir).unwrap_or(false).then(|| {
+        let miss = Miss::FileAndDirectory {
+            skill,
+            path: path.clone(),
+        };
+        runtime::missed(library, address.skill(), &miss)
+    })
 }
 
 /// The skill `address` names in `library`.

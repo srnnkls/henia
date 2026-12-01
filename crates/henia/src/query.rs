@@ -2,6 +2,7 @@
 
 pub mod wire;
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::error::Error as _;
 use std::num::NonZeroUsize;
@@ -15,11 +16,14 @@ use crate::artifact::Source;
 use crate::component::{self, Declaration};
 use crate::config::ArtifactKind;
 use crate::host::Host;
-use crate::library::{self, CorpusTree, Document, Library, Rendering};
+use crate::library::{self, CorpusTree, Document, Library, Rendering, SkillId};
 use crate::lint::ModelDir;
-use crate::name::NonEmpty;
+use crate::name::{CommandLine, NonEmpty};
+use crate::preload::{self, Command, OwnCommand};
+use crate::profile::HarnessConfig;
 use crate::reference;
 use crate::runtime::{Caller, PackageLayers, Reading};
+use crate::slots;
 
 /// Why query input does not parse.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -220,6 +224,7 @@ pub fn query(
     library: &Library,
     declarations: &[Declaration],
 ) -> Answer {
+    let mut rendered = None;
     let (corpus, problems) = match corpus {
         Corpus::Library {
             view: View::Canonical,
@@ -230,12 +235,14 @@ pub fn query(
             harness,
             layers,
         } => {
-            let bodies = crate::runtime::rendered_bodies(Reading {
+            let reading = Reading {
                 library,
                 caller: harness,
                 layers,
                 declarations,
-            });
+            };
+            let bodies = crate::runtime::rendered_bodies(reading);
+            rendered = Some(crate::runtime::skill_syntax(reading));
             (
                 library::corpus(library, &Rendering::Rendered(bodies)),
                 Vec::new(),
@@ -246,6 +253,10 @@ pub fn query(
     let mut tree = corpus.tree().clone();
     reference::annotate(&mut tree);
     link_skill_references(&mut tree);
+    link_shown(&mut tree, &corpus);
+    if let Some(syntax) = rendered {
+        link_rendered(&mut tree, &corpus, library, &syntax);
+    }
     Answer {
         outcome: run(host, input, &corpus, &tree, declarations),
         problems,
@@ -308,6 +319,118 @@ fn link_skill_references(tree: &mut satz::Tree) {
             link.attrs.insert("path".to_owned(), "SKILL.md".to_owned());
             link.attrs.insert("anchor".to_owned(), anchor);
         }
+        let _ = tree.append(id, link);
+    }
+}
+
+/// Adds a `link` below each `henia show` code span.
+fn link_shown(tree: &mut satz::Tree, corpus: &CorpusTree) {
+    let links: Vec<_> = tree
+        .root()
+        .descendants()
+        .filter_map(|node| Some((node.id(), corpus.show_link(node.node())?.0)))
+        .collect();
+    for (id, link) in links {
+        let _ = tree.append(id, link);
+    }
+}
+
+/// Adds a `link` below each code span of a rendered `SKILL.md` that is a
+/// skill reference in its harness's `syntax`, and one per skill provider
+/// below each `henia slots` preload.
+fn link_rendered(
+    tree: &mut satz::Tree,
+    corpus: &CorpusTree,
+    library: &Library,
+    syntax: &BTreeMap<SkillId, (String, String)>,
+) {
+    let syntax: BTreeMap<(String, String), &(String, String)> = syntax
+        .iter()
+        .map(|(id, syntax)| ((id.package().to_string(), id.name().to_string()), syntax))
+        .collect();
+    let (config, path) = crate::runtime::project_config(library);
+    let resolution = OnceCell::new();
+    let skill_link = |reference: &str, dest: String| {
+        let target = corpus
+            .skill(reference)
+            .and_then(|skill| skill.node().attrs.get("id").cloned())
+            .unwrap_or_else(|| reference.to_owned());
+        vec![("target", target), ("dest", dest)]
+    };
+    let mut links = Vec::new();
+    for skill in tree.root().children() {
+        let attrs = &skill.node().attrs;
+        let key = (
+            attrs.get("package").cloned().unwrap_or_default(),
+            attrs.get("id").cloned().unwrap_or_default(),
+        );
+        let syntax = syntax.get(&key);
+        let mains = skill.children().filter(|file| {
+            file.node().kind == "file"
+                && file
+                    .node()
+                    .attrs
+                    .get("main")
+                    .is_some_and(|main| main == "true")
+        });
+        for code in mains.flat_map(satz::NodeRef::descendants).filter(|node| {
+            node.node().kind == "code"
+                && node
+                    .node()
+                    .attrs
+                    .get("inline")
+                    .is_some_and(|inline| inline == "true")
+        }) {
+            let text = code.node().text.as_str();
+            let link = |attrs: Vec<(&str, String)>| {
+                let mut link = satz::Node::new("link", code.node().origin.clone());
+                link.position.clone_from(&code.node().position);
+                text.clone_into(&mut link.text);
+                link.attrs.extend(
+                    attrs
+                        .into_iter()
+                        .map(|(key, value)| (key.to_owned(), value)),
+                );
+                (code.id(), link)
+            };
+            if let Some((prefix, suffix)) = syntax
+                && let Some(name) = HarnessConfig::syntax_skill(text, (prefix, suffix))
+            {
+                let mut attrs = skill_link(name, text.to_owned());
+                attrs.extend([
+                    ("ref", "skill".to_owned()),
+                    ("name", name.to_owned()),
+                    ("artifact", format!("skill:{name}")),
+                ]);
+                links.push(link(attrs));
+            }
+            let Some(Command::Own(OwnCommand::Slots {
+                slots: requested, ..
+            })) = text
+                .parse::<CommandLine>()
+                .ok()
+                .as_ref()
+                .map(preload::classify)
+            else {
+                continue;
+            };
+            let resolution = resolution.get_or_init(|| slots::resolve(library, &config, &path));
+            for (slot, skill, section) in slots::skill_providers(resolution, requested.as_slice()) {
+                let address =
+                    section.map_or_else(|| skill.to_string(), |anchor| format!("{skill}#{anchor}"));
+                let mut attrs = skill_link(&skill.to_string(), slots::show(&address));
+                if let Some(anchor) = section {
+                    attrs.extend([
+                        ("path", "SKILL.md".to_owned()),
+                        ("anchor", anchor.to_string()),
+                    ]);
+                }
+                attrs.extend([("ref", "slot".to_owned()), ("slot", slot.to_string())]);
+                links.push(link(attrs));
+            }
+        }
+    }
+    for (id, link) in links {
         let _ = tree.append(id, link);
     }
 }

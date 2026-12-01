@@ -18,7 +18,7 @@ use satz::{Node, NodeId, NodeRef, Origin, Position, Tree};
 use crate::artifact::Source;
 use crate::component::{self, Declaration};
 use crate::config::{ArtifactKind, Config, position};
-use crate::library::{self, Address, Library, LibrarySkill, Part, Tier};
+use crate::library::{self, Library, LibrarySkill, Tier};
 use crate::reference::{self, MARKDOWN};
 use crate::slots::{self, InvalidCause, ProblemSite, Row, SlotKey, SlotProblem};
 
@@ -60,6 +60,9 @@ pub(super) struct Staged {
     pub(super) lines: Vec<(u32, Option<u32>)>,
     /// The references a rendered body renders, by byte span of `text`.
     pub(super) references: Option<References>,
+    /// The byte offset of `text` past each span rendered narrower than
+    /// written, and the columns it loses.
+    pub(super) narrowed: Narrowed,
     /// A hybrid skill's rendered head, at its source position.
     pub(super) head: Option<(String, Position)>,
     /// The slots the expanded body applies.
@@ -71,17 +74,26 @@ pub(super) struct Staged {
 /// The references of a rendered text, by byte span.
 pub(super) type References = Vec<(Range<usize>, RefNode)>;
 
-/// A rendered reference: its kind and name.
+/// The spans a stage renders narrower than written.
+pub(super) type Narrowed = Vec<(usize, u32)>;
+
+/// A rendered reference: its kind, name, the columns its sigil sits past
+/// the start of its span, and the artifact it names when only that one
+/// resolves.
 #[derive(Debug, Clone)]
 pub(super) struct RefNode {
     pub(super) kind: String,
     pub(super) name: String,
+    pub(super) sigil: u32,
+    pub(super) alternate: Option<String>,
 }
 
 /// What every stage's corpus shares.
 pub(super) struct Base<'a> {
     pub(super) docs: Vec<Doc>,
     pub(super) known: BTreeSet<PathBuf>,
+    /// Whether a path outside `known` exists.
+    pub(super) exists: fn(&Path) -> bool,
     pub(super) slots: SlotFacts,
     pub(super) builtin: Vec<String>,
     pub(super) declarations: &'a [Declaration],
@@ -94,7 +106,7 @@ pub(super) struct Base<'a> {
 pub(super) struct SlotFacts {
     declared: BTreeMap<String, Vec<(String, String)>>,
     offered: BTreeMap<String, Vec<(String, String, Option<String>)>>,
-    problems: BTreeMap<String, Vec<(String, String)>>,
+    problems: BTreeMap<String, Vec<(&'static str, String, String)>>,
     selected: Vec<String>,
 }
 
@@ -141,8 +153,13 @@ impl SlotFacts {
                 SlotKey::Malformed(text) => text,
                 SlotKey::Table => String::new(),
             };
+            let role = match cause {
+                InvalidCause::Declaration(_) => "declare",
+                _ => "problem",
+            };
             let message = match cause {
                 InvalidCause::Frontmatter(message)
+                | InvalidCause::Declaration(message)
                 | InvalidCause::Application(message)
                 | InvalidCause::Config(message) => message,
                 InvalidCause::NoSkill(skill) => format!("no skill {skill} to provide it"),
@@ -155,7 +172,7 @@ impl SlotFacts {
                 .problems
                 .entry(path)
                 .or_default()
-                .push((slot, message));
+                .push((role, slot, message));
         }
         facts
     }
@@ -353,6 +370,7 @@ impl Base<'_> {
             .filter_map(|node| Some((node.id(), node.node().attrs.get("file")?.clone())))
             .collect();
         let mut anchors = Anchors::new(staged, &self.docs);
+        let mut alternates = Vec::new();
         for (file, path) in files {
             let Some(doc) = sources.get(&path) else {
                 continue;
@@ -367,7 +385,13 @@ impl Base<'_> {
             self.links(&mut tree, file, &path, &mut anchors);
             self.shown(&mut tree, &corpus, file, &mut anchors);
             if let (Some(stage), Some(references)) = (stage, rendered) {
-                add_references(&mut tree, file, &path, &stage.text, references);
+                alternates.extend(add_references(
+                    &mut tree,
+                    file,
+                    &path,
+                    &stage.text,
+                    references,
+                ));
             }
             if let Some(stage) = stage {
                 relocate(&mut tree, file, stage);
@@ -383,12 +407,41 @@ impl Base<'_> {
                 let _ = tree.append(file, head);
             }
         }
+        self.resolve_alternates(&mut tree, alternates);
         environment.typed = component::typed(&tree, self.declarations);
         environment
             .data
             .insert("builtin".to_owned(), Table::List(self.builtin.clone()));
         environment.embed.clone_from(&self.embed);
         Built::new(tree, environment)
+    }
+
+    /// Names each reference of `alternates` by its alternate artifact when
+    /// only that one is a scanned file or a built-in.
+    fn resolve_alternates(&self, tree: &mut Tree, alternates: Vec<(NodeId, String)>) {
+        let known: BTreeSet<String> = tree
+            .root()
+            .descendants()
+            .filter(|node| node.node().kind == "file")
+            .filter_map(|node| node.node().attrs.get("artifact").cloned())
+            .chain(self.builtin.iter().cloned())
+            .collect();
+        for (id, alternate) in alternates {
+            let Some(node) = tree.node_mut(id) else {
+                continue;
+            };
+            if node
+                .attrs
+                .get("artifact")
+                .is_some_and(|artifact| known.contains(artifact))
+                || !known.contains(&alternate)
+            {
+                continue;
+            }
+            let kind = alternate.split_once(':').map_or("", |(kind, _)| kind);
+            node.attrs.insert("kind".to_owned(), kind.to_owned());
+            node.attrs.insert("artifact".to_owned(), alternate);
+        }
     }
 
     /// Marks each local link and image of `file` with whether its target
@@ -431,7 +484,7 @@ impl Base<'_> {
         anchor: &str,
         anchors: &mut Anchors<'_>,
     ) -> Vec<(&'static str, String)> {
-        if !self.known.contains(local) {
+        if !self.known.contains(local) && !(self.exists)(local) {
             return vec![("exists", "false".to_owned())];
         }
         let mut attrs = vec![("exists", "true".to_owned())];
@@ -456,68 +509,18 @@ impl Base<'_> {
         file: NodeId,
         anchors: &mut Anchors<'_>,
     ) {
-        let spans: Vec<(NodeId, Origin, String)> = subtree(tree, file)
-            .filter(|node| {
-                let attrs = &node.node().attrs;
-                node.node().kind == "code"
-                    && attrs.get("inline").is_some_and(|inline| inline == "true")
-            })
+        let links: Vec<(NodeId, Node, Option<String>)> = subtree(tree, file)
             .filter_map(|node| {
-                let rest = node.node().text.strip_prefix("henia show ")?;
-                let address = rest
-                    .split_whitespace()
-                    .next()?
-                    .trim_matches('\'')
-                    .to_owned();
-                Some((node.id(), node.node().origin.clone(), address))
+                let (link, dir) = corpus.show_link(node.node())?;
+                Some((node.id(), link, dir))
             })
             .collect();
-        for (id, at, written) in spans {
-            let Ok(address) = written.parse::<Address>() else {
-                continue;
-            };
-            let name = address.skill().name().to_string();
-            let skill = corpus.skill(&name).map(|skill| {
-                let attrs = &skill.node().attrs;
-                (
-                    attrs.get("id").cloned().unwrap_or_default(),
-                    attrs.get("dir").cloned().unwrap_or_default(),
-                )
-            });
-            let (path, anchor) = match address.part() {
-                Part::Whole => (None, None),
-                Part::Section(anchor) => (Some("SKILL.md".to_owned()), Some(anchor.to_string())),
-                Part::Module { path, section } => {
-                    let segments: Vec<String> = path.iter().map(ToString::to_string).collect();
-                    (
-                        Some(format!("{}.md", segments.join("/"))),
-                        section.as_ref().map(ToString::to_string),
-                    )
-                }
-                Part::File { path, section } => (
-                    Some(path.to_string()),
-                    section.as_ref().map(ToString::to_string),
-                ),
-            };
-            let mut link = Node::new("link", at.clone());
-            link.position = tree.get(id).and_then(|node| node.node().position.clone());
-            let target = skill.as_ref().map_or(name, |(id, _)| id.clone());
-            link.attrs.extend([
-                ("ref".to_owned(), "show".to_owned()),
-                ("target".to_owned(), target),
-                ("dest".to_owned(), format!("henia show {written}")),
-            ]);
-            if let Some(path) = &path {
-                link.attrs.insert("path".to_owned(), path.clone());
-            }
-            if let Some(anchor) = &anchor {
-                link.attrs.insert("anchor".to_owned(), anchor.clone());
-            }
-            if let (Some((_, dir)), Some(path)) = (&skill, &path)
-                && !dir.is_empty()
-            {
-                let local = Path::new(dir).join(path);
-                for (key, value) in self.inspect(&local, anchor.as_deref().unwrap_or(""), anchors) {
+        for (id, mut link, dir) in links {
+            let path = link.attrs.get("path").cloned();
+            if let (Some(dir), Some(path)) = (dir.filter(|dir| !dir.is_empty()), path) {
+                let local = Path::new(&dir).join(path);
+                let anchor = link.attrs.get("anchor").cloned().unwrap_or_default();
+                for (key, value) in self.inspect(&local, &anchor, anchors) {
                     link.attrs.insert(key.to_owned(), value);
                 }
             }
@@ -567,15 +570,16 @@ impl Base<'_> {
             ));
         }
         if doc.kind != DocKind::Dependency {
-            for (slot, message) in self.slots.problems.get(&path).into_iter().flatten() {
-                facts.push((
-                    vec![
-                        ("role", "problem".to_owned()),
-                        ("slot", slot.clone()),
-                        ("error", message.clone()),
-                    ],
-                    at(slot),
-                ));
+            for (role, slot, message) in self.slots.problems.get(&path).into_iter().flatten() {
+                let mut attrs = vec![
+                    ("role", (*role).to_owned()),
+                    ("slot", slot.clone()),
+                    ("error", message.clone()),
+                ];
+                if *role == "declare" {
+                    attrs.push(("provided", self.slots.provided(slot).to_string()));
+                }
+                facts.push((attrs, at(slot)));
             }
             let found = stage.map_or_else(
                 || anchors.of(doc.source.path()).cloned().unwrap_or_default(),
@@ -783,16 +787,21 @@ fn artifact(kind: &str, name: &str) -> String {
     format!("{kind}:{name}")
 }
 
-/// Adds a reference node per rendered reference of `file`.
+/// Adds a reference node per rendered reference of `file`, at its sigil's
+/// column in the rendered text; it returns the nodes with an alternate.
 fn add_references(
     tree: &mut Tree,
     file: NodeId,
     path: &str,
     text: &str,
     references: &[(Range<usize>, RefNode)],
-) {
+) -> Vec<(NodeId, String)> {
+    let mut alternates = Vec::new();
     for (span, reference) in references {
-        let position = position(text, span.clone());
+        let position = position(text, span.clone()).map(|at| {
+            let column = at.column() + reference.sigil;
+            Position::new(at.span(), at.line()..=at.end_line(), column).unwrap_or(at)
+        });
         let mut node = Node::new("reference", origin(path, position.clone()));
         node.position = position;
         text.get(span.clone())
@@ -806,12 +815,35 @@ fn add_references(
                 artifact(&reference.kind, &reference.name),
             ),
         ]);
-        let _ = tree.append(file, node);
+        if let Ok(id) = tree.append(file, node)
+            && let Some(alternate) = &reference.alternate
+        {
+            alternates.push((id, alternate.clone()));
+        }
+    }
+    alternates
+}
+
+impl Staged {
+    /// The columns the spans before `offset` on its line lose by rendering
+    /// narrower than written.
+    fn narrowed_before(&self, offset: usize) -> u32 {
+        self.narrowed
+            .iter()
+            .filter(|(end, _)| {
+                *end <= offset
+                    && self
+                        .text
+                        .get(*end..offset)
+                        .is_some_and(|gap| !gap.contains('\n'))
+            })
+            .map(|(_, width)| width)
+            .sum()
     }
 }
 
-/// Moves every body node of `file` to the source line its stage text
-/// came from.
+/// Moves every body node of `file` to the source line and written column
+/// its stage text came from.
 fn relocate(tree: &mut Tree, file: NodeId, stage: &Staged) {
     let ids: Vec<NodeId> = subtree(tree, file)
         .filter(|node| {
@@ -842,7 +874,10 @@ fn relocate(tree: &mut Tree, file: NodeId, stage: &Staged) {
         };
         let (end, column) = match column {
             Some(column) => (line, column),
-            None => (end.max(line), at.column()),
+            None => (
+                end.max(line),
+                at.column() + stage.narrowed_before(at.span().start),
+            ),
         };
         if let Ok(moved) = Position::new(at.span(), line..=end, column) {
             node.origin = node.origin.with_position(Some(moved));

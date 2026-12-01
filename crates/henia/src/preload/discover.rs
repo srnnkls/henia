@@ -1,5 +1,7 @@
 //! The `` !`cmd` `` and ```` ```! ```` preloads of a Markdown body.
 
+use std::ops::Range;
+
 use satz::Frontend as _;
 use satz::NodeRef;
 
@@ -24,14 +26,14 @@ pub fn find(body: &str) -> Vec<Discovered> {
 }
 
 fn inline(body: &str, node: NodeRef<'_>) -> Option<Discovered> {
-    let ticks = node.node().position.as_ref()?.span();
+    let text = &node.node().text;
+    let ticks = fenced_span(body, node.node().position.as_ref()?.span(), text.len());
     let bang = ticks.start.checked_sub(1)?;
     if body.as_bytes()[bang] != b'!'
         || bang > 0 && !matches!(body.as_bytes()[bang - 1], b' ' | b'\t' | b'\n')
     {
         return None;
     }
-    let text = &node.node().text;
     let command = text
         .lines()
         .enumerate()
@@ -52,6 +54,21 @@ fn inline(body: &str, node: NodeRef<'_>) -> Option<Discovered> {
         },
         span: bang..ticks.end,
     })
+}
+
+/// The span of an inline code node with its backtick fences; a span fenced by
+/// several backticks positions only its content.
+fn fenced_span(body: &str, span: Range<usize>, content: usize) -> Range<usize> {
+    if span.len() > content {
+        return span;
+    }
+    let before = &body[..span.start];
+    let before = before.strip_suffix(' ').unwrap_or(before);
+    let after = &body[span.end..];
+    let after = after.strip_prefix(' ').unwrap_or(after);
+    let open = before.len() - before.trim_end_matches('`').len();
+    let close = after.len() - after.trim_start_matches('`').len();
+    before.len() - open..body.len() - after.len() + close
 }
 
 fn fenced(body: &str, node: NodeRef<'_>) -> Option<Discovered> {

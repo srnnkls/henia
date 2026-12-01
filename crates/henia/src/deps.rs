@@ -607,15 +607,15 @@ impl Fields<'_> {
 }
 
 impl Forge {
-    /// The `host` value henia writes; none for GitHub, phora's default.
-    fn host(&self) -> Option<&str> {
+    /// The `host` value henia writes.
+    fn host(&self) -> &str {
         match self {
-            Self::GitHub => None,
-            Self::GitLab => Some("gitlab"),
-            Self::Codeberg => Some("codeberg"),
-            Self::SourceHut => Some("sr.ht"),
-            Self::Bitbucket => Some("bitbucket"),
-            Self::Other(host) => Some(host.as_str()),
+            Self::GitHub => "github",
+            Self::GitLab => "gitlab",
+            Self::Codeberg => "codeberg",
+            Self::SourceHut => "sr.ht",
+            Self::Bitbucket => "bitbucket",
+            Self::Other(host) => host.as_str(),
         }
     }
 }
@@ -637,7 +637,7 @@ impl Dependency {
     fn fields(&self) -> Vec<(&'static str, String)> {
         let (host, source, pin) = match &self.source {
             Source::Forge { forge, repo, pin } => {
-                (forge.host(), ("repo", repo.to_string()), Some(pin))
+                (Some(forge.host()), ("repo", repo.to_string()), Some(pin))
             }
             Source::Git { url, pin } => (None, ("git", url.to_string()), Some(pin)),
             Source::Path { dir, .. } => (None, ("path", dir.to_string_lossy().into_owned()), None),

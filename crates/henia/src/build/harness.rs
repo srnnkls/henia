@@ -5,6 +5,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use satz::Frontend as _;
+use satz::lint::Severity;
 use satz::markdown::{Document, Frontmatter};
 use serde_json::Value;
 
@@ -14,11 +15,11 @@ use super::{
 };
 use crate::artifact::{self, Artifact, Source, SupportOrigin};
 use crate::component::{
-    self, DeclOrigin, Declaration, Diagnostic, DocId, Expansion, Targets, Unit,
+    self, DeclOrigin, Declaration, Diagnostic, DiagnosticId, DocId, Expansion, Targets, Unit,
 };
 use crate::config::{ArtifactKind, Config, Environment, Layer};
 use crate::library::{self, Library, LibrarySkill, Package, PackageSettings, SkillId, Tier};
-use crate::name::{ArtifactName, HarnessName, NonEmpty, PackageName, RelPath, VarName};
+use crate::name::{ArtifactName, HarnessName, PackageName, RelPath, VarName};
 use crate::profile::{self, Extensions, HarnessConfig, ProfileError, ProfileLayers};
 use crate::reference::MARKDOWN;
 use crate::template::{Binding, Scope};
@@ -318,8 +319,9 @@ pub(crate) struct Plan<'a> {
     pub(crate) projected: BTreeSet<SkillId>,
     /// The documents that do not compile.
     pub(crate) failures: Vec<(ArtifactId, DocumentOutcome)>,
-    /// The markup problems of each skill's main document.
-    pub(crate) unparsed: BTreeMap<DocId, Vec<Diagnostic>>,
+    /// The errors each file holds before expansion: its source-stage
+    /// component checks, and a frontmatter that does not transform.
+    pub(crate) failed: BTreeMap<String, Vec<Diagnostic>>,
 }
 
 /// A document the harness renders, with its package's harness and the
@@ -362,6 +364,7 @@ pub(crate) fn plan<'a>(
         harness,
         known: known(library),
         harnesses: BTreeMap::new(),
+        checked: BTreeMap::new(),
         plan: Plan {
             units: Vec::new(),
             sources: Vec::new(),
@@ -373,11 +376,12 @@ pub(crate) fn plan<'a>(
             },
             projected,
             failures: Vec::new(),
-            unparsed: BTreeMap::new(),
+            failed: BTreeMap::new(),
         },
     };
     planner.skills()?;
     planner.documents()?;
+    planner.check();
     Ok(planner.plan)
 }
 
@@ -528,6 +532,8 @@ struct Planner<'a, 'p> {
     harness: &'p HarnessConfig,
     known: BTreeMap<PackageName, BTreeSet<VarName>>,
     harnesses: BTreeMap<PackageName, HarnessConfig>,
+    /// The documents of each package, for its source-stage checks.
+    checked: BTreeMap<PackageName, Vec<Source>>,
     plan: Plan<'a>,
 }
 
@@ -585,15 +591,13 @@ impl Planner<'_, '_> {
             }
             let main = Source::new(skill.main(), skill.main_text().to_owned());
             let document = match templated_body(&main, &scope) {
-                Ok((document, problems)) => {
-                    self.plan.unparsed.insert(doc.clone(), problems);
-                    document
-                }
+                Ok((document, _)) => document,
                 Err(message) => {
                     untemplated.get_or_insert((main.path().to_owned(), message));
                     body(&main)
                 }
             };
+            self.untransformed(&main, &raw, &harness);
             self.unit(doc.clone(), package, main, document, &scope, &harness);
             if !self.plan.projected.contains(skill.id()) {
                 continue;
@@ -680,11 +684,15 @@ impl Planner<'_, '_> {
                     package.name(),
                     &raw,
                 );
+                let lines = Frontmatter::parse(&source.path().to_string_lossy(), source.text())
+                    .value
+                    .map_or(0, |head| head.lines);
+                self.untransformed(source, &raw, &harness);
                 self.unit(
                     doc.clone(),
                     package,
                     source.clone(),
-                    document.clone(),
+                    past_frontmatter(document.clone(), lines),
                     &scope,
                     &harness,
                 );
@@ -711,6 +719,10 @@ impl Planner<'_, '_> {
         scope: &Scope,
         harness: &HarnessConfig,
     ) {
+        self.checked
+            .entry(package.name().clone())
+            .or_default()
+            .push(source.clone());
         self.plan.units.push(Unit {
             doc,
             document,
@@ -719,6 +731,33 @@ impl Planner<'_, '_> {
             variables: harness.variables().clone(),
         });
         self.plan.sources.push((package.tier(), source));
+    }
+
+    /// Records the error of the document `source` when its frontmatter
+    /// `raw` does not transform for `harness`.
+    fn untransformed(
+        &mut self,
+        source: &Source,
+        raw: &serde_json::Map<String, Value>,
+        harness: &HarnessConfig,
+    ) {
+        if let Some(diagnostic) = untransformed(source, raw, harness) {
+            let file = diagnostic.origin().file().to_owned();
+            self.plan.failed.entry(file).or_default().push(diagnostic);
+        }
+    }
+
+    /// Adds the errors of the source-stage component checks of each
+    /// package's documents.
+    fn check(&mut self) {
+        let checked = std::mem::take(&mut self.checked);
+        let packages = checked.iter().map(|(package, sources)| {
+            let declarations = self.packages.declarations[package].as_slice();
+            (package, sources.as_slice(), declarations)
+        });
+        for (file, errors) in source_checks(packages, &self.known, &self.plan.targets) {
+            self.plan.failed.entry(file).or_default().extend(errors);
+        }
     }
 
     /// Records that the document `id`, read from `file`, failed with
@@ -760,6 +799,7 @@ struct Build<'a> {
     records: Vec<crate::reference::ResolutionRecord>,
     warnings: Vec<Warning>,
     failures: Vec<(ArtifactId, DocumentOutcome)>,
+    transforms: BTreeMap<ArtifactId, String>,
 }
 
 impl<'a> Build<'a> {
@@ -778,6 +818,7 @@ impl<'a> Build<'a> {
             records: Vec::new(),
             warnings: Vec::new(),
             failures: Vec::new(),
+            transforms: BTreeMap::new(),
         }
     }
 
@@ -789,26 +830,14 @@ impl<'a> Build<'a> {
             targets,
             projected,
             failures,
-            mut unparsed,
+            failed,
             ..
         } = plan;
         self.failures = failures;
-        let mut expansions: BTreeMap<DocId, Expansion> =
-            component::expand(&units, &targets, self.library)
+        let expansions: BTreeMap<DocId, Expansion> =
+            component::expand_for_render(&units, &targets, self.library, &failed)
                 .into_iter()
                 .collect();
-        for (doc, problems) in &mut unparsed {
-            let expanded = expansions.remove(doc);
-            if let Some(Expansion::Diagnostics(diagnostics)) = &expanded {
-                problems.extend(diagnostics.iter().cloned());
-            }
-            let expansion = NonEmpty::new(std::mem::take(problems))
-                .map(Expansion::Diagnostics)
-                .or(expanded);
-            if let Some(expansion) = expansion {
-                expansions.insert(doc.clone(), expansion);
-            }
-        }
         self.render(pending, expansions, &served)?;
         let failed: BTreeSet<_> = self.failures.iter().map(|(id, _)| id.clone()).collect();
         let built: Vec<_> = built_skills(self.library, self.context)
@@ -864,17 +893,19 @@ impl<'a> Build<'a> {
         for (path, file) in files {
             self.insert(path, file)?;
         }
-        self.warnings.extend(
-            warnings
-                .into_iter()
-                .map(|warning| Warning(format!("{}: {warning}", self.harness.name()))),
-        );
+        self.warnings
+            .extend(warnings.into_iter().map(|message| Warning {
+                source: None,
+                harness: self.harness.name().clone(),
+                message,
+            }));
         Ok(HarnessBuild {
             harness: self.harness.name().clone(),
             files: self.files,
             records: self.records,
             warnings: self.warnings,
             failures: self.failures,
+            transforms: self.transforms,
         })
     }
 
@@ -887,9 +918,19 @@ impl<'a> Build<'a> {
         served: &BTreeSet<String>,
     ) -> Result<(), BuildError> {
         for document in pending {
+            let name = match &document.id {
+                ArtifactId::Skill(id) => id.name().to_string(),
+                ArtifactId::Agent(name) | ArtifactId::Command(name) => name.to_string(),
+            };
+            let transform = format!(
+                "{}: transform {name} for {}",
+                source_path(&document.artifact),
+                self.harness.name()
+            );
             let body = match expansions.remove(&document.doc) {
                 Some(Expansion::Expanded(body)) => body,
                 Some(Expansion::Diagnostics(diagnostics)) => {
+                    self.transforms.insert(document.id.clone(), transform);
                     self.failures
                         .push((document.id, DocumentOutcome::Stopped(diagnostics)));
                     continue;
@@ -904,6 +945,7 @@ impl<'a> Build<'a> {
                     Ok(projection) => projection,
                     Err(error) => {
                         let canonical = profile::source_file(&document.artifact);
+                        self.transforms.insert(document.id.clone(), transform);
                         self.failures
                             .push((document.id, DocumentOutcome::Failed { error, canonical }));
                         continue;
@@ -921,12 +963,10 @@ impl<'a> Build<'a> {
                 self.resource(&document.id, &dir, rel.clone(), source)?;
             }
             self.records.push(projection.record);
-            let warnings = projection.warnings.into_iter().map(|warning| {
-                Warning(format!(
-                    "{} ({}): {warning}",
-                    body.file,
-                    self.harness.name()
-                ))
+            let warnings = projection.warnings.into_iter().map(|message| Warning {
+                source: Some(source_path(&document.artifact).into()),
+                harness: self.harness.name().clone(),
+                message,
             });
             self.warnings.extend(warnings);
         }
@@ -1051,6 +1091,57 @@ impl<'a> Build<'a> {
     }
 }
 
+/// The error of the document `source` when its frontmatter `raw` does not
+/// transform for `harness`.
+pub(crate) fn untransformed(
+    source: &Source,
+    raw: &serde_json::Map<String, Value>,
+    harness: &HarnessConfig,
+) -> Option<Diagnostic> {
+    let message = harness.untransformed(raw)?;
+    let origin = satz::Origin::new(source.path().to_string_lossy(), None)
+        .unwrap_or_else(|_| unreachable!("the origin names a file"));
+    Some(Diagnostic::error(
+        DiagnosticId::Untransformed,
+        origin,
+        message,
+    ))
+}
+
+/// The errors of the source-stage component checks of each package's
+/// documents with its components, by file; a template field reads every name
+/// its package knows and every harness variable.
+pub(crate) fn source_checks<'s>(
+    packages: impl IntoIterator<Item = (&'s PackageName, &'s [Source], &'s [Declaration])>,
+    known: &BTreeMap<PackageName, BTreeSet<VarName>>,
+    targets: &Targets,
+) -> BTreeMap<String, Vec<Diagnostic>> {
+    let variables = targets.harnesses.values().flat_map(BTreeMap::keys);
+    let mut failed: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
+    for (package, sources, declarations) in packages {
+        let known: BTreeSet<VarName> = known
+            .get(package)
+            .into_iter()
+            .flatten()
+            .chain(variables.clone())
+            .cloned()
+            .collect();
+        let checked = component::check(sources, declarations, &known);
+        for diagnostic in checked {
+            if diagnostic.severity() != Severity::Error {
+                continue;
+            }
+            let errors = failed
+                .entry(diagnostic.origin().file().to_owned())
+                .or_default();
+            if !errors.contains(&diagnostic) {
+                errors.push(diagnostic);
+            }
+        }
+    }
+    failed
+}
+
 /// The scope of a document of `package` with frontmatter `raw`: every name
 /// its package knows and every variable of the target, then its own and its
 /// harness's values, so another package's variables stay blank in it.
@@ -1108,7 +1199,7 @@ pub(crate) fn templated_body(
     };
     let parsed = Document::parse(&file, &rendered);
     Ok((
-        parsed.value,
+        past_frontmatter(parsed.value, shift),
         component::markup_diagnostics(parsed.problems, shift),
     ))
 }
@@ -1152,14 +1243,47 @@ fn placeholder(index: usize) -> String {
     format!("\u{E000}{index}\u{E001}")
 }
 
+/// The source of `artifact` as henia-go names it: a skill's directory, and
+/// an agent's or a command's directory or file.
+fn source_path(artifact: &Artifact) -> String {
+    let file = std::path::PathBuf::from(profile::source_file(artifact));
+    let main = [
+        ArtifactKind::Skills,
+        ArtifactKind::Agents,
+        ArtifactKind::Commands,
+    ]
+    .into_iter()
+    .filter_map(artifact::main_file_name)
+    .any(|main| file.file_name().is_some_and(|name| name == main));
+    match file.parent() {
+        Some(dir) if main => dir.to_string_lossy().into_owned(),
+        _ => file.to_string_lossy().into_owned(),
+    }
+}
+
 /// The body of the Markdown file `source`, its frontmatter left out.
 pub(crate) fn body(source: &Source) -> Document {
     let file = source.path().to_string_lossy();
     let text = source.text();
-    let head = Frontmatter::parse(&file, text)
+    let (head, lines) = Frontmatter::parse(&file, text)
         .value
-        .map_or(0, |head| head.body);
-    Document::parse(&file, &text[head..]).value
+        .map_or((0, 0), |head| (head.body, head.lines));
+    past_frontmatter(Document::parse(&file, &text[head..]).value, lines)
+}
+
+/// `document`, parsed from a body below `lines` lines of frontmatter, with
+/// each origin a line of its file.
+fn past_frontmatter(mut document: Document, lines: u32) -> Document {
+    fn shift(items: &mut [satz::markdown::Item], lines: u32) {
+        for item in items {
+            item.origin = item
+                .origin
+                .with_position(item.origin.position().map(|at| at.shifted(lines)));
+            shift(&mut item.children, lines);
+        }
+    }
+    shift(&mut document.children, lines);
+    document
 }
 
 fn joined<E: std::fmt::Display>(problems: &[crate::problem::Problem<E>]) -> String {

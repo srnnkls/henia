@@ -30,20 +30,10 @@ pub(super) fn findings(
     rules: &RuleSet,
 ) -> (Vec<Finding>, BTreeSet<PathBuf>) {
     let broken: BTreeSet<PathBuf> = library.broken().iter().map(LibrarySkill::main).collect();
-    let markdown = |source: &Source| {
-        source
-            .path()
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-    };
     let units: Vec<&Source> = base
         .docs
         .iter()
-        .filter(|doc| match doc.kind {
-            DocKind::Skill | DocKind::Command | DocKind::Agent => true,
-            DocKind::Resource => markdown(&doc.source),
-            DocKind::Dependency | DocKind::Named(_) => false,
-        })
+        .filter(|doc| matches!(doc.kind, DocKind::Skill | DocKind::Command | DocKind::Agent))
         .map(|doc| &doc.source)
         .filter(|source| !broken.contains(source.path()))
         .collect();
@@ -73,13 +63,7 @@ pub(super) fn findings(
     for unit in &units {
         source.extend(slot_attributes(unit, &table, base));
     }
-    let artifacts = base
-        .docs
-        .iter()
-        .filter(|doc| matches!(doc.kind, DocKind::Skill | DocKind::Command | DocKind::Agent))
-        .map(|doc| &doc.source)
-        .filter(|source| !broken.contains(source.path()));
-    source.extend(artifacts.filter_map(|unit| body_template(unit, &known)));
+    source.extend(units.iter().filter_map(|unit| body_template(unit, &known)));
     let seen: BTreeSet<_> = source.iter().map(key).collect();
     let mut expanded = PerHarness::default();
     for view in views {

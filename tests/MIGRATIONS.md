@@ -1,6 +1,6 @@
 # Parity migrations
 
-The suites in this directory are henia-go v0.1.0-alpha.37's (114a348) `tests/*.md` and `tests/acceptance/` with their fixtures. This file lists every change the port makes to them by cause: input migrations (AD-4, AD-13), engine migrations (AD-4, AD-13) and exit changes (AD-12, A011). AD-9 divergences are recorded apart from it.
+The suites in this directory are henia-go v0.1.0-alpha.37's (114a348) `tests/*.md` and `tests/acceptance/` with their fixtures. This file lists every change the port makes to them by cause: input migrations (AD-4, AD-13), engine migrations (AD-4, AD-13), AD-9 divergences and exit changes (AD-12, A011).
 
 A site names its line in the ported file, followed by the henia-go line when that differs. Strings written through `printf` escape `%` as `%%`; the tables show the file content they write.
 
@@ -66,7 +66,7 @@ build.md and filtering.md build fixtures/simple-source through fixtures/henia-cl
 
 ## Engine migrations
 
-Blocks whose expected output asserted Go template engine output, authored reference text or mvdan/sh's parse errors now assert minijinja's, the sugar's or brush-parser's.
+Blocks whose expected output asserted Go template engine or Expr output, authored reference text or mvdan/sh's parse errors now assert minijinja's, the sugar's or brush-parser's.
 
 | Block | Cause | henia-go expected | Port expected |
 |---|---|---|---|
@@ -74,8 +74,27 @@ Blocks whose expected output asserted Go template engine output, authored refere
 | components.md:277 (273) | AD-4: the unknown-field column is the undeclared variable's, `.typo` in Go and `typo` in minijinja | `.henia/components/typo.md:6:15` | `.henia/components/typo.md:6:18` |
 | components.md:298 (292) | AD-4: the parse error is minijinja's | `parse template: template: content:1: unclosed action` | `parse template: syntax error: unexpected end of input, expected expression (in content:1)` |
 | runtime.md:670 (668) | AD-13: a `--canonical` read echoes the authored reference sugar | ``:flavor[See `$style-guide` and `$code`.]`` | `:flavor[See :$style-guide and :$code.]` |
-| fixtures/lint/parity.md:153 | AD-13: a backticked sigil lints as `deprecated-reference`, a source-stage warning henia-go lacks | six findings | the six and a `deprecated-reference` warning at skills/guide/SKILL.md:10:5, :10:27, :10:38 and :10:54, naming `:$helper`, `:$absent`, `:/vanished` and `:@ghost` |
+| fixtures/lint/parity.md:160 | AD-13: a backticked sigil lints as `deprecated-reference`, a source-stage warning henia-go lacks | six findings | the six and a `deprecated-reference` warning at skills/guide/SKILL.md:10:5, :10:27, :10:38 and :10:54, naming `:$helper`, `:$absent`, `:/vanished` and `:@ghost` |
+| build.md:139 (137) | AD-13: an unresolved reference renders as its label (design.md, References) | ``Use `/code-review` after implementation.`` | `Use code-review after implementation.` |
+| build.md:243 (239) | AD-13: an unresolved reference renders as its label (design.md, References) | ``Use `@code-review` after implementation.`` | `Use code-review after implementation.` |
+| fixtures/lint/parity.md:538 | AD-4: the `invalid-template` parse error is minijinja's (domain.md, Parse-boundary divergences) | `template: garbled:1: function "label" not defined` at .henia/components/garbled.md:6:1, and after `component garbled: ` at skills/calls/SKILL.md:12:1 | `syntax error: unexpected end of input, expected end of variable block (in garbled:1)` at both sites |
+| fixtures/lint/parity.md:828 | AD-4: the `config-invalid` profile-expression error is minijinja's (domain.md, Parse-boundary divergences) | the `require` message, then Expr's `(6:100)` position and source excerpt | `config file main: codex forwards environment variables by name only; write each reference as "$NAME" of its own name` |
 | runtime.md:408 | AD-19: an unparseable preload's reason is brush-parser's message (domain.md divergence) | ``cannot parse the command: 1:6: reached EOF without closing quote `'` `` | `cannot parse the command: unterminated single quote at 1,6 (detected near line 1 col 19)` |
+
+## AD-9 divergences
+
+Blocks whose expected output asserted Go library formatting now assert the Rust library's.
+
+| Block | Cause | henia-go expected | Port expected |
+|---|---|---|---|
+| build.md:18 (16), :52 (51), :73 (72) | AD-9: help text is free (contract/commands.md); the help is clap's layout and text | cobra's `henia --help`, `henia build --help` and `henia lint --help` | clap's |
+| build.md:243 (239) | AD-9: rendered artifact frontmatter takes the Rust YAML encoder's formatting (domain.md, Parse-boundary divergences) | yaml.v3's indented sequence, `  - bash` | `- bash` |
+| fixtures/lint/parity.md:74 | AD-9: the `metadata` message for malformed frontmatter is the Rust YAML parser's (domain.md, Parse-boundary divergences) | `parse frontmatter: yaml: line 1: did not find expected ',' or ']'` | `parse frontmatter: yaml: line 2: illegal placement of ':' indicator` |
+| fixtures/lint/parity.md:301 | AD-9: a whole-number `similarity` score takes serde_json's float formatting (domain.md, Parse-boundary divergences) | `"similarity": 1` for the containment finding | `"similarity": 1.0` |
+| fixtures/lint/parity.md:365 | AD-9: a whole-number `similarity` score takes serde_json's float formatting (domain.md, Parse-boundary divergences) | `"similarity": 1` for the cosine finding | `"similarity": 1.0` |
+| fixtures/lint/parity.md:538 | AD-9: the `invalid-component` message for malformed component YAML is the Rust YAML parser's (domain.md, Parse-boundary divergences) | `schema: yaml: line 1: did not find expected ',' or ']'` at .henia/components/broken.md | `schema: yaml: line 2: while parsing a flow sequence, expected ',' or ']'` |
+| fixtures/lint/parity.md:756 | AD-9: the `config-schema` message is jsonschema-rs's after henia's prefix (domain.md, Parse-boundary divergences) | the Go jsonschema validation tree under `jsonschema validation failed with 'https://developers.openai.com/codex/config-schema.json#'` | `config file config.toml: /approval_policy: "sometimes" is not valid under any of the schemas listed in the 'oneOf' keyword` |
+| build.md:314 (308) | AD-9: rendered TOML config files take the Rust encoder's formatting (domain.md, Parse-boundary divergences) | go-toml's single-quoted strings and an empty `[mcp_servers]` header | double-quoted strings, no empty parent header |
 
 ## Exit changes
 

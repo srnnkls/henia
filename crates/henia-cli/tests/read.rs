@@ -730,6 +730,74 @@ fn show_renders_for_the_caller() {
     );
 }
 
+/// A render cache entry cut short, as an interrupted or concurrent `show`
+/// leaves it, is a miss.
+#[test]
+fn show_renders_again_over_a_cut_cache_entry() {
+    let scratch = show_fixture("show-cut-cache-entry");
+    let dir = scratch.project();
+    let first = scratch.run_as("xml", &dir, &["show", "scope"]);
+    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    let mut entries = vec![scratch.path("home/cache/henia/render")];
+    let mut cut = 0;
+    while let Some(path) = entries.pop() {
+        if path.is_dir() {
+            let listed =
+                fs::read_dir(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+            entries.extend(listed.filter_map(|entry| Some(entry.ok()?.path())));
+        } else {
+            let bytes = fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+            fs::write(&path, &bytes[..12.min(bytes.len())])
+                .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+            cut += 1;
+        }
+    }
+    assert!(cut > 0, "show keeps its render in the cache");
+    let second = scratch.run_as("xml", &dir, &["show", "scope"]);
+    assert_eq!(stdout(&second), stdout(&first), "{}", stderr(&second));
+}
+
+/// henia-go stops a skill whose included skill's frontmatter does not
+/// transform, noting the include.
+#[test]
+fn show_stops_over_an_untransformed_include() {
+    let scratch = Scratch::new("show-untransformed-include");
+    scratch.put(
+        "project/henia.toml",
+        "[harness.claude]\nartifacts = [\"skills\"]\n",
+    );
+    let a = scratch.put(
+        "project/.henia/skills/a/SKILL.md",
+        "---\nname: a\ndescription: The a skill.\n---\n# A\n\n::include{ref=\"b#usage\"}\n",
+    );
+    let b = scratch.put(
+        "project/.henia/skills/b/SKILL.md",
+        "---\nname: b\ndescription: \"{{\"\n---\n# B\n\n## Usage\n\nB.\n",
+    );
+    let output = scratch.run_as("claude", &scratch.project(), &["show", "a"]);
+    let shown = stdout(&output);
+    let shown = lines(&shown);
+    assert_eq!(
+        shown.first().copied(),
+        Some("henia: rendering project:a for \"claude\" stopped:"),
+        "{shown:?}"
+    );
+    let error = format!(
+        "{}: error transform frontmatter \"description\": parse template: ",
+        b.display()
+    );
+    assert!(
+        shown.get(1).is_some_and(|line| line.starts_with(&error)),
+        "{shown:?}"
+    );
+    assert_eq!(
+        shown.get(2).copied(),
+        Some(format!("  note: included from {}:7:1", a.display()).as_str()),
+        "{shown:?}"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
 /// A harness whose profile only a user or project `transform.toml` layer
 /// defines renders `show` for its caller, as henia-go's `profile.Load`
 /// over the package's project root and the user's config directory does.
@@ -1232,5 +1300,32 @@ fn lint_loads_profiles_a_dependency_defines() {
         "lint misses the dependency's profile: {}{}",
         stdout(&output),
         stderr(&output)
+    );
+}
+
+#[test]
+fn vendor_root_yields_nothing() {
+    let scratch = Scratch::new("vendor-root-yields-nothing");
+    scratch.put(
+        "vendor/skills/one/SKILL.md",
+        "---\nname: one\ndescription: First skill\n---\n\n[broken](absent.md)\n",
+    );
+    let config = scratch.put("henia.toml", "");
+    let config = config.to_str().unwrap_or_else(|| panic!("a UTF-8 path"));
+    let vendor = scratch.path("vendor");
+    let vendor = vendor.to_str().unwrap_or_else(|| panic!("a UTF-8 path"));
+    let output = scratch.run(&scratch.project(), &["--config", config, "lint", vendor]);
+    assert_eq!(
+        (
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+            output.status.code(),
+        ),
+        (
+            String::new(),
+            "Error: no skills, commands, agents or skill resources found\n".to_owned(),
+            Some(2),
+        ),
+        "lint of a vendor root"
     );
 }

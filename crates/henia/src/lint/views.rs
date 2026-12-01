@@ -3,22 +3,26 @@
 //! the source and the diagnostics of expanding them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::ptr;
 
+use satz::Frontend as _;
 use satz::markdown::{Document, Frontmatter, Item};
 use satz::{Origin, Position};
 
 use super::Raised;
-use super::corpus::{RefNode, References, Staged, anchors, applications};
+use super::corpus::{Narrowed, RefNode, References, Staged, anchors, applications};
 use crate::artifact::{Artifact, Source};
 use crate::build::{self, BuildError, OutputContent, Plan, RenderContext};
-use crate::component::{self, Declaration, DocId, Expansion, Includes as _, Unit};
+use crate::component::{self, Declaration, DocId, Expansion};
 use crate::config::{Config, Environment, Layer, merge};
 use crate::library::{Library, Tier};
 use crate::name::{HarnessName, VarName};
 use crate::profile::{Extensions, HarnessConfig, ProfileLayers, wire::HarnessTable};
-use crate::reference::{DocAddress, RefTarget, Reference, ResolutionRecord};
+use crate::reference::{
+    self, MARKDOWN, RefForm, RefTarget, Reference, Resolution, ResolutionRecord,
+};
 
 /// One harness's stage texts and expansion diagnostics.
 pub(super) struct HarnessView {
@@ -70,6 +74,7 @@ pub(super) fn views(
     tables: &Tables,
     layers: &ProfileLayers,
 ) -> (Vec<HarnessView>, Vec<(HarnessName, String)>) {
+    let library = &library.distinct();
     let mut views = Vec::new();
     let mut failed = Vec::new();
     for (name, table) in &tables.project {
@@ -140,24 +145,38 @@ struct View<'a> {
 impl View<'_> {
     fn run(&self) -> HarnessView {
         let plan = self.plan;
-        let headers = headers(plan);
         let pending = self.pending();
-        let mut expansions: BTreeMap<DocId, Expansion> =
-            component::expand(&plan.units, &plan.targets, self.library)
-                .into_iter()
-                .collect();
+        let docs: BTreeSet<&DocId> = pending.iter().map(|document| document.doc).collect();
+        let files: BTreeSet<String> = pending
+            .iter()
+            .map(|document| document.source.path().to_string_lossy().into_owned())
+            .collect();
+        let mut expansions = BTreeMap::new();
+        let mut included = Vec::new();
+        for (doc, expansion, failures) in
+            component::expand_with_included(&plan.units, &plan.targets, self.library)
+        {
+            if docs.contains(&doc) {
+                included.extend(
+                    failures
+                        .iter()
+                        .filter(|diagnostic| !files.contains(diagnostic.origin().file()))
+                        .map(Raised::from),
+                );
+            }
+            expansions.insert(doc, expansion);
+        }
         let mut view = HarnessView {
             name: self.harness.name().clone(),
             expanded: BTreeMap::new(),
             rendered: BTreeMap::new(),
-            diagnostics: self.included_diagnostics(&pending, &headers, &expansions),
+            diagnostics: included,
         };
         for document in pending {
             let body = match expansions.remove(document.doc) {
                 Some(Expansion::Expanded(body)) => body,
                 Some(Expansion::Diagnostics(found)) => {
-                    view.diagnostics
-                        .extend(found.iter().map(|diagnostic| shifted(diagnostic, &headers)));
+                    view.diagnostics.extend(found.iter().map(Raised::from));
                     continue;
                 }
                 None => continue,
@@ -195,35 +214,6 @@ impl View<'_> {
             .collect()
     }
 
-    /// The diagnostics of the documents of other packages the project's
-    /// documents include, with the include sites that reach them.
-    fn included_diagnostics(
-        &self,
-        pending: &[Pending<'_>],
-        headers: &BTreeMap<String, u32>,
-        expansions: &BTreeMap<DocId, Expansion>,
-    ) -> Vec<Raised> {
-        let units = &self.plan.units;
-        let project: BTreeSet<&DocId> = pending.iter().map(|document| document.doc).collect();
-        let mut included = Vec::new();
-        for document in pending {
-            for (target, notes) in self.included(units, headers, document.doc) {
-                let unit = &units[target];
-                if project.contains(&unit.doc) {
-                    continue;
-                }
-                if let Some(Expansion::Diagnostics(found)) = expansions.get(&unit.doc) {
-                    included.extend(found.iter().map(|diagnostic| {
-                        let mut raised = shifted(diagnostic, headers);
-                        raised.notes.extend(notes.iter().cloned());
-                        raised
-                    }));
-                }
-            }
-        }
-        included
-    }
-
     /// The expanded and, when it renders, the rendered stage of `document`
     /// from its expanded `body`.
     fn staged(&self, document: &Pending<'_>, body: &Document) -> (Staged, Option<Staged>) {
@@ -246,12 +236,13 @@ impl View<'_> {
                 .map(|line| map.at(line))
                 .collect(),
             references: None,
+            narrowed: Vec::new(),
             head: None,
             anchors: anchors(&written),
             applied: applied.clone(),
         };
         let rendered = document.artifact.and_then(|artifact| {
-            let (rendered, references) = self.render(artifact, body)?;
+            let (rendered, references, narrowed) = self.render(artifact, body)?;
             let head = document
                 .hybrid
                 .then(|| self.head(artifact, body, text, start, lines))
@@ -267,6 +258,10 @@ impl View<'_> {
                         .map(|(span, reference)| (span.start + shift..span.end + shift, reference))
                         .collect(),
                 ),
+                narrowed: narrowed
+                    .into_iter()
+                    .map(|(end, width)| (end + shift, width))
+                    .collect(),
                 head,
                 anchors: anchors(&rendered),
                 applied,
@@ -275,57 +270,17 @@ impl View<'_> {
         (expanded, rendered)
     }
 
-    /// The units `doc` includes, directly or through others, each with
-    /// the include sites that lead to it.
-    fn included(
+    /// The rendered body of `artifact` from its expanded `body`, the
+    /// references it renders by byte span of that body, and the spans it
+    /// renders narrower than written.
+    fn render(
         &self,
-        units: &[Unit],
-        headers: &BTreeMap<String, u32>,
-        doc: &DocId,
-    ) -> Vec<(usize, Vec<String>)> {
-        let mut reached = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut pending = vec![(doc.clone(), Vec::new())];
-        while let Some((from, notes)) = pending.pop() {
-            let Some(unit) = units.iter().find(|unit| unit.doc == from) else {
-                continue;
-            };
-            for item in flatten(&unit.document.children) {
-                let reference = item
-                    .attrs
-                    .get("ref")
-                    .filter(|_| item.attrs.get("name").is_some_and(|name| name == "include"));
-                let Some(address) = reference.and_then(|text| text.parse::<DocAddress>().ok())
-                else {
-                    continue;
-                };
-                let Ok((target, _)) = self.library.resolve(&from, &address) else {
-                    continue;
-                };
-                let Some(index) = units.iter().position(|unit| unit.doc == target) else {
-                    continue;
-                };
-                if !seen.insert(index) {
-                    continue;
-                }
-                let origin = &item.origin;
-                let lines = headers.get(origin.file()).copied().unwrap_or(0);
-                let site = origin.with_position(origin.position().map(|at| at.shifted(lines)));
-                let mut trail = notes.clone();
-                trail.push(format!("included from {site}"));
-                reached.push((index, trail.clone()));
-                pending.push((target, trail));
-            }
-        }
-        reached
-    }
-
-    /// The rendered body of `artifact` from its expanded `body`, and the
-    /// references it renders by byte span of that body.
-    fn render(&self, artifact: &Artifact, body: &Document) -> Option<(String, References)> {
+        artifact: &Artifact,
+        body: &Document,
+    ) -> Option<(String, References, Narrowed)> {
         let projection = self
             .full
-            .render(artifact, Some(body), &self.plan.served, self.library)
+            .render_authored(artifact, Some(body), &self.plan.served, self.library)
             .ok()?;
         let (_, main) = projection.files.first()?;
         let OutputContent::Bytes(bytes) = main.content() else {
@@ -335,8 +290,24 @@ impl View<'_> {
         let start = Frontmatter::parse("-", &text)
             .value
             .map_or(0, |head| head.body);
-        let references = spans(&projection.record, start, text.len());
-        Some((text[start..].to_owned(), references))
+        let body = &text[start..];
+        let recorded = spans(&projection.record, start, text.len());
+        let mut references: References = recorded
+            .iter()
+            .map(|(span, reference)| (span.clone(), ref_node(reference)))
+            .collect();
+        references.extend(verbatim(body, &references, self.full.skill_syntax()));
+        references.sort_by_key(|(span, _)| span.start);
+        let unresolved: Vec<_> = recorded
+            .into_iter()
+            .filter(|(_, reference)| {
+                matches!(
+                    reference::resolve(reference, self.library, self.full),
+                    Resolution::Unresolved { .. }
+                )
+            })
+            .collect();
+        Some((body.to_owned(), references, narrowed(&unresolved)))
     }
 
     /// The rendered head of a hybrid skill, at its source `:::head`.
@@ -350,7 +321,7 @@ impl View<'_> {
     ) -> Option<(String, Position)> {
         let mut expanded = Document::parse(&body.file, &body.to_string()).value;
         let head = expanded.unwrap_directive("head");
-        let (rendered, _) = self.render(artifact, &head)?;
+        let (rendered, ..) = self.render(artifact, &head)?;
         let rendered = rendered.trim_matches('\n');
         if rendered.trim().is_empty() {
             return None;
@@ -370,64 +341,120 @@ impl View<'_> {
     }
 }
 
-/// The frontmatter lines of every unit's file.
-fn headers(plan: &Plan<'_>) -> BTreeMap<String, u32> {
-    plan.sources
+/// The referenced spans of a rendered file of `len` bytes, relative to its
+/// body at `start`, each with the source reference it renders.
+fn spans(record: &ResolutionRecord, start: usize, len: usize) -> Vec<(Range<usize>, &Reference)> {
+    let mut found: Vec<(Range<usize>, &Reference)> = Vec::new();
+    for offset in start..len {
+        let Some(reference) = record.source_at(offset) else {
+            continue;
+        };
+        match found.last_mut() {
+            Some((span, previous))
+                if span.end == offset - start && ptr::eq(*previous, reference) =>
+            {
+                span.end = offset + 1 - start;
+            }
+            _ => found.push((offset - start..offset + 1 - start, reference)),
+        }
+    }
+    found
+}
+
+/// The node of a rendered `reference`, its sigil past the backtick of a
+/// deprecated code span.
+fn ref_node(reference: &Reference) -> RefNode {
+    let (kind, name) = kind_and_name(reference.target());
+    let sigil = match reference.form() {
+        RefForm::Deprecated => 1,
+        RefForm::Directive | RefForm::Sugar => 0,
+    };
+    RefNode {
+        kind: kind.to_owned(),
+        name,
+        sigil,
+        alternate: None,
+    }
+}
+
+/// The byte offset past each `unresolved` reference, which renders as its
+/// label, and the columns it loses against its written width, which
+/// henia-go renders.
+// shortcut: the written width stands in for the harness's skill format; upgrade when a harness format differs in length from the sigil.
+fn narrowed(unresolved: &[(Range<usize>, &Reference)]) -> Narrowed {
+    unresolved
         .iter()
-        .map(|(_, source)| {
-            let file = source.path().to_string_lossy().into_owned();
-            let lines = Frontmatter::parse(&file, source.text())
-                .value
-                .map_or(0, |head| head.lines);
-            (file, lines)
+        .filter_map(|(span, reference)| {
+            let written = reference.origin().position()?.span().len();
+            let lost = u32::try_from(written.saturating_sub(span.len())).ok()?;
+            Some((span.end, lost))
         })
         .collect()
 }
 
-/// `diagnostic` with its position moved past its file's frontmatter.
-fn shifted(diagnostic: &component::Diagnostic, headers: &BTreeMap<String, u32>) -> Raised {
-    let mut raised = Raised::from(diagnostic);
-    if let Some(lines) = headers.get(raised.origin.file()) {
-        raised.origin = raised
-            .origin
-            .with_position(raised.origin.position().map(|at| at.shifted(*lines)));
-    }
-    raised
+/// The references of the code spans a rendered `body` keeps outside the
+/// `recorded` spans: a skill in the harness's skill `syntax`, else a
+/// backticked sigil.
+fn verbatim(body: &str, recorded: &References, syntax: Option<(&str, &str)>) -> References {
+    let tree = MARKDOWN.parse("-", body);
+    let sigils: BTreeMap<usize, Reference> = reference::recognize(&tree)
+        .into_iter()
+        .filter(|found| found.form() == RefForm::Deprecated)
+        .filter_map(|found| Some((found.origin().position()?.span().start, found)))
+        .collect();
+    tree.root()
+        .descendants()
+        .filter(|node| {
+            node.node().kind == "code"
+                && node
+                    .node()
+                    .attrs
+                    .get("inline")
+                    .is_some_and(|inline| inline == "true")
+        })
+        .filter_map(|code| {
+            let span = code.node().origin.position()?.span();
+            if recorded
+                .iter()
+                .any(|(taken, _)| taken.start < span.end && span.start < taken.end)
+            {
+                return None;
+            }
+            let text = code.node().text.as_str();
+            let skill = syntax.and_then(|syntax| HarnessConfig::syntax_skill(text, syntax));
+            let sigil = sigils
+                .get(&span.start)
+                .map(|found| kind_and_name(found.target()));
+            let (kind, name, alternate) = match (skill, sigil) {
+                (Some(name), Some((kind, other))) if kind != "skill" => {
+                    ("skill", name.to_owned(), Some(format!("{kind}:{other}")))
+                }
+                (Some(name), _) => ("skill", name.to_owned(), None),
+                (None, Some((kind, name))) => (kind, name, None),
+                (None, None) => return None,
+            };
+            Some((
+                span,
+                RefNode {
+                    kind: kind.to_owned(),
+                    name,
+                    sigil: 1,
+                    alternate,
+                },
+            ))
+        })
+        .collect()
 }
 
-/// The referenced spans of a rendered file of `len` bytes, relative to its
-/// body at `start`.
-fn spans(record: &ResolutionRecord, start: usize, len: usize) -> References {
-    let mut found: References = Vec::new();
-    let mut previous: Option<&Reference> = None;
-    for offset in start..len {
-        let Some(reference) = record.source_at(offset) else {
-            previous = None;
-            continue;
-        };
-        if previous.is_some_and(|previous| ptr::eq(previous, reference))
-            && let Some((span, _)) = found.last_mut()
-        {
-            span.end = offset + 1 - start;
-            continue;
-        }
-        previous = Some(reference);
-        let (kind, name) = match reference.target() {
-            RefTarget::Skill(address) => ("skill", address.skill().name().to_string()),
-            RefTarget::Command(name) => ("command", name.to_string()),
-            RefTarget::Agent(name) => ("agent", name.to_string()),
-            RefTarget::Tool(name) => ("tool", name.to_string()),
-            RefTarget::File { path, .. } => ("file", path.to_string()),
-        };
-        found.push((
-            offset - start..offset + 1 - start,
-            RefNode {
-                kind: kind.to_owned(),
-                name,
-            },
-        ));
+/// The kind and name of a reference's `target`.
+fn kind_and_name(target: &RefTarget) -> (&'static str, String) {
+    match target {
+        RefTarget::Skill(address) => ("skill", address.skill().name().to_string()),
+        RefTarget::Command(name) => ("command", name.to_string()),
+        RefTarget::Agent(name) => ("agent", name.to_string()),
+        RefTarget::Tool(name) => ("tool", name.to_string()),
+        RefTarget::File { path, .. } => ("file", path.to_string()),
     }
-    found
 }
 
 /// The source line, and the call-site column of generated text, of the
@@ -462,7 +489,7 @@ impl ItemMap {
                 None => located(&source.origin, file).map(|(at, _)| (at, None)),
             };
             if let Some((at, column)) = at {
-                anchors.push((line, header + at, column));
+                anchors.push((line, at, column));
             }
         }
         anchors.sort_by_key(|(line, _, _)| *line);

@@ -495,6 +495,8 @@ pub enum InvalidCause {
     MissingPath(RelPath),
     /// The offer's frontmatter does not parse.
     Frontmatter(String),
+    /// A declared slot's type does not parse.
+    Declaration(String),
     /// A provide entry names no skill.
     NoSkill(SkillRef),
     /// An application in the skill's body names no valid slot.
@@ -910,7 +912,7 @@ fn declared(
         match ty {
             Ok(ty) => declared.push((slot, ty)),
             Err(message) => {
-                problems.push((SlotKey::Named(slot), InvalidCause::Frontmatter(message)));
+                problems.push((SlotKey::Named(slot), InvalidCause::Declaration(message)));
             }
         }
     }
@@ -1626,6 +1628,7 @@ fn reason(
         }
         InvalidCause::NoSkill(skill) => format!("no skill {skill} to provide it"),
         InvalidCause::Frontmatter(message)
+        | InvalidCause::Declaration(message)
         | InvalidCause::Application(message)
         | InvalidCause::Config(message) => message.clone(),
     }
@@ -2003,6 +2006,34 @@ fn pointer(library: &Library, resolution: &Resolution, row: &Row) -> String {
         ),
         _ => format!("`{}`", show(&address(provider))),
     }
+}
+
+/// The skills `henia slots` points to for `requested`, in its order: each
+/// provider's slot, skill and section.
+#[must_use]
+pub fn skill_providers<'r>(
+    resolution: &'r Resolution,
+    requested: &[SlotName],
+) -> Vec<(&'r SlotName, &'r SkillId, Option<&'r Anchor>)> {
+    resolution
+        .ordered(requested)
+        .iter()
+        .filter_map(|row| {
+            let Row::Provider { provider, .. } = row else {
+                return None;
+            };
+            let provider = resolution.provider(*provider);
+            let kind = resolution
+                .typing
+                .owner(&provider.slot)
+                .map_or(ValueKind::Skill, |owner| owner.ty.value);
+            let section = match &provider.offer.payload {
+                Payload::Section(anchor) => Some(anchor),
+                _ => None,
+            };
+            (kind == ValueKind::Skill).then_some((&provider.slot, &provider.skill, section))
+        })
+        .collect()
 }
 
 /// `henia slots --markdown`: one list item per row of the requested slots.

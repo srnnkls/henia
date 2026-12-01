@@ -203,11 +203,13 @@ fn unknown_fields(declaration: &Declaration, known: &BTreeSet<VarName>) -> Vec<D
     let Some(path) = declaration.origin.path() else {
         return Vec::new();
     };
+    let Ok(template) = &declaration.template else {
+        return Vec::new();
+    };
     let file = path.to_string_lossy();
-    let text = declaration.template.source();
+    let text = template.source();
     let text_body = matches!(declaration.body, BodySpec::Text { .. });
-    declaration
-        .template
+    template
         .undeclared()
         .iter()
         .filter(|name| {
@@ -308,7 +310,13 @@ fn identifier(inner: &str, name: &str) -> Option<usize> {
 /// The components the template of `declaration` calls.
 fn template_uses(declaration: &Declaration) -> BTreeSet<String> {
     let document = MARKDOWN
-        .document("template", declaration.template.source())
+        .document(
+            "template",
+            declaration
+                .template
+                .as_ref()
+                .map_or("", crate::template::Template::source),
+        )
         .value;
     let mut uses = BTreeSet::new();
     let mut pending: Vec<&Item> = document.children.iter().collect();

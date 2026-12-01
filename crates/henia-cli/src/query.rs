@@ -21,7 +21,7 @@ use crate::failure::Failure;
 use crate::runtime::{Runtime, json};
 
 /// The query language, printed by `--grammar` and quoted for examples.
-const GUIDE: &str = include_str!("query.md");
+const GUIDE: &str = include_str!("../../../docs/query.md");
 
 /// A snippet longer than this many characters is cut.
 const SNIPPET: usize = 80;

@@ -2,7 +2,8 @@
 
 One fixture per rule family of the lint rule inventory (docs/port/lint-rules.md).
 Each block prints `henia lint --format json` over one family's project and its
-exit status. The expected output is henia-go v0.1.0-alpha.37's (114a348).
+exit status. The expected output is henia-go v0.1.0-alpha.37's (114a348), except
+where a block names its change; tests/MIGRATIONS.md lists each by cause.
 
 ## Fixture
 
@@ -66,6 +67,9 @@ exit 0
 `metadata`, `stale-review` and `invalid-markup`; an unclosed directive in a
 skill reports as the component check's `unclosed-directive` instead.
 
+Changed from henia-go (AD-9): the malformed-frontmatter message is the Rust YAML
+parser's.
+
 ```scrut
 $ lint metadata --format json
 [
@@ -75,7 +79,7 @@ $ lint metadata --format json
     "column": 1,
     "severity": "error",
     "rule": "metadata",
-    "message": "parse frontmatter: yaml: line 1: did not find expected ',' or ']'",
+    "message": "parse frontmatter: yaml: line 2: illegal placement of ':' indicator",
     "stage": "source"
   },
   {
@@ -149,6 +153,9 @@ exit 1
 
 `broken-link`, `missing-reference` and `outdated-reference`.
 
+Changed from henia-go (AD-13): each backticked sigil also lints as a
+`deprecated-reference` warning.
+
 ```scrut
 $ lint references --format json
 [
@@ -173,6 +180,24 @@ $ lint references --format json
   {
     "path": "skills/guide/SKILL.md",
     "line": 10,
+    "column": 5,
+    "severity": "warning",
+    "rule": "deprecated-reference",
+    "message": "backticked reference `$helper` is deprecated; write :$helper",
+    "stage": "source"
+  },
+  {
+    "path": "skills/guide/SKILL.md",
+    "line": 10,
+    "column": 27,
+    "severity": "warning",
+    "rule": "deprecated-reference",
+    "message": "backticked reference `$absent` is deprecated; write :$absent",
+    "stage": "source"
+  },
+  {
+    "path": "skills/guide/SKILL.md",
+    "line": 10,
     "column": 28,
     "severity": "warning",
     "rule": "missing-reference",
@@ -182,11 +207,29 @@ $ lint references --format json
   {
     "path": "skills/guide/SKILL.md",
     "line": 10,
+    "column": 38,
+    "severity": "warning",
+    "rule": "deprecated-reference",
+    "message": "backticked reference `/vanished` is deprecated; write :/vanished",
+    "stage": "source"
+  },
+  {
+    "path": "skills/guide/SKILL.md",
+    "line": 10,
     "column": 39,
     "severity": "warning",
     "rule": "missing-reference",
     "message": "skill reference \"vanished\" is absent from scanned artifacts",
     "stage": "rendered"
+  },
+  {
+    "path": "skills/guide/SKILL.md",
+    "line": 10,
+    "column": 54,
+    "severity": "warning",
+    "rule": "deprecated-reference",
+    "message": "backticked reference `@ghost` is deprecated; write :@ghost",
+    "stage": "source"
   },
   {
     "path": "skills/guide/SKILL.md",
@@ -210,9 +253,49 @@ $ lint references --format json
 exit 0
 ```
 
+A link to a file that exists resolves, whether or not the file is linted or in
+the library.
+
+```scrut
+$ mkdir -p "$T/links/docs" && git -C "$T/links" init -q
+> printf '# Readme\n\nSee [build](docs/build.md) and [gone](docs/gone.md).\n' > "$T/links/README.md"
+> printf '# Build\n\nText.\n' > "$T/links/docs/build.md"
+> lint links README.md --format json
+[
+  {
+    "path": "README.md",
+    "line": 3,
+    "column": 33,
+    "severity": "warning",
+    "rule": "broken-link",
+    "message": "local reference does not exist: docs/gone.md",
+    "stage": "rendered"
+  }
+]
+exit 0
+```
+
+A rendered-stage finding takes its column in each harness's rendering, so
+harnesses that render an earlier reference at different lengths report it
+apart: claude's `Bash` is one character shorter than `` `!bash` ``, codex's
+`shell` is as long.
+
+```scrut
+$ mkdir -p "$T/columns/skills/commit" "$T/columns/skills/ship" && git -C "$T/columns" init -q
+> printf -- '---\nname: commit\ndescription: Commit.\n---\n\n# Commit\n' > "$T/columns/skills/commit/SKILL.md"
+> printf -- '---\nname: ship\ndescription: Ship.\n---\n\n# Ship\n\nCommit with `$commit`, check the diff with `!bash`, then follow `$deploy`.\n' > "$T/columns/skills/ship/SKILL.md"
+> printf '[harness.claude]\nartifacts = ["skills"]\n\n[harness.codex]\nartifacts = ["skills"]\n\n[harness.codex.tools]\nbash = "shell"\n' > "$T/columns/henia.toml"
+> (cd "$T/columns" && henia lint --format json 2>/dev/null) | jq -c '.[] | select(.rule == "missing-reference") | [.line, .column, .harness]'
+[8,65,"claude"]
+[8,66,"codex"]
+```
+
 ## similarity
 
 `similar-content` by word-shingle Jaccard and by containment.
+
+Changed from henia-go (AD-9): a whole-number `similarity` prints as serde_json's
+`1.0`.
 
 ```scrut
 $ lint similarity --format json
@@ -231,7 +314,7 @@ $ lint similarity --format json
         "column": 1
       }
     ],
-    "similarity": 1,
+    "similarity": 1.0,
     "method": "containment",
     "shared_phrases": [
       "heat until done",
@@ -275,6 +358,9 @@ exit 0
 
 `semantic-content` under the synthetic Model2Vec model in `model/`.
 
+Changed from henia-go (AD-9): a whole-number `similarity` prints as serde_json's
+`1.0`.
+
 ```scrut
 $ lint semantic --format json
 [
@@ -292,7 +378,7 @@ $ lint semantic --format json
         "column": 1
       }
     ],
-    "similarity": 1,
+    "similarity": 1.0,
     "method": "cosine",
     "model": "model",
     "stage": "source"
@@ -443,6 +529,11 @@ exit 0
 
 The component checks at the source and expanded stages.
 
+Changed from henia-go (AD-4): the `invalid-template` messages are minijinja's.
+
+Changed from henia-go (AD-9): the `invalid-component` message for malformed
+YAML is the Rust YAML parser's.
+
 ```scrut
 $ lint components --format json
 [
@@ -452,7 +543,7 @@ $ lint components --format json
     "column": 0,
     "severity": "error",
     "rule": "invalid-component",
-    "message": "schema: yaml: line 1: did not find expected ',' or ']'",
+    "message": "schema: yaml: line 2: while parsing a flow sequence, expected ',' or ']'",
     "stage": "source"
   },
   {
@@ -461,7 +552,7 @@ $ lint components --format json
     "column": 1,
     "severity": "error",
     "rule": "invalid-template",
-    "message": "template: garbled:1: function \"label\" not defined",
+    "message": "syntax error: unexpected end of input, expected end of variable block (in garbled:1)",
     "stage": "source"
   },
   {
@@ -524,7 +615,7 @@ $ lint components --format json
     "column": 1,
     "severity": "error",
     "rule": "invalid-template",
-    "message": "component garbled: template: garbled:1: function \"label\" not defined",
+    "message": "component garbled: syntax error: unexpected end of input, expected end of variable block (in garbled:1)",
     "stage": "expanded"
   },
   {
@@ -657,6 +748,10 @@ The config checks: `mcp-transport`, `mcp-header`, `config-schema` and
 `config-unused` under `henia.toml`, `config-invalid` under
 `henia-invalid.toml`.
 
+Changed from henia-go: the `config-schema` message is jsonschema-rs's (AD-9),
+and the `config-invalid` message is minijinja's, without Expr's source excerpt
+(AD-4).
+
 ```scrut
 $ lint config --format json
 [
@@ -666,7 +761,7 @@ $ lint config --format json
     "column": 2,
     "severity": "warning",
     "rule": "config-schema",
-    "message": "config file config.toml: jsonschema validation failed with 'https://developers.openai.com/codex/config-schema.json#'\n- at '/approval_policy': 'allOf' failed\n  - at '/approval_policy': 'oneOf' failed, none matched\n    - at '/approval_policy': value must be 'on-request'\n    - at '/approval_policy': got string, want object\n    - at '/approval_policy': value must be 'never'",
+    "message": "config file config.toml: /approval_policy: \"sometimes\" is not valid under any of the schemas listed in the 'oneOf' keyword",
     "stage": "config",
     "harness": "codex"
   },
@@ -738,7 +833,7 @@ $ lint config --format json --config henia-invalid.toml
     "column": 2,
     "severity": "error",
     "rule": "config-invalid",
-    "message": "config file main: codex forwards environment variables by name only; write each reference as \"$NAME\" of its own name (6:100)\n |   env_vars: s.env == nil ? nil : any(toPairs(s.env), hasPrefix(#[1], \"$\") \u0026\u0026 #[1] != \"$\" + #[0]) ? require(nil, \"codex forwards environment variables by name only; write each reference as \\\"$NAME\\\" of its own name\") : (let refs = sort(map(filter(toPairs(s.env), hasPrefix(#[1], \"$\")), #[0])); len(refs) == 0 ? nil : refs),\n | ...................................................................................................^",
+    "message": "config file main: codex forwards environment variables by name only; write each reference as \"$NAME\" of its own name",
     "stage": "config"
   }
 ]

@@ -4,8 +4,8 @@ mod harness;
 mod publish;
 
 pub(crate) use self::harness::{
-    Plan, body, components, defaults, harness_config, known, manual, plan, scope, targets,
-    templated_body,
+    Plan, body, components, defaults, harness_config, known, manual, plan, scope, source_checks,
+    targets, templated_body, untransformed,
 };
 pub(crate) use self::publish::materialize;
 pub(crate) mod text;
@@ -142,6 +142,7 @@ pub struct HarnessBuild {
     records: Vec<ResolutionRecord>,
     warnings: Vec<Warning>,
     failures: Vec<(ArtifactId, DocumentOutcome)>,
+    transforms: BTreeMap<ArtifactId, String>,
 }
 
 impl HarnessBuild {
@@ -173,6 +174,13 @@ impl HarnessBuild {
     #[must_use]
     pub fn failures(&self) -> &[(ArtifactId, DocumentOutcome)] {
         &self.failures
+    }
+
+    /// The transform a failed document failed in, as henia-go names it:
+    /// `<source>: transform <name> for <harness>`.
+    #[must_use]
+    pub fn transform(&self, id: &ArtifactId) -> Option<&str> {
+        self.transforms.get(id).map(String::as_str)
     }
 
     /// The build with each Markdown support file read through `host` from
@@ -208,15 +216,39 @@ impl HarnessBuild {
     }
 }
 
-/// A build warning.
+/// A build warning for `harness`, about the document at `source` when it
+/// names one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Warning(String);
+pub struct Warning {
+    pub(crate) source: Option<PathBuf>,
+    pub(crate) harness: HarnessName,
+    pub(crate) message: String,
+}
 
 impl Warning {
-    /// The text.
+    /// The document's path, its directory for a main file.
     #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn source(&self) -> Option<&Path> {
+        self.source.as_deref()
+    }
+
+    /// The warning about the document at `source` instead.
+    #[must_use]
+    pub fn at(&self, source: PathBuf) -> Self {
+        Self {
+            source: Some(source),
+            ..self.clone()
+        }
+    }
+}
+
+impl std::fmt::Display for Warning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.source {
+            Some(source) => write!(f, "{} ({}): ", source.display(), self.harness)?,
+            None => write!(f, "{}: ", self.harness)?,
+        }
+        f.write_str(&self.message)
     }
 }
 

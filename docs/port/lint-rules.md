@@ -10,24 +10,24 @@ Each module's frontmatter `stage` gives its rules' stage; a table maps rule ids 
 
 | Rule id | henia-go module | Defined at | Severity | Stage | Params and data | Rust layer | Fixture | Status |
 |---|---|---|---|---|---|---|---|---|
-| duplicate-skill | `std/duplicates` | internal/lint/std/duplicates.md:15 | warning | source (duplicates.md:3) | none | `henia/duplicates` | duplicates | open |
-| duplicate-content | `std/duplicates` | internal/lint/std/duplicates.md:30 | warning | source (duplicates.md:3) | `min-words` 12 | satz `std/duplicates` | duplicates | open |
-| metadata | `std/metadata` | internal/lint/std/metadata.md:17, :22, :29, :36 | error for a frontmatter problem (:18), else warning | source (metadata.md:3) | none | `henia/metadata` | metadata | open |
-| stale-review | `std/metadata` | internal/lint/std/metadata.md:66 | warning | source (metadata.md:3) | `max-age-days` 180 | `henia/metadata` | metadata | open |
-| invalid-markup | `std/metadata` | internal/lint/std/metadata.md:98 | error | source (metadata.md:3) | none | `henia/metadata` | metadata | open |
-| broken-link | `std/references` | internal/lint/std/references.md:31, :35, :39, :44 | error for a link problem (:40), else warning | rendered (references.md:3) | none | `henia/references` | references | open |
-| missing-reference | `std/references` | internal/lint/std/references.md:70 | warning | rendered (references.md:3) | tables `builtin`, `sigils` (internal/lint/module.go:293-294) | `henia/references` | references | open |
-| outdated-reference | `std/references` | internal/lint/std/references.md:103 | warning | rendered (references.md:3) | data `outdated` {} | satz `std/links` | references | open |
-| similar-content | `std/similarity` | internal/lint/std/similarity.md:28, :37 | warning | source (similarity.md:3) | `min-words` 12, `similarity` 0, `containment` 0, `threshold` 0 | satz `std/similarity` | similarity | open |
-| semantic-content | `std/similarity` | internal/lint/std/similarity.md:70 | warning | source (similarity.md:3) | as similar-content; `[lint.semantic]` model | satz `std/similarity` | semantic | open |
-| invalid-slot | `std/slots` | internal/lint/std/slots.md:19, :24, :31 | error | source (slots.md:4) | slot facts (internal/lint/slots.go:14-136) | `henia/slots` | slots | open |
-| unused-slot | `std/slots` | internal/lint/std/slots.md:71 | warning | rendered (slots.md:5) | slot facts | `henia/slots` | slots | open |
-| unprovided-slot | `std/slots` | internal/lint/std/slots.md:129 | warning | rendered (slots.md:6) | slot facts | `henia/slots` | slots | open |
-| unknown-slot | `std/slots` | internal/lint/std/slots.md:189 | error | rendered (slots.md:7) | slot facts | `henia/slots` | slots | open |
-| missing-section | `std/slots` | internal/lint/std/slots.md:240 | error | rendered (slots.md:8) | slot facts | `henia/slots` | slots | open |
-| large-skill | `std/structure` | internal/lint/std/structure.md:19 | warning | source (structure.md:4) | `max-lines` 500 | `henia/structure` | structure | open |
-| large-head | `std/structure` | internal/lint/std/structure.md:52 | warning | rendered (structure.md:5) | `max-head-lines` 150 | `henia/structure` | structure | open |
-| duplicate-heading | `std/structure` | internal/lint/std/structure.md:93 | warning | rendered (structure.md:6) | none | satz `std/structure` | structure | open |
+| duplicate-skill | `std/duplicates` | internal/lint/std/duplicates.md:15 | warning | source (duplicates.md:3) | none | `henia/duplicates` | duplicates | done |
+| duplicate-content | `std/duplicates` | internal/lint/std/duplicates.md:30 | warning | source (duplicates.md:3) | `min-words` 12 | satz `std/duplicates` | duplicates | done |
+| metadata | `std/metadata` | internal/lint/std/metadata.md:17, :22, :29, :36 | error for a frontmatter problem (:18), else warning | source (metadata.md:3) | none | `henia/metadata` | metadata | done |
+| stale-review | `std/metadata` | internal/lint/std/metadata.md:66 | warning | source (metadata.md:3) | `max-age-days` 180 | `henia/metadata` | metadata | done |
+| invalid-markup | `std/metadata` | internal/lint/std/metadata.md:98 | error | source (metadata.md:3) | none | `henia/metadata` | metadata | done |
+| broken-link | `std/references` | internal/lint/std/references.md:31, :35, :39, :44 | error for a link problem (:40), else warning | rendered (references.md:3) | none | `henia/references` | references | done |
+| missing-reference | `std/references` | internal/lint/std/references.md:70 | warning | rendered (references.md:3) | tables `builtin`, `sigils` (internal/lint/module.go:293-294) | `henia/references` | references | done |
+| outdated-reference | `std/references` | internal/lint/std/references.md:103 | warning | rendered (references.md:3) | data `outdated` {} | satz `std/links` | references | done |
+| similar-content | `std/similarity` | internal/lint/std/similarity.md:28, :37 | warning | source (similarity.md:3) | `min-words` 12, `similarity` 0, `containment` 0, `threshold` 0 | satz `std/similarity` | similarity | done |
+| semantic-content | `std/similarity` | internal/lint/std/similarity.md:70 | warning | source (similarity.md:3) | as similar-content; `[lint.semantic]` model | satz `std/similarity` | semantic | done |
+| invalid-slot | `std/slots` | internal/lint/std/slots.md:19, :24, :31 | error | source (slots.md:4) | slot facts (internal/lint/slots.go:14-136) | `henia/slots` | slots | done |
+| unused-slot | `std/slots` | internal/lint/std/slots.md:71 | warning | rendered (slots.md:5) | slot facts | `henia/slots` | slots | done |
+| unprovided-slot | `std/slots` | internal/lint/std/slots.md:129 | warning | rendered (slots.md:6) | slot facts | `henia/slots` | slots | done |
+| unknown-slot | `std/slots` | internal/lint/std/slots.md:189 | error | rendered (slots.md:7) | slot facts | `henia/slots` | slots | done |
+| missing-section | `std/slots` | internal/lint/std/slots.md:240 | error | rendered (slots.md:8) | slot facts | `henia/slots` | slots | done |
+| large-skill | `std/structure` | internal/lint/std/structure.md:19 | warning | source (structure.md:4) | `max-lines` 500 | `henia/structure` | structure | done |
+| large-head | `std/structure` | internal/lint/std/structure.md:52 | warning | rendered (structure.md:5) | `max-head-lines` 150 | `henia/structure` | structure | done |
+| duplicate-heading | `std/structure` | internal/lint/std/structure.md:93 | warning | rendered (structure.md:6) | none | satz `std/structure` | structure | done |
 
 ### Defines
 
@@ -55,36 +55,36 @@ satz's std modules carry no `stage` key: the frontmatter of crates/satz/std/dupl
 
 | Id | Group | Emitted at | Severity | Stage | Rust layer | Fixture | Status |
 |---|---|---|---|---|---|---|---|
-| unknown-component | components | internal/components/check.go:95; expand.go:93 | error | source; expanded | Rust check | components | open |
-| missing-attribute | components | internal/components/check.go:193; expand.go:208 | error | source; expanded | Rust check | components | open |
-| unknown-attribute | components | internal/components/check.go:183; expand.go:191 | error | source; expanded | Rust check | components | open |
-| invalid-attribute | components | internal/components/check.go:188; expand.go:197; internal/lint/components.go:454-458 (slot-typed attributes) | error | source; expanded | Rust check | components | open |
-| invalid-body | components | internal/components/check.go:205, :207; expand.go:222, :224, :382, :387 | error | source; expanded | Rust check | components | open |
-| disallowed-child | components | internal/components/check.go:218; expand.go:235 | error | source; expanded | Rust check | components | open |
-| wrong-form | components | internal/components/check.go:159; expand.go:175, :337 | error | source; expanded | Rust check | components | open |
-| invalid-template | components | internal/components/check.go:264, :273; expand.go:353, :359; internal/pipeline/pipeline.go:337 | error | source; expanded | Rust check | components | open |
-| unknown-field | components | internal/components/check.go:338 | error | source | Rust check | none | open |
-| unused-component | components | internal/components/check.go:48 | warning | source | Rust check | components | open |
-| invalid-markup | components | internal/components/check.go:76, :148, :151; expand.go:364; include.go:95 | error | source; expanded | Rust check | metadata | open |
-| missing-include | components | internal/components/include.go:32, :71, :76, :98 | error | expanded | Rust check | components | open |
-| invalid-include | components | internal/components/include.go:21, :35 | error | expanded | Rust check | components | open |
-| unknown-target | components | internal/components/expand.go:275 | error | expanded | Rust check | components | open |
-| unknown-variable | components | internal/components/expand.go:283 | error | expanded | Rust check | components | open |
-| component-cycle | components | internal/components/expand.go:348 | error | expanded | Rust check | components | open |
-| include-cycle | components | internal/components/include.go:143 | error | expanded | Rust check | components | open |
-| invalid-component | components | internal/components/load.go:51, :62 | error | source | Rust check | components | open |
-| removed-composition | components | internal/components/load.go:36; check.go:81 | error | source | Rust check | components | open |
-| duplicate-attribute | markup parse | internal/markup/attributes.go:38, through internal/components/check.go:151 | error | source | Rust check | components | open |
-| unclosed-directive | markup parse | internal/markup/markup.go:245, through internal/components/check.go:151 | error | source | Rust check | metadata, components | open |
-| mcp-transport | MCP config | internal/lint/config.go:87 | error | config | Rust check | config | open |
-| mcp-header | MCP config | internal/lint/config.go:103, :119 | error | config | Rust check | config | open |
-| config-invalid | harness config | internal/lint/config.go:51 | error | config | Rust check | config (`henia-invalid.toml`) | open |
-| config-schema | harness config | internal/lint/config.go:59 | warning | config | Rust check | config | open |
-| config-unused | harness config | internal/lint/config.go:62 | warning | config | Rust check | config | open |
+| unknown-component | components | internal/components/check.go:95; expand.go:93 | error | source; expanded | Rust check | components | done |
+| missing-attribute | components | internal/components/check.go:193; expand.go:208 | error | source; expanded | Rust check | components | done |
+| unknown-attribute | components | internal/components/check.go:183; expand.go:191 | error | source; expanded | Rust check | components | done |
+| invalid-attribute | components | internal/components/check.go:188; expand.go:197; internal/lint/components.go:454-458 (slot-typed attributes) | error | source; expanded | Rust check | components | done |
+| invalid-body | components | internal/components/check.go:205, :207; expand.go:222, :224, :382, :387 | error | source; expanded | Rust check | components | done |
+| disallowed-child | components | internal/components/check.go:218; expand.go:235 | error | source; expanded | Rust check | components | done |
+| wrong-form | components | internal/components/check.go:159; expand.go:175, :337 | error | source; expanded | Rust check | components | done |
+| invalid-template | components | internal/components/check.go:264, :273; expand.go:353, :359; internal/pipeline/pipeline.go:337 | error | source; expanded | Rust check | components | done |
+| unknown-field | components | internal/components/check.go:338 | error | source | Rust check | `lint::tests::source_stage_component_diagnostics` | done |
+| unused-component | components | internal/components/check.go:48 | warning | source | Rust check | components | done |
+| invalid-markup | components | internal/components/check.go:76, :148, :151; expand.go:364; include.go:95 | error | source; expanded | Rust check | `lint::tests::component_output_that_does_not_parse_is_invalid_markup` | done |
+| missing-include | components | internal/components/include.go:32, :71, :76, :98 | error | expanded | Rust check | components | done |
+| invalid-include | components | internal/components/include.go:21, :35 | error | expanded | Rust check | components | done |
+| unknown-target | components | internal/components/expand.go:275 | error | expanded | Rust check | components | done |
+| unknown-variable | components | internal/components/expand.go:283 | error | expanded | Rust check | components | done |
+| component-cycle | components | internal/components/expand.go:348 | error | expanded | Rust check | components | done |
+| include-cycle | components | internal/components/include.go:143 | error | expanded | Rust check | components | done |
+| invalid-component | components | internal/components/load.go:51, :62 | error | source | Rust check | components | done |
+| removed-composition | components | internal/components/load.go:36; check.go:81 | error | source | Rust check | components | done |
+| duplicate-attribute | markup parse | internal/markup/attributes.go:38, through internal/components/check.go:151 | error | source | Rust check | components | done |
+| unclosed-directive | markup parse | internal/markup/markup.go:245, through internal/components/check.go:151 | error | source | Rust check | metadata, components | done |
+| mcp-transport | MCP config | internal/lint/config.go:87 | error | config | Rust check | config | done |
+| mcp-header | MCP config | internal/lint/config.go:103, :119 | error | config | Rust check | config | done |
+| config-invalid | harness config | internal/lint/config.go:51 | error | config | Rust check | config (`henia-invalid.toml`) | done |
+| config-schema | harness config | internal/lint/config.go:59 | warning | config | Rust check | config | done |
+| config-unused | harness config | internal/lint/config.go:62 | warning | config | Rust check | config | done |
 
 `invalid-markup` is both a std rule and a component check id. For a file the component check covers, findings of the std rules `invalid-markup` and `invalid-template` are dropped (`supersededRules`, internal/lint/components.go:29; internal/lint/compile.go:236-240); the parse problem then reports under its own id, as `unclosed-directive` in the metadata fixture. `unused-component` is not reported for components under the user's config directory (internal/lint/components.go:97).
 
-`unknown-field` has no fixture: it needs a template that names an undeclared field, and that syntax differs between Go templates and minijinja (AD-4).
+`unknown-field` has no fixture: it needs a template that names an undeclared field, and that syntax differs between Go templates and minijinja (AD-4). `lint::tests::source_stage_component_diagnostics` reports it instead.
 
 ### Go mechanisms without a rule id
 
@@ -113,7 +113,7 @@ A custom module that imports `std/structure` for `repeated-heading` finds it in 
 
 ## Fixtures
 
-Each directory of tests/fixtures/lint/ is a project for one rule family. tests/fixtures/lint/parity.md lints each project in a fresh Git repository with `henia lint --format json` and records the output and exit status of henia-go v0.1.0-alpha.37; the custom block also records `henia lint test`. Its `henia` wrapper sets an unreachable proxy so the `config-schema` finding validates against henia-go's pinned codex schema. With henia-go as `henia` on `PATH`, `scrut test tests/fixtures/lint/parity.md` passes; `scrut update -y --output-suffix "" tests/fixtures/lint/parity.md` re-records it.
+Each directory of tests/fixtures/lint/ is a project for one rule family. tests/fixtures/lint/parity.md lints each project in a fresh Git repository with `henia lint --format json` and records the output and exit status of henia-go v0.1.0-alpha.37, changed where tests/MIGRATIONS.md names a cause: the `deprecated-reference` warnings (AD-13), the `invalid-template` and `config-invalid` messages (AD-4), and the malformed-frontmatter `metadata` and `config-schema` messages and the whole-number `similarity` scores (AD-9); the custom block also records `henia lint test`. Its `henia` wrapper sets an unreachable proxy so the `config-schema` finding validates against the pinned codex schema. `mise run test:integration` runs it against the workspace henia.
 
 | Fixture | Rule ids recorded |
 |---|---|

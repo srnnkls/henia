@@ -46,12 +46,14 @@ See [usage](#usage).
 ## missing-reference
 
 Skill, command and agent references must name a scanned artifact, a skill of
-a dependency, or a command or agent built into a configured harness.
+a dependency, or a command or agent built into a configured harness. Plain
+documents are skipped: outside an artifact the same spans quote code, such as
+tq `$params` and `@captures`.
 
 ```sq
 (rule missing-reference
   :message "{@l.kind} reference \"{@l.name}\" is absent from scanned artifacts"
-  (reference :kind /^(skill|command|agent)$/ :artifact ?a) @l
+  (file :kind (not "document") (reference :kind /^(skill|command|agent)$/ :artifact ?a) @l)
   (not (file :artifact ?a))
   (not (row :table "builtin" :value ?a)))
 ```

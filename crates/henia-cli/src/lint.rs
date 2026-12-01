@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use henia::artifact::Source;
 use henia::build::{self, RenderContext};
 use henia::config::{ArtifactKind, Layer, LayerOrigin, wire::HeniaToml};
-use henia::host::Host as _;
+use henia::host::{Host as _, System};
 use henia::library::{self, Package, PackageSettings, Tier};
 use henia::lint::{
     self, LintOutcome, ModelSource, Module, RuleSet, SemanticLint, SemanticModel, wire::FindingJson,
@@ -108,7 +108,7 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     let declarations = context.declarations();
     let profiles = context.build_profile_layers(&context.dependencies());
     let builds = build::build(
-        &library,
+        &library.distinct(),
         &build_config,
         &profiles,
         &declarations,
@@ -117,7 +117,8 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     .map_err(|error| Failure::chain(&error))?;
     let env = lint::LintEnv::new(SystemTime::now(), model(&context, &loaded)?, profiles)
         .with_documents(documents)
-        .with_load_diagnostics(context.component_diagnostics());
+        .with_load_diagnostics(context.component_diagnostics())
+        .with_exists(|path| System.canonicalize(path).is_ok());
     let outcome = lint::lint(
         &library,
         &loaded.config,
@@ -215,7 +216,8 @@ fn modules(context: &Context) -> Result<Vec<Module>, Failure> {
                 .read(&file)
                 .map_err(|error| Failure::chain(&error))?;
             let module = Module::parse(&rel, &String::from_utf8_lossy(&bytes))
-                .map_err(|error| Failure::chain(&error))?;
+                .map_err(|error| Failure::chain(&error))?
+                .read_from(file);
             modules.push(module);
         }
     }
@@ -300,6 +302,12 @@ fn collect(context: &Context, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Failure
     let mut skills: BTreeMap<PathBuf, bool> = BTreeMap::new();
     for root in paths {
         let root = std::path::absolute(root).unwrap_or_else(|_| root.clone());
+        if root
+            .file_name()
+            .is_some_and(|name| henia::host::SKIPPED_DIRS.iter().any(|dir| name == *dir))
+        {
+            continue;
+        }
         let found = context.host.walk(&root).map_err(|error| match error {
             henia::host::HostError::Io { path, source } => {
                 Failure::new(format!("lstat {}: {}", path.display(), io_message(&source)))

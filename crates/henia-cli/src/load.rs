@@ -443,11 +443,7 @@ impl Context {
             Ok(config) => config,
             Err(problems) => return broken_with(path, problems),
         };
-        let project_root = if root.file_name().is_some_and(|name| name == ".henia") {
-            root.parent().unwrap_or(root)
-        } else {
-            root
-        };
+        let project_root = library::project_root(root);
         let (declarations, _) = component::load(&self.host, Some(project_root), None);
         PackageSettings::Configured(Box::new(PackageConfig::new(
             path.to_owned(),

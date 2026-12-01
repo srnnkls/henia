@@ -826,3 +826,186 @@ fn system_write_creates_parents_and_remove_leaves_link_targets() {
         .remove(&scratch.0.join("missing"))
         .expect("removing a missing path succeeds");
 }
+
+type DetectCase<'a> = (
+    &'a str,
+    Option<&'a str>,
+    crate::runtime::CallerEnv,
+    Vec<Vec<String>>,
+    Option<&'a str>,
+);
+
+fn argv(lines: &[&str]) -> Vec<Vec<String>> {
+    lines
+        .iter()
+        .map(|line| line.split_whitespace().map(str::to_owned).collect())
+        .collect()
+}
+
+#[test]
+fn harness() {
+    use crate::runtime::{Caller, CallerEnv, detect};
+
+    let nested = argv(&[
+        "/bin/zsh -lc henia show x",
+        "/opt/codex/bin/codex exec",
+        "-zsh",
+        "/usr/local/bin/claude -p",
+    ]);
+    let set = |value: &str| Some(value.to_owned());
+    let cases: [DetectCase<'_>; 8] = [
+        (
+            "flag wins",
+            Some("pi"),
+            CallerEnv {
+                henia_harness: set("codex"),
+                ..CallerEnv::default()
+            },
+            nested.clone(),
+            Some("pi"),
+        ),
+        (
+            "explicit neutral",
+            None,
+            CallerEnv {
+                henia_harness: set("none"),
+                ..CallerEnv::default()
+            },
+            nested.clone(),
+            None,
+        ),
+        (
+            "nearest ancestor over leaked markers",
+            None,
+            CallerEnv {
+                ai_agent: set("claude-code_2-1-285_agent"),
+                claude_code: set("1"),
+                codex_thread_id: set("t"),
+                ..CallerEnv::default()
+            },
+            nested,
+            Some("codex"),
+        ),
+        (
+            "node-hosted agent",
+            None,
+            CallerEnv::default(),
+            argv(&["bash -c henia", "node /usr/lib/node_modules/pi/dist/pi.js"]),
+            Some("pi"),
+        ),
+        (
+            "AI_AGENT without agent ancestors",
+            None,
+            CallerEnv {
+                ai_agent: set("claude-code_2-1-285_agent"),
+                ..CallerEnv::default()
+            },
+            argv(&["-zsh"]),
+            Some("claude"),
+        ),
+        (
+            "unknown AI_AGENT names itself",
+            None,
+            CallerEnv {
+                ai_agent: set("copilot_1_agent"),
+                ..CallerEnv::default()
+            },
+            Vec::new(),
+            Some("copilot"),
+        ),
+        (
+            "codex marker",
+            None,
+            CallerEnv {
+                codex_thread_id: set("t"),
+                claude_code: set("1"),
+                ..CallerEnv::default()
+            },
+            Vec::new(),
+            Some("codex"),
+        ),
+        (
+            "nothing",
+            None,
+            CallerEnv::default(),
+            argv(&["-zsh", "tmux"]),
+            None,
+        ),
+    ];
+    for (name, flag, env, ancestors, want) in cases {
+        let flag: Option<crate::name::HarnessName> =
+            flag.map(|flag| flag.parse().expect("a harness name"));
+        let want = want.map_or(Caller::Neutral, |harness| {
+            Caller::Harness(harness.parse().expect("a harness name"))
+        });
+        assert_eq!(detect(flag.as_ref(), &env, &ancestors).0, want, "{name}");
+    }
+}
+
+fn markdown_listed(root: &Path, at: &Path) -> Vec<String> {
+    let mut files: Vec<String> = walk(at)
+        .iter()
+        .filter(|file| file.extension().is_some_and(|extension| extension == "md"))
+        .map(|file| {
+            file.strip_prefix(root)
+                .unwrap_or_else(|_| panic!("{} outside {}", file.display(), root.display()))
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn git_ignored_paths_are_skipped() {
+    let scratch = Scratch::new("git-ignored-paths");
+    let root = &scratch.0;
+    git_init(root);
+    fs::write(root.join(".gitignore"), "vendored/\nnotes.md\n").expect(".gitignore");
+    write_tree(
+        root,
+        &["skills/one/SKILL.md", "vendored/guide/SKILL.md", "notes.md"],
+    );
+
+    for at in [root.clone(), root.join("skills")] {
+        assert_eq!(
+            markdown_listed(root, &at),
+            ["skills/one/SKILL.md"],
+            "walk {}",
+            at.display()
+        );
+    }
+    assert_eq!(
+        markdown_listed(root, &root.join("vendored")),
+        ["vendored/guide/SKILL.md"],
+        "an explicit ignored directory is walked"
+    );
+    assert_eq!(
+        markdown_listed(root, &root.join("notes.md")),
+        ["notes.md"],
+        "an explicit ignored file is walked"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_leaves_are_linted() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = Scratch::new("linked-leaves");
+    let root = &scratch.0;
+    write_tree(root, &["checkout/SKILL.md"]);
+    fs::create_dir_all(root.join("source/skills/one")).expect("the skill directory");
+    symlink(
+        root.join("checkout/SKILL.md"),
+        root.join("source/skills/one/SKILL.md"),
+    )
+    .expect("a file link");
+
+    assert_eq!(
+        markdown_listed(root, &root.join("source")),
+        ["source/skills/one/SKILL.md"],
+        "a linked leaf is walked through its logical path"
+    );
+}

@@ -15,7 +15,7 @@ file = "git::https://github.com/srnnkls/loqui.git//bin/loqui?ref=9fb7a325a18dece
 description = "Run the scrut parity suites against the workspace henia"
 run = [
   "cargo build -p henia-cli",
-  "PATH=$PWD/target/debug:$PATH env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME scrut test tests/*.md tests/contract/*.md",
+  "PATH=$PWD/target/debug:$PATH env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME scrut test tests/*.md tests/contract/*.md tests/fixtures/lint/parity.md",
 ]
 
 [tasks."test:acceptance"]

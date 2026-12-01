@@ -12,83 +12,83 @@ $ T=$(cd "$(mktemp -d)" && pwd -P)
 
 ## Help
 
+Changed from henia-go (AD-9): the help is clap's layout and text.
+
 ```scrut
 $ henia --help
-Henia compiles canonical Markdown skills into build artifacts and lints their quality.
+Build and lint portable AI skills
 
-Usage:
-  henia [command]
+Usage: henia [OPTIONS] <COMMAND>
 
-Available Commands:
-  add         Declare a skill package dependency and fetch it
+Commands:
   build       Compile local canonical artifacts for multiple harnesses
-  completion  Generate the autocompletion script for the specified shell
-  context     Print a skill's runtime context
-  fmt         Rewrite directive fence lengths to their canonical nesting
-  help        Help about any command
-  install     Write the project build, or the global packages, into harness directories
   lint        Check skill metadata, references, duplication and freshness
-  ls          List the skills in the library
-  preload     Run one skill preload under Henia's sandbox and refusal rules
-  query       Match S-expression patterns against library skills and their resources
-  rm          Remove a skill package dependency and its files
-  show        Print a library skill or one of its sections, rendered for the caller
   slots       Resolve the providers of skill slots across the library
+  ls          List the skills in the library
+  show        Print a library skill or one of its sections, rendered for the caller
+  context     Print a skill's runtime context
+  preload     Run one skill preload under Henia's sandbox and refusal rules
+  query       Query the library or Markdown files with a tq pattern [alias: q]
+  add         Declare a skill package dependency and fetch it
+  rm          Remove a skill package dependency and its files
   sync        Fetch the declared skill packages at their locked commits
   update      Move the declared skill packages to their latest commits
+  install     Write the project build, or the global packages, into harness directories
+  fmt         Rewrite directive fence lengths to their canonical nesting
+  completion  Generate the autocompletion script for the specified shell
+  help        Print this message or the help of the given subcommand(s)
 
-Flags:
-      --config string   Config file path (default "henia.toml")
-  -h, --help            help for henia
-  -v, --version         version for henia
-
-Use "henia [command] --help" for more information about a command.
+Options:
+      --config <FILE>  Config file path (default henia.toml)
+  -v, --version        Print version
+  -h, --help           Print help
 ```
 
 ## Build Help
 
+Changed from henia-go (AD-9): the help is clap's layout and text.
+
 ```scrut
 $ henia build --help
-Compile local canonical artifacts for multiple harnesses.
+Compile local canonical artifacts for multiple harnesses
 
-Without --config, the source directory's henia.toml is read when present, else ./henia.toml.
+Usage: henia build [OPTIONS] [SOURCE]
 
-Usage:
-  henia build [source-directory] [flags]
+Arguments:
+  [SOURCE]  The source directory
 
-Flags:
-      --clean             Replace the entire output tree after a successful build
-      --harness strings   Harnesses to build (comma-separated; default all configured)
-  -h, --help              help for build
-  -o, --output string     Build output directory (overrides [build].output) (default ".henia/build")
-
-Global Flags:
-      --config string   Config file path (default "henia.toml")
+Options:
+      --clean           Replace the entire output tree after a successful build
+      --config <FILE>   Config file path (default henia.toml)
+  -o, --output <DIR>    Build output directory (default .henia/build; overrides [build].output)
+      --harness <NAME>  Harnesses to build (comma-separated; default all configured)
+  -h, --help            Print help
 ```
 
 ## Lint Help
+
+Changed from henia-go (AD-9): the help is clap's layout and text.
 
 ```scrut
 $ henia lint --help
 Check skill metadata, references, duplication and freshness
 
-Usage:
-  henia lint [paths...] [flags]
-  henia lint [command]
+Usage: henia lint [OPTIONS] [PATHS]...
+       henia lint <COMMAND>
 
-Available Commands:
-  test        Run the Matches and Passes examples of every lint module
+Commands:
+  test  Run the Matches and Passes examples of every lint module
+  help  Print this message or the help of the given subcommand(s)
 
-Flags:
-      --disable strings   Disable lint rules (comma-separated)
-      --format string     Diagnostic output: text or json (default "text")
-  -h, --help              help for lint
-      --strict            Exit unsuccessfully on warnings as well as errors
+Arguments:
+  [PATHS]...  The paths to lint
 
-Global Flags:
-      --config string   Config file path (default "henia.toml")
-
-Use "henia lint [command] --help" for more information about a command.
+Options:
+      --config <FILE>    Config file path (default henia.toml)
+      --format <FORMAT>  Diagnostic output [default: text] [possible values: text, json]
+      --strict           Exit unsuccessfully on warnings as well as errors
+      --disable <RULE>   Disable lint rules (comma-separated)
+  -h, --help             Print help
 ```
 
 ## Build To Claude (Nested Structure)
@@ -133,6 +133,8 @@ guide.md
 
 ## Verify Claude Skill Content
 
+Changed from henia-go (AD-13): the unresolved `:$code-review` renders as its label.
+
 ```scrut
 $ cat /tmp/henia-test-build/claude/skills/test-skill/SKILL.md
 ---
@@ -147,7 +149,7 @@ user-invocable: true
 
 This is a test skill for henia integration testing.
 
-Use `/code-review` after implementation.
+Use code-review after implementation.
 Run `Bash` to execute tests.
 
 ## Workflow
@@ -235,6 +237,8 @@ guide.md
 
 ## Verify Frontmatter Rename (allowed_tools -> tools)
 
+Changed from henia-go: the unresolved `:$code-review` renders as its label (AD-13), and the frontmatter sequence takes the Rust YAML encoder's indent (AD-9).
+
 ```scrut
 $ cat /tmp/henia-test-build/flat-agent/skills/test-skill.md
 ---
@@ -242,8 +246,8 @@ description: Test skill for integration tests
 model: anthropic/claude-sonnet-4-5
 name: test-skill
 tools:
-  - bash
-  - read
+- bash
+- read
 user-invocable: true
 ---
 
@@ -251,7 +255,7 @@ user-invocable: true
 
 This is a test skill for henia integration testing.
 
-Use `@code-review` after implementation.
+Use code-review after implementation.
 Run `bash` to execute tests.
 
 ## Workflow
@@ -304,24 +308,25 @@ $ henia build "$TESTDIR/fixtures/simple-source" --config "$TESTDIR/fixtures/heni
 Built 4 artifact(s) in /tmp/henia-test-config
 ```
 
+Changed from henia-go (AD-9): the Rust TOML encoder's formatting.
+
 ```scrut
 $ cat /tmp/henia-test-config/codex/config.toml
 #:schema https://developers.openai.com/codex/config-schema.json
 
-approval_policy = 'on-request'
+approval_policy = "on-request"
 
-[mcp_servers]
 [mcp_servers.docs]
-bearer_token_env_var = 'DOCS_TOKEN'
-url = 'https://docs.example.com/mcp'
+bearer_token_env_var = "DOCS_TOKEN"
+url = "https://docs.example.com/mcp"
 
 [mcp_servers.docs.http_headers]
-X-Client = 'henia'
+X-Client = "henia"
 
 [mcp_servers.github]
-args = ['serve']
-command = 'gh-mcp'
-env_vars = ['GITHUB_TOKEN']
+args = ["serve"]
+command = "gh-mcp"
+env_vars = ["GITHUB_TOKEN"]
 ```
 
 ```scrut
@@ -359,6 +364,41 @@ $ cat /tmp/henia-test-config/claude/.mcp.json /tmp/henia-test-config/claude/sett
 
 ```scrut
 $ rm -rf /tmp/henia-test-config
+```
+
+## Reference Forms
+
+Changed from henia-go (AD-13): the sugar and the long form are new, and each
+renders as henia-go renders the backticked sigil it replaces.
+
+```scrut
+$ F="$T/forms"; mkdir -p "$F/skills/commit" "$F/skills/ship" "$F/commands" "$F/agents"
+> printf -- '---\nname: commit\ndescription: Commit.\n---\n\n# Commit\n' > "$F/skills/commit/SKILL.md"
+> printf -- '---\nname: ship\ndescription: Ship.\n---\n\n# Ship\n\nTicks: `$commit`, `/plan`, `@reviewer`, `!bash`, `#ref.md`.\n\nSugar: :$commit, :/plan, :@reviewer, :!bash, :#ref.md.\n\nLong: :skill[commit], :command[plan], :agent[reviewer], :tool[bash], :file[ref.md].\n' > "$F/skills/ship/SKILL.md"
+> printf '# Ref\n' > "$F/skills/ship/ref.md"
+> printf -- '---\ndescription: Plan.\n---\n\nPlan.\n' > "$F/commands/plan.md"
+> printf -- '---\nname: reviewer\ndescription: Review.\n---\n\nReview.\n' > "$F/agents/reviewer.md"
+> printf '[harness.claude]\nartifacts = ["skills", "commands", "agents"]\n\n[harness.codex]\nartifacts = ["skills", "commands", "agents"]\n' > "$F/henia.toml"
+> henia build "$F" --output "$T/forms-build" > /dev/null 2>&1
+> grep -h -e '^Ticks' -e '^Sugar' -e '^Long' "$T/forms-build/claude/skills/ship/SKILL.md" "$T/forms-build/codex/skills/ship/SKILL.md"
+Ticks: `/commit`, `/plan`, `@reviewer`, `Bash`, `#ref.md`.
+Sugar: `/commit`, `/plan`, `@reviewer`, `Bash`, `#ref.md`.
+Long: `/commit`, `/plan`, `@reviewer`, `Bash`, `#ref.md`.
+Ticks: `$commit`, `/plan`, `@reviewer`, `!bash`, `#ref.md`.
+Sugar: `$commit`, `/plan`, `@reviewer`, `!bash`, `#ref.md`.
+Long: `$commit`, `/plan`, `@reviewer`, `!bash`, `#ref.md`.
+```
+
+## Build Warnings
+
+A warning names the artifact's source directory as the build path reaches it,
+and the harness.
+
+```scrut
+$ W="$T/warn"; mkdir -p "$W/skills/a"
+> printf -- '---\nname: a\ndescription: A.\nmodel: opus\n---\n\n# A\n' > "$W/skills/a/SKILL.md"
+> (cd "$W" && henia build . --output "$T/warn-build" --harness codex 2>&1 > /dev/null)
+Warning: skills/a (codex): unsupported frontmatter model; omitted
 ```
 
 ## Cleanup

@@ -48,6 +48,7 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
         }
         Ok(_) => {}
     }
+    let given = source.clone();
     let source = std::path::absolute(&source).unwrap_or(source);
     let project = match source.parent() {
         Some(parent) if source.file_name().is_some_and(|name| name == ".henia") => parent,
@@ -78,7 +79,10 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     }
     let prepared = Prepared::load(&context, &source, &path, required, &extra)?;
     let builds = prepared.harnesses(&args.harnesses, &RenderContext::Build)?;
-    warn(builds.iter().map(|(build, _)| build));
+    warn(
+        builds.iter().map(|(build, _)| build),
+        Some((&source, &given)),
+    );
     let builds: Vec<HarnessBuild> = builds
         .into_iter()
         .map(|(build, config)| resolved(&context, &prepared, build, &config, Some(&source)))
@@ -230,11 +234,24 @@ impl Prepared {
     }
 }
 
-/// Prints the warnings of `builds`.
-pub(crate) fn warn<'a>(builds: impl IntoIterator<Item = &'a HarnessBuild>) {
+/// Prints the warnings of `builds`; with `source`, a warning naming a path
+/// under the absolute source names it under the source as given.
+pub(crate) fn warn<'a>(
+    builds: impl IntoIterator<Item = &'a HarnessBuild>,
+    source: Option<(&Path, &Path)>,
+) {
     for build in builds {
         for warning in build.warnings() {
-            eprintln!("Warning: {}", warning.as_str());
+            let given = source.and_then(|(absolute, given)| {
+                let rest = warning.source()?.strip_prefix(absolute).ok()?;
+                let path: PathBuf = given
+                    .join(rest)
+                    .components()
+                    .filter(|part| *part != std::path::Component::CurDir)
+                    .collect();
+                Some(warning.at(path))
+            });
+            eprintln!("Warning: {}", given.as_ref().unwrap_or(warning));
         }
     }
 }
@@ -249,8 +266,12 @@ pub(crate) fn failed<'a>(
 ) -> Result<(), Failure> {
     let failures: Vec<String> = builds
         .into_iter()
-        .flat_map(HarnessBuild::failures)
-        .filter_map(|(_, outcome)| failure(outcome))
+        .flat_map(|build| {
+            build
+                .failures()
+                .iter()
+                .filter_map(|(id, outcome)| failure(outcome, build.transform(id)))
+        })
         .collect();
     if failures.is_empty() {
         Ok(())
@@ -281,20 +302,25 @@ pub(crate) fn resolved(
     })
 }
 
-/// The text of a failed or stopped document.
-fn failure(outcome: &DocumentOutcome) -> Option<String> {
-    match outcome {
-        DocumentOutcome::Rendered(_) => None,
-        DocumentOutcome::Stopped(stopped) => Some(Failure::joined(stopped.as_slice()).to_string()),
+/// The text of a failed or stopped document, after the `transform` it
+/// failed in.
+fn failure(outcome: &DocumentOutcome, transform: Option<&str>) -> Option<String> {
+    let text = match outcome {
+        DocumentOutcome::Rendered(_) => return None,
+        DocumentOutcome::Stopped(stopped) => Failure::joined(stopped.as_slice()).to_string(),
         DocumentOutcome::Failed { error, canonical } => {
             let message = error.to_string();
-            Some(if message.starts_with(canonical.as_str()) {
+            if transform.is_some() || message.starts_with(canonical.as_str()) {
                 message
             } else {
                 format!("{canonical}: {message}")
-            })
+            }
         }
-    }
+    };
+    Some(match transform {
+        Some(transform) => format!("{transform}: {text}"),
+        None => text,
+    })
 }
 
 /// The directory a project builds: its `.henia` when that holds skills,

@@ -355,11 +355,13 @@ impl LintSettings {
     }
 }
 
-/// A lint module: its path below its lint directory and its Markdown.
+/// A lint module: its path below its lint directory, its Markdown and the
+/// file it was read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Module {
     path: String,
     text: String,
+    file: Option<PathBuf>,
 }
 
 /// Where a henia.toml layer comes from and its text, for locating config
@@ -416,6 +418,7 @@ pub struct LintEnv {
     profiles: ProfileLayers,
     documents: Vec<Source>,
     loaded: Vec<Diagnostic>,
+    exists: fn(&Path) -> bool,
 }
 
 impl LintEnv {
@@ -429,6 +432,7 @@ impl LintEnv {
             profiles,
             documents: Vec::new(),
             loaded: Vec::new(),
+            exists: |_| false,
         }
     }
 
@@ -446,6 +450,14 @@ impl LintEnv {
     #[must_use]
     pub fn with_load_diagnostics(mut self, diagnostics: Vec<Diagnostic>) -> Self {
         self.loaded = diagnostics;
+        self
+    }
+
+    /// Resolving a local link outside the library when `exists` holds for
+    /// its path.
+    #[must_use]
+    pub fn with_exists(mut self, exists: fn(&Path) -> bool) -> Self {
+        self.exists = exists;
         self
     }
 }
@@ -667,6 +679,7 @@ pub fn lint(
     let base = corpus::Base {
         docs,
         known,
+        exists: env.exists,
         slots: corpus::SlotFacts::new(library, config, &project_config),
         builtin: configs::builtins(&tables, &env.profiles),
         declarations,
@@ -821,7 +834,7 @@ pub fn test(rules: &RuleSet) -> Result<Vec<ExampleFailure>, LintError> {
         if rules.stage(&meta.id) == StageDecl::Undeclared {
             failures.push(ExampleFailure {
                 rule: meta.id.clone(),
-                module: meta.module.clone(),
+                module: rules.file(&meta.module),
                 fault: Fault::NoStage,
             });
         }
@@ -835,7 +848,7 @@ pub fn test(rules: &RuleSet) -> Result<Vec<ExampleFailure>, LintError> {
         if let satz::lint::Outcome::Fail { found } = outcome {
             failures.push(ExampleFailure {
                 rule: example.rule.clone(),
-                module: example.module.clone(),
+                module: rules.file(&example.module),
                 fault: if example.expect == satz::lint::Expect::Matches {
                     Fault::Silent(example.line)
                 } else {
@@ -883,6 +896,7 @@ fn example_corpus(text: &str, today: SystemTime) -> corpus::Built {
     let base = corpus::Base {
         docs: corpus::Base::documents(&library),
         known: corpus::Base::known(&library),
+        exists: |_| false,
         slots: corpus::SlotFacts::new(&library, &config, &root.join("henia.toml")),
         builtin: Vec::new(),
         declarations: &[],

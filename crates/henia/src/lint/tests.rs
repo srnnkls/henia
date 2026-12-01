@@ -1233,6 +1233,129 @@ fn included_dependency_errors_surface() {
     );
 }
 
+/// henia-go reports an error in a document that only a component's output
+/// includes, noted with the call site that reaches it.
+#[test]
+fn errors_a_component_includes_surface() {
+    let found = Project::new(&[
+        ("skills/a/SKILL.md", &skill_file("a", "", "# A\n\n::wrap\n")),
+        ("skills/b/SKILL.md", &skill_file("b", "", "# B\n")),
+        ("skills/b/reference/bad.md", "# Bad\n\n::rotues\n"),
+    ])
+    .component(
+        "wrap",
+        "---\nform: leaf\nbody:\n  kind: none\n---\n::include{ref=\"b/reference/bad.md\"}\n",
+    )
+    .config("[harness.claude]\nprofile = \"claude\"\nartifacts = [\"skills\"]\n")
+    .findings();
+    let found: Vec<(String, u32, u32, &str, Vec<String>)> =
+        with_rule(&found, &["unknown-component"])
+            .iter()
+            .map(|finding| {
+                (
+                    relative(&finding.path).to_owned(),
+                    finding.line,
+                    finding.column,
+                    finding.message.as_str(),
+                    finding.notes.clone().unwrap_or_default(),
+                )
+            })
+            .collect();
+    assert_eq!(
+        found,
+        [(
+            "skills/b/reference/bad.md".to_owned(),
+            3,
+            1,
+            "unknown component rotues",
+            vec![format!("included from {ROOT}/skills/a/SKILL.md:8:1")],
+        )]
+    );
+}
+
+/// A dotted name in the harness's skill syntax is a skill reference, as
+/// henia-go's `ReferenceSyntax` reads it.
+#[test]
+fn rendered_skill_syntax_reads_dotted_names() {
+    let found = Project::new(&[(
+        "skills/a/SKILL.md",
+        &skill_file("a", "", "# A\n\nRun `/release.notes` now.\n"),
+    )])
+    .config("[harness.claude]\nprofile = \"claude\"\n\n[harness.claude.references]\nskill = \"/{{ name }}\"\n")
+    .findings();
+    let found: Vec<(u32, u32, &str)> = with_rule(&found, &["missing-reference"])
+        .iter()
+        .map(|finding| (finding.line, finding.column, finding.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            8,
+            6,
+            "skill reference \"release.notes\" is absent from scanned artifacts"
+        )]
+    );
+}
+
+/// A component output that does not parse reports henia-go's
+/// `component <name> output: <line>:<column>: …`, without the component path.
+#[test]
+fn component_output_that_does_not_parse_is_invalid_markup() {
+    let found = Project::new(&[(
+        "skills/a/SKILL.md",
+        &skill_file("a", "", "# A\n\n::broken{fence=\":::note\"}\n"),
+    )])
+    .component(
+        "broken",
+        "---\nform: leaf\nattributes:\n  fence:\n    type: string\n    required: true\nbody:\n  kind: none\n---\n{{ fence }}\n",
+    )
+    .config("[harness.claude]\nprofile = \"claude\"\nartifacts = [\"skills\"]\n")
+    .findings();
+    let found: Vec<(String, u32, u32, &str, &str)> = with_rule(&found, &["invalid-markup"])
+        .iter()
+        .map(|finding| {
+            (
+                relative(&finding.path).to_owned(),
+                finding.line,
+                finding.column,
+                finding.stage.as_deref().unwrap_or(""),
+                finding.message.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            "skills/a/SKILL.md".to_owned(),
+            8,
+            1,
+            "expanded",
+            "component broken output: 1:1: unclosed-directive: directive note is not closed"
+        )]
+    );
+}
+
+/// An unresolved skill reference earlier on the line leaves a link's column
+/// at its source position, as henia-go reports it.
+#[test]
+fn broken_link_column_follows_an_unresolved_reference() {
+    let found = Project::new(&[(
+        "skills/a/SKILL.md",
+        &skill_file(
+            "a",
+            "",
+            "# A\n\nUse `$nope` and [x](gone.md).\n\nUse `$nope`, `$other` and [x](gone.md).\n",
+        ),
+    )])
+    .config("[harness.claude]\nprofile = \"claude\"\nartifacts = [\"skills\"]\n")
+    .findings();
+    let found: Vec<(u32, u32)> = with_rule(&found, &["broken-link"])
+        .iter()
+        .map(|finding| (finding.line, finding.column))
+        .collect();
+    assert_eq!(found, [(8, 18), (10, 28)]);
+}
+
 #[test]
 fn known_values_are_package_wide() {
     let found = Project::new(&[
@@ -1726,7 +1849,6 @@ fn paragraph_files(texts: &[&str]) -> Project {
         files,
         ..Project::default()
     }
-    .component("instruction", INSTRUCTION)
 }
 
 const PARAGRAPH: &str = "Inspect every changed function and report concrete failures with enough context to reproduce the problem.";

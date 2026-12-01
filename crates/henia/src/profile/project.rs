@@ -22,7 +22,9 @@ use crate::build::{
 use crate::config::{ArtifactKind, HENIA_SKILL};
 use crate::library::Library;
 use crate::name::{ArtifactName, HarnessName, RelPath, SkillName, VarName};
-use crate::reference::{MARKDOWN, RefKindTag, RefTarget, Reference, Resolution, ResolutionRecord};
+use crate::reference::{
+    MARKDOWN, RefForm, RefKindTag, RefTarget, Reference, Resolution, ResolutionRecord,
+};
 use crate::template::{self, Binding, Rendered, Scope, Site, TemplateName};
 
 /// Marks a rendered reference while directives render, so its span can be
@@ -122,6 +124,8 @@ pub(crate) type RenderedConfig = (Vec<(RelPath, OutputFile)>, Warnings, Vec<Stri
 struct BodyView {
     /// The head alone, its in-page links as library addresses.
     head: bool,
+    /// Markdown links rewritten; else as authored.
+    links: bool,
     /// Every relative link as its library address.
     library_links: bool,
 }
@@ -164,6 +168,27 @@ impl HarnessConfig {
     /// Its variables.
     pub(crate) fn variables(&self) -> &BTreeMap<VarName, String> {
         &self.variables
+    }
+
+    /// The text before and after the name in the code span a skill
+    /// reference renders as; none when its format templates anything else.
+    // shortcut: a format holding `*`, `[` or `]` renders outside a code span and is not read back; upgrade when a harness writes one.
+    pub(crate) fn skill_syntax(&self) -> Option<(&str, &str)> {
+        let source = self.references.get(&RefKindTag::Skill)?.source();
+        let (prefix, suffix) = source.split_once("{{ name }}")?;
+        let literal = |part: &str| !part.contains("{{") && !part.contains("{%");
+        let spanned = !source.contains(['*', '[', ']']);
+        (literal(prefix) && literal(suffix) && spanned).then_some((prefix, suffix))
+    }
+
+    /// The name the code span `text` references in a skill syntax, as
+    /// henia-go's `ReferenceSyntax` reads it: an [`ArtifactName`].
+    pub(crate) fn syntax_skill<'t>(
+        text: &'t str,
+        (prefix, suffix): (&str, &str),
+    ) -> Option<&'t str> {
+        let name = text.strip_prefix(prefix)?.strip_suffix(suffix)?;
+        name.parse::<ArtifactName>().is_ok().then_some(name)
     }
 
     /// Its support files.
@@ -319,6 +344,29 @@ impl HarnessConfig {
         served: &BTreeSet<String>,
         library: &Library,
     ) -> Result<Projection, BuildError> {
+        self.project(artifact, body, served, library, true)
+    }
+
+    /// [`Self::render`] with every Markdown link as authored, as lint reads
+    /// a rendered body.
+    pub(crate) fn render_authored(
+        &self,
+        artifact: &Artifact,
+        body: Option<&Document>,
+        served: &BTreeSet<String>,
+        library: &Library,
+    ) -> Result<Projection, BuildError> {
+        self.project(artifact, body, served, library, false)
+    }
+
+    fn project(
+        &self,
+        artifact: &Artifact,
+        body: Option<&Document>,
+        served: &BTreeSet<String>,
+        library: &Library,
+        links: bool,
+    ) -> Result<Projection, BuildError> {
         let (identity, raw, own) = match artifact {
             Artifact::Skill(skill) => (
                 Identity {
@@ -365,6 +413,7 @@ impl HarnessConfig {
         let hybrid = self.hybrid(&identity);
         let view = BodyView {
             head: hybrid,
+            links,
             library_links: hybrid,
         };
         let (rendered, references) = self
@@ -408,6 +457,13 @@ impl HarnessConfig {
         })
     }
 
+    /// Why the frontmatter `raw` does not transform, as its render fails.
+    pub(crate) fn untransformed(&self, raw: &Map<String, Value>) -> Option<String> {
+        let scope = self.scope(raw);
+        raw.iter()
+            .find_map(|(key, value)| transformed(key, value, &scope).err())
+    }
+
     /// The harness frontmatter of `raw`, the sidecars by path and the
     /// profile's warnings.
     fn frontmatter(
@@ -418,8 +474,7 @@ impl HarnessConfig {
         let scope = self.scope(raw);
         let mut frontmatter = Map::new();
         for (key, value) in raw {
-            let value = templated(value, &scope)
-                .map_err(|message| format!("transform frontmatter {key:?}: {message}"))?;
+            let value = transformed(key, value, &scope)?;
             let key = key
                 .parse()
                 .ok()
@@ -512,7 +567,7 @@ impl HarnessConfig {
         let mut document = Document::parse(&body.file, &text).value;
         let head = document.unwrap_directive("head");
         let mut text = if view.head { head } else { document }.to_string();
-        if skill {
+        if skill && view.links {
             let own = view.library_links.then_some(identity.name.as_str());
             text = text::links(&text, served, own, view.head);
         }
@@ -551,6 +606,7 @@ impl HarnessConfig {
         };
         let view = BodyView {
             head,
+            links: true,
             library_links: true,
         };
         let (text, _) = self
@@ -595,11 +651,12 @@ impl HarnessConfig {
                 Resolution::Unresolved { label } => {
                     String::from_utf8_lossy(label.as_bytes()).into_owned()
                 }
-                Resolution::Resolved { .. } => {
-                    let Some(replacement) = self.reference(&reference, written, own, served) else {
-                        continue;
-                    };
-                    replacement
+                Resolution::Resolved { rendered, .. } => {
+                    match self.reference(&reference, written, own, served) {
+                        Some(replacement) => replacement,
+                        None if reference.form() == RefForm::Deprecated => continue,
+                        None => rendered,
+                    }
                 }
             };
             out.push_str(&text[at..span.start]);
@@ -890,14 +947,18 @@ fn texts<K: ToString, V: ToString>(map: &BTreeMap<K, V>) -> Value {
     )
 }
 
+/// The frontmatter value `value` of `key` rendered over `scope`.
+fn transformed(key: &str, value: &Value, scope: &Scope) -> Result<Value, String> {
+    templated(value, scope).map_err(|message| format!("transform frontmatter {key:?}: {message}"))
+}
+
 /// `value` with each string rendered as a template over `scope`, a name
 /// outside it blank, as henia-go renders a missing key.
 fn templated(value: &Value, scope: &Scope) -> Result<Value, String> {
     Ok(match value {
         Value::String(text) if text.contains("{{") || text.contains("{%") => {
-            let template =
-                template::parse(TemplateName::new("frontmatter".to_owned()), text.clone())
-                    .map_err(|problem| problem.kind().to_string())?;
+            let template = template::parse(TemplateName::new("content".to_owned()), text.clone())
+                .map_err(|problem| format!("parse template: {}", problem.kind()))?;
             let blank = |names: &crate::name::NonEmpty<VarName>| -> Scope {
                 scope
                     .clone()

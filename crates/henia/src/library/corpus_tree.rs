@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use satz::Frontend as _;
+use satz::markdown::Frontmatter;
 use satz::plain::Plain;
 use satz::query::{CORPUS, Environment, Schema, SchemaSpec, TypeSpec, Unit};
-use satz::{Frontends, Node, NodeId, NodeRef, Origin, Tree};
+use satz::{Frontends, Node, NodeId, NodeRef, Origin, Position, Tree};
 use serde_json::Value;
 
-use super::{Library, MAIN, SkillId, frontmatter, reference};
+use super::{Address, Library, MAIN, Part, SkillId, frontmatter, reference};
 use crate::artifact::{self, Source};
 use crate::config::ArtifactKind;
 use crate::reference::{MARKDOWN, TYPE_SPEC, markdown};
@@ -144,6 +145,63 @@ impl CorpusTree {
     pub fn skill(&self, reference: &str) -> Option<NodeRef<'_>> {
         let id = find(&self.skills, self.keys, reference)?;
         self.tree.get(id)
+    }
+
+    /// The `link` an inline code span `henia show <address>` stands for, at
+    /// the span, and the directory of the skill it names.
+    pub(crate) fn show_link(&self, code: &Node) -> Option<(Node, Option<String>)> {
+        if code.kind != "code"
+            || code
+                .attrs
+                .get("inline")
+                .is_none_or(|inline| inline != "true")
+        {
+            return None;
+        }
+        let raw = code
+            .text
+            .strip_prefix("henia show ")?
+            .split_whitespace()
+            .next()?;
+        let written = raw.trim_matches('\'');
+        let address = written.parse::<Address>().ok()?;
+        let name = address.skill().name().to_string();
+        let skill = self.skill(&name).map(|skill| {
+            let attrs = &skill.node().attrs;
+            (
+                attrs.get("id").cloned().unwrap_or_default(),
+                attrs.get("dir").cloned().unwrap_or_default(),
+            )
+        });
+        let (path, anchor) = match address.part() {
+            Part::Whole => (None, None),
+            Part::Section(anchor) => (Some(MAIN.to_owned()), Some(anchor.to_string())),
+            Part::Module { path, section } => {
+                let segments: Vec<String> = path.iter().map(ToString::to_string).collect();
+                (
+                    Some(format!("{}.md", segments.join("/"))),
+                    section.as_ref().map(ToString::to_string),
+                )
+            }
+            Part::File { path, section } => (
+                Some(path.to_string()),
+                section.as_ref().map(ToString::to_string),
+            ),
+        };
+        let mut link = Node::new("link", code.origin.clone());
+        link.position.clone_from(&code.position);
+        link.text = format!("henia show {raw}");
+        let (target, dir) = skill.map_or((name, None), |(id, dir)| (id, Some(dir)));
+        link.attrs.extend([
+            ("ref".to_owned(), "show".to_owned()),
+            ("target".to_owned(), target),
+            ("dest".to_owned(), format!("henia show {written}")),
+        ]);
+        link.attrs
+            .extend(path.map(|path| ("path".to_owned(), path)));
+        link.attrs
+            .extend(anchor.map(|anchor| ("anchor".to_owned(), anchor)));
+        Some((link, dir))
     }
 }
 
@@ -426,6 +484,13 @@ impl Builder {
             Some(body) => with_head(&frontend.parse(&path, text), &frontend.parse(&path, body)),
             None => frontend.parse(&path, text),
         };
+        if rendered.is_none() {
+            let position = whole(&file, &path, text);
+            let root = file.root().id();
+            if let Some(node) = file.node_mut(root) {
+                node.origin = node.origin.with_position(position);
+            }
+        }
         let skill = self
             .tree
             .get(parent)
@@ -575,10 +640,12 @@ pub(crate) fn spec() -> SchemaSpec {
         ),
         (
             "link".to_owned(),
-            ["dest", "target", "path", "anchor"]
-                .map(str::to_owned)
-                .into_iter()
-                .collect(),
+            [
+                "dest", "target", "path", "anchor", "ref", "name", "artifact", "slot",
+            ]
+            .map(str::to_owned)
+            .into_iter()
+            .collect(),
         ),
     ]);
     spec.unit = Some(Unit::new("skill", "id"));
@@ -593,6 +660,23 @@ fn file_attrs(source: &Source, rel: &str, kind: Kind) -> [(String, String); 4] {
         ("file", source.path().to_string_lossy().into_owned()),
     ]
     .map(|(key, value)| (key.to_owned(), value))
+}
+
+/// The whole of `text`, parsed as `file`, from its first body line past
+/// the frontmatter, where henia-go places a file.
+fn whole(file: &Tree, path: &str, text: &str) -> Option<Position> {
+    let head = file
+        .root()
+        .children()
+        .any(|node| node.node().kind == "frontmatter")
+        .then(|| Frontmatter::parse(path, text).value)
+        .flatten()
+        .map_or(0, |head| head.lines);
+    let first = head + 1;
+    let last = u32::try_from(text.lines().count())
+        .unwrap_or(u32::MAX)
+        .max(first);
+    Position::new(0..text.len(), first..=last, 1).ok()
 }
 
 /// Whether `url` starts with a URL scheme.

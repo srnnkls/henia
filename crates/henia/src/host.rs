@@ -469,8 +469,9 @@ impl Host for System {
     }
 }
 
-/// Directories below the root that hold tooling or vendored files.
-const SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "vendor"];
+/// Directories that hold tooling or vendored files, which walks skip below
+/// their root.
+pub const SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "vendor"];
 
 /// One walk of `root`.
 struct Walk<'a> {

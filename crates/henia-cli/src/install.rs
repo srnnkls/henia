@@ -186,7 +186,7 @@ fn harness(
     let Some((build, config)) = prepared.harnesses(&selected, render)?.pop() else {
         return Ok(());
     };
-    crate::build::warn([&build]);
+    crate::build::warn([&build], None);
     crate::build::failed([&build])?;
     let build = crate::build::resolved(
         context,
@@ -217,15 +217,16 @@ fn harness(
             Ok(())
         }
         InstallOutcome::Conflicts(report) => {
-            print_report(&target.harness, &target.dir, &report);
             let conflicts = conflicts(&report);
             if !conflicts.is_empty() {
+                print_migrations(&report);
                 return Err(Failure::new(format!(
                     "{}: not installed by henia or edited since: {}; edit the Henia config to match, move the files away, or pass --force",
                     target.harness,
                     conflicts.join("; ")
                 )));
             }
+            print_report(&target.harness, &target.dir, &report);
             let refused: Vec<String> = report
                 .refused()
                 .iter()
@@ -337,13 +338,7 @@ fn conflicts(report: &Report) -> Vec<String> {
 /// The install's outcomes henia-go had no text for, one per line, then
 /// its summary.
 fn print_report(harness: &HarnessName, target: &AbsDir, report: &Report) {
-    for (file, migration) in report.migrated() {
-        let file = file.as_path().display();
-        println!("Migrated the henia-go units of {file}");
-        for unit in migration.user_owned() {
-            println!("{file}: {} is user-owned", unit.as_str());
-        }
-    }
+    print_migrations(report);
     let (mut written, mut removed) = (0, 0);
     for (file, outcome) in report.files() {
         let file = file.as_path().display();
@@ -386,5 +381,16 @@ fn print_report(harness: &HarnessName, target: &AbsDir, report: &Report) {
             .map(|file| file.as_path().display().to_string())
             .collect();
         println!("Merged config for {harness} into {}", files.join(", "));
+    }
+}
+
+/// The henia-go install records the install migrated, one per line.
+fn print_migrations(report: &Report) {
+    for (file, migration) in report.migrated() {
+        let file = file.as_path().display();
+        println!("Migrated the henia-go units of {file}");
+        for unit in migration.user_owned() {
+            println!("{file}: {} is user-owned", unit.as_str());
+        }
     }
 }

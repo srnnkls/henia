@@ -2,6 +2,7 @@
 //! inline rules into one satz plan, with henia-go's error texts.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use satz::lint::{
     CompileError, Config, InlineRule, Labels, Layer, ModuleFile, Plan, RuleConfig, RuleMeta,
@@ -49,7 +50,7 @@ pub(super) const CONFIG_CHECKS: [&str; 5] = [
 ];
 
 /// The component diagnostic ids `[lint] disable` accepts.
-const COMPONENT_CHECKS: [DiagnosticId; 20] = [
+const COMPONENT_CHECKS: [DiagnosticId; 21] = [
     DiagnosticId::UnknownComponent,
     DiagnosticId::MissingAttribute,
     DiagnosticId::UnknownAttribute,
@@ -70,6 +71,7 @@ const COMPONENT_CHECKS: [DiagnosticId; 20] = [
     DiagnosticId::RemovedComposition,
     DiagnosticId::DuplicateAttribute,
     DiagnosticId::UnclosedDirective,
+    DiagnosticId::InvalidComponent,
 ];
 
 /// The node types and keys lint rules read: the corpus's, slot facts and
@@ -129,7 +131,17 @@ impl Module {
         Ok(Self {
             path: joined,
             text: text.to_owned(),
+            file: None,
         })
+    }
+
+    /// The module, read from `file`, which `lint test` names it by.
+    #[must_use]
+    pub fn read_from(self, file: PathBuf) -> Self {
+        Self {
+            file: Some(file),
+            ..self
+        }
     }
 }
 
@@ -140,6 +152,7 @@ pub struct RuleSet {
     stages: BTreeMap<RuleId, StageDecl>,
     disabled: BTreeSet<String>,
     semantic: bool,
+    files: BTreeMap<String, PathBuf>,
 }
 
 impl RuleSet {
@@ -171,6 +184,13 @@ impl RuleSet {
                 .collect(),
         )
         .map_err(|error| LintError::Rules(error.to_string()))?;
+        let files = modules
+            .iter()
+            .filter_map(|module| {
+                let id = module.path.strip_suffix(".md")?.to_owned();
+                Some((id, module.file.clone()?))
+            })
+            .collect();
         let custom = Layer::from_files(
             None,
             modules
@@ -212,12 +232,20 @@ impl RuleSet {
             stages,
             disabled: settings.disable.iter().cloned().collect(),
             semantic,
+            files,
         })
     }
 
     /// The compiled plan.
     pub(super) fn plan(&self) -> &Plan {
         &self.plan
+    }
+
+    /// The file of the module `id`, else the id.
+    pub(super) fn file(&self, id: &str) -> String {
+        self.files
+            .get(id)
+            .map_or_else(|| id.to_owned(), |file| file.display().to_string())
     }
 
     /// Whether the rule or check `id` is disabled.

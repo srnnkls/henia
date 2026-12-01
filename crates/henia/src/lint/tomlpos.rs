@@ -70,7 +70,7 @@ fn walk(table: &DeTable<'_>, prefix: &str, text: &str, keys: &mut Keys) {
             format!("{prefix}.{}", key.get_ref())
         };
         keys.entry(path.clone())
-            .or_insert_with(|| position(text, key.span().start));
+            .or_insert_with(|| position(text, expression_start(text, key.span().start)));
         match value.get_ref() {
             DeValue::Table(inner) => walk(inner, &path, text, keys),
             DeValue::Array(items) => {
@@ -83,6 +83,17 @@ fn walk(table: &DeTable<'_>, prefix: &str, text: &str, keys: &mut Keys) {
             _ => {}
         }
     }
+}
+
+/// Where the expression holding the key at `offset` starts: the first key of
+/// its line, inside a table header's brackets.
+fn expression_start(text: &str, offset: usize) -> usize {
+    let line = text
+        .get(..offset)
+        .and_then(|before| before.rfind('\n'))
+        .map_or(0, |at| at + 1);
+    let rest = text.get(line..).unwrap_or_default();
+    line + rest.len() - rest.trim_start_matches([' ', '\t', '[']).len()
 }
 
 /// The 1-based line and byte column of `offset` in `text`.

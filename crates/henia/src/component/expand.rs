@@ -1,7 +1,7 @@
 //! Expands the component calls of documents to a fixpoint, following
 //! includes across documents.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use satz::markdown::{Call, Document, Item};
@@ -88,31 +88,146 @@ pub fn expand(
     targets: &Targets,
     includes: &impl Includes,
 ) -> Vec<(DocId, Expansion)> {
-    let mut graph = Graph {
-        units,
-        targets,
-        includes,
-        states: units.iter().map(|_| State::Pending).collect(),
-        trail: Vec::new(),
-    };
-    for at in 0..units.len() {
-        graph.expand(at);
-    }
+    let graph = Graph::run(units, targets, includes);
     graph
         .states
         .into_iter()
         .zip(units)
-        .map(|(state, unit)| {
-            let expansion = match state {
-                State::Done(document, diagnostics) => match NonEmpty::new(diagnostics) {
-                    Some(diagnostics) => Expansion::Diagnostics(diagnostics),
-                    None => Expansion::Expanded(document),
-                },
-                State::Pending | State::Expanding => Expansion::Expanded(unit.document.clone()),
-            };
-            (unit.doc.clone(), expansion)
-        })
+        .map(|(state, unit)| (unit.doc.clone(), expansion(state, unit, None)))
         .collect()
+}
+
+/// [`expand`] for a render: a unit also fails with what `failed` holds for
+/// its file and for each component file it calls, and with the failures of
+/// each unit it includes, noted with the include that reaches it.
+#[must_use]
+pub fn expand_for_render(
+    units: &[Unit],
+    targets: &Targets,
+    includes: &impl Includes,
+    failed: &BTreeMap<String, Vec<Diagnostic>>,
+) -> Vec<(DocId, Expansion)> {
+    let graph = Graph::run(units, targets, includes);
+    let mut closure = Closure {
+        graph: &graph,
+        failed,
+        done: vec![None; units.len()],
+        visiting: Vec::new(),
+    };
+    for at in graph.order() {
+        closure.failures(at);
+    }
+    let failures = closure
+        .done
+        .into_iter()
+        .map(|done| Some(done.unwrap_or_default()));
+    graph
+        .states
+        .into_iter()
+        .zip(units)
+        .zip(failures)
+        .map(|((state, unit), failures)| (unit.doc.clone(), expansion(state, unit, failures)))
+        .collect()
+}
+
+/// [`expand`], each unit with the failures of the units it includes, noted
+/// with the include that reaches them.
+#[must_use]
+pub fn expand_with_included(
+    units: &[Unit],
+    targets: &Targets,
+    includes: &impl Includes,
+) -> Vec<(DocId, Expansion, Vec<Diagnostic>)> {
+    let graph = Graph::run(units, targets, includes);
+    let failed = BTreeMap::new();
+    let mut closure = Closure {
+        graph: &graph,
+        failed: &failed,
+        done: vec![None; units.len()],
+        visiting: Vec::new(),
+    };
+    let reached: Vec<Vec<Diagnostic>> = (0..units.len()).map(|at| closure.included(at)).collect();
+    graph
+        .states
+        .into_iter()
+        .zip(units)
+        .zip(reached)
+        .map(|((state, unit), reached)| (unit.doc.clone(), expansion(state, unit, None), reached))
+        .collect()
+}
+
+/// The expansion `state` of `unit` yields; `failures`, when given, in place
+/// of its own diagnostics.
+fn expansion(state: State, unit: &Unit, failures: Option<Vec<Diagnostic>>) -> Expansion {
+    match state {
+        State::Done(document, own) => match NonEmpty::new(failures.unwrap_or(own)) {
+            Some(diagnostics) => Expansion::Diagnostics(diagnostics),
+            None => Expansion::Expanded(document),
+        },
+        State::Pending | State::Expanding => Expansion::Expanded(unit.document.clone()),
+    }
+}
+
+/// The failures of each unit for [`expand_for_render`], once per unit.
+struct Closure<'c, 'a, I> {
+    graph: &'c Graph<'a, I>,
+    failed: &'c BTreeMap<String, Vec<Diagnostic>>,
+    done: Vec<Option<Vec<Diagnostic>>>,
+    visiting: Vec<usize>,
+}
+
+impl<I> Closure<'_, '_, I> {
+    fn failures(&mut self, at: usize) -> Vec<Diagnostic> {
+        if let Some(done) = &self.done[at] {
+            return done.clone();
+        }
+        if self.visiting.contains(&at) {
+            return Vec::new();
+        }
+        self.visiting.push(at);
+        let graph = self.graph;
+        let mut failed: Vec<Diagnostic> = Vec::new();
+        let own = match &graph.states[at] {
+            State::Done(_, diagnostics) => diagnostics.as_slice(),
+            State::Pending | State::Expanding => &[],
+        };
+        let file = graph.units[at].document.file.as_str();
+        let checked = self.failed.get(file).into_iter().flatten();
+        for diagnostic in checked.chain(own) {
+            let seen = failed.iter().any(|known| {
+                known.id == diagnostic.id
+                    && known.origin == diagnostic.origin
+                    && known.message == diagnostic.message
+            });
+            if !seen {
+                failed.push(diagnostic.clone());
+            }
+        }
+        for called in &graph.calls[at] {
+            failed.extend(self.failed.get(called).into_iter().flatten().cloned());
+        }
+        failed.extend(self.included(at));
+        sort(&mut failed);
+        self.visiting.retain(|unit| *unit != at);
+        self.done[at] = Some(failed.clone());
+        failed
+    }
+
+    /// The failures of the units `at` includes, each noted with the
+    /// include that reaches it.
+    fn included(&mut self, at: usize) -> Vec<Diagnostic> {
+        let mut included = Vec::new();
+        for (target, site) in &self.graph.edges[at] {
+            let note = format!("included from {site}");
+            for mut diagnostic in self.failures(*target) {
+                if !diagnostic.notes.contains(&note) {
+                    diagnostic.notes.push(note.clone());
+                }
+                included.push(diagnostic);
+            }
+        }
+        included
+    }
 }
 
 enum State {
@@ -128,9 +243,40 @@ struct Graph<'a, I> {
     states: Vec<State>,
     /// The units expanding through an include, with their include call.
     trail: Vec<(usize, Origin)>,
+    /// The units each unit includes, with the include's call site.
+    edges: Vec<Vec<(usize, Origin)>>,
+    /// The component files each unit calls.
+    calls: Vec<BTreeSet<String>>,
 }
 
-impl<I: Includes> Graph<'_, I> {
+impl<I> Graph<'_, I> {
+    /// The units in expansion order: documents, then the resources no
+    /// include reached first.
+    fn order(&self) -> impl Iterator<Item = usize> + '_ {
+        let resource = |at: &usize| matches!(self.units[*at].doc, DocId::Resource(..));
+        (0..self.units.len())
+            .filter(move |at| !resource(at))
+            .chain((0..self.units.len()).filter(resource))
+    }
+}
+
+impl<'a, I: Includes> Graph<'a, I> {
+    fn run(units: &'a [Unit], targets: &'a Targets, includes: &'a I) -> Self {
+        let mut graph = Graph {
+            units,
+            targets,
+            includes,
+            states: units.iter().map(|_| State::Pending).collect(),
+            trail: Vec::new(),
+            edges: vec![Vec::new(); units.len()],
+            calls: vec![BTreeSet::new(); units.len()],
+        };
+        for at in graph.order().collect::<Vec<_>>() {
+            graph.expand(at);
+        }
+        graph
+    }
+
     fn expand(&mut self, at: usize) {
         if !matches!(self.states[at], State::Pending) {
             return;
@@ -189,6 +335,7 @@ impl<I: Includes> Expander<'_, '_, I> {
             );
             return self.keep(item, body);
         };
+        self.called(declaration);
         match declaration.origin {
             DeclOrigin::Builtin(Builtin::When | Builtin::Unless) => {
                 return self.condition(item, declaration, body);
@@ -303,31 +450,48 @@ impl<I: Includes> Expander<'_, '_, I> {
             );
             return None;
         }
+        let template = match &declaration.template {
+            Ok(template) => template,
+            Err(message) => {
+                self.report(
+                    DiagnosticId::InvalidTemplate,
+                    call,
+                    format!("component {name}: {message}"),
+                );
+                return None;
+            }
+        };
         let scope = self.scope(values, text);
-        let rendered =
-            match template::render(&declaration.template, &scope, Site::Component(name.clone())) {
-                Rendered::Text(text) => text,
-                Rendered::Undefined { names, .. } => {
-                    let names: Vec<&str> = names.iter().map(VarName::as_str).collect();
-                    self.report(
-                        DiagnosticId::InvalidTemplate,
-                        call,
-                        format!("component {name}: {} is undefined", names.join(", ")),
-                    );
-                    return None;
-                }
-                Rendered::Failed { message, .. } => {
-                    self.report(
-                        DiagnosticId::InvalidTemplate,
-                        call,
-                        format!("component {name}: {message}"),
-                    );
-                    return None;
-                }
-            };
+        let rendered = match template::render(template, &scope, Site::Component(name.clone())) {
+            Rendered::Text(text) => text,
+            Rendered::Undefined { names, .. } => {
+                let names: Vec<&str> = names.iter().map(VarName::as_str).collect();
+                self.report(
+                    DiagnosticId::InvalidTemplate,
+                    call,
+                    format!("component {name}: {} is undefined", names.join(", ")),
+                );
+                return None;
+            }
+            Rendered::Failed { message, .. } => {
+                self.report(
+                    DiagnosticId::InvalidTemplate,
+                    call,
+                    format!("component {name}: {message}"),
+                );
+                return None;
+            }
+        };
         let parsed = MARKDOWN.document(&file, &rendered);
         if !parsed.problems.is_empty() {
-            let problems: Vec<String> = parsed.problems.iter().map(ToString::to_string).collect();
+            let problems: Vec<String> = parsed
+                .problems
+                .iter()
+                .map(|problem| match problem.origin.position() {
+                    Some(at) => format!("{}:{}: {}", at.line(), at.column(), problem.message),
+                    None => problem.message.clone(),
+                })
+                .collect();
             self.report(
                 DiagnosticId::InvalidMarkup,
                 call,
@@ -528,6 +692,7 @@ impl<I: Includes> Expander<'_, '_, I> {
             );
             return self.keep(item, body);
         };
+        self.called(target);
         if target.origin.path().is_none() || target.body != BodySpec::None {
             self.report(
                 DiagnosticId::InvalidInclude,
@@ -573,13 +738,21 @@ impl<I: Includes> Expander<'_, '_, I> {
             }
         };
         let Some(target) = units.iter().position(|unit| unit.doc == doc) else {
-            self.report(
-                DiagnosticId::MissingInclude,
-                &item,
-                format!("include names unknown {doc}"),
-            );
+            let message = match &doc {
+                DocId::Agent(ArtifactId::Agent(name)) => {
+                    format!("include {reference}: unknown agent {name}")
+                }
+                DocId::Command(ArtifactId::Command(name)) => {
+                    format!("include {reference}: unknown command {name}")
+                }
+                _ => format!("include names unknown {doc}"),
+            };
+            self.report(DiagnosticId::MissingInclude, &item, message);
             return self.keep(item, body);
         };
+        if target != self.unit {
+            self.graph.edges[self.unit].push((target, call_site(&item)));
+        }
         if let State::Expanding = self.graph.states[target] {
             self.cycle(&item, target);
             return self.keep(item, body);
@@ -606,6 +779,13 @@ impl<I: Includes> Expander<'_, '_, I> {
         };
         let grafted = transplant(&item, &selected);
         item.replace(grafted)
+    }
+
+    /// Records that the unit calls the component file of `declaration`.
+    fn called(&mut self, declaration: &Declaration) {
+        if let Some(path) = declaration.origin.path() {
+            self.graph.calls[self.unit].insert(path.to_string_lossy().into_owned());
+        }
     }
 
     fn cycle(&mut self, item: &Item, target: usize) {

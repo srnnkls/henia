@@ -3,7 +3,7 @@
 mod corpus_tree;
 pub mod wire;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -42,6 +42,9 @@ pub enum AddressError {
         /// The kind its sigil names.
         kind: &'static str,
     },
+    /// The text addresses a path that leaves the skill directory.
+    #[error("{0}: resource paths stay inside the skill directory")]
+    OutsideSkill(String),
     /// The text addresses an agent or a command.
     #[error("{text}: the library serves skills, not {kind}s")]
     NotASkill {
@@ -288,6 +291,21 @@ impl Library {
                 .map(move |(id, skill)| (package, id, skill))
         })
     }
+
+    /// The library without each project skill whose name a project skill
+    /// before it in package precedence order holds.
+    #[must_use]
+    pub fn distinct(&self) -> Self {
+        let mut names = BTreeSet::new();
+        let kept: BTreeSet<SkillId> = self
+            .ordered()
+            .filter(|(package, id, _)| package.tier != Tier::Project || names.insert(id.name()))
+            .map(|(_, id, _)| id.clone())
+            .collect();
+        let mut library = self.clone();
+        library.skills.retain(|id, _| kept.contains(id));
+        library
+    }
 }
 
 /// A skill as the lenient scan reads it.
@@ -492,6 +510,9 @@ impl Address {
                 section: anchor,
             }
         } else if let Some(path) = resource.strip_prefix('/') {
+            if clean(path).starts_with("..") {
+                return Err(AddressError::OutsideSkill(text.to_owned()));
+            }
             Part::File {
                 path: path.parse().map_err(|_| invalid())?,
                 section: anchor,
@@ -673,6 +694,18 @@ pub enum Miss {
         /// The path looked up.
         path: RelPath,
     },
+}
+
+/// The project root of the package at `root`, as henia-go's
+/// `Package.ProjectRoot` names it: the directory above a `.henia` root, else
+/// the root.
+#[must_use]
+pub fn project_root(root: &Path) -> &Path {
+    if root.file_name().is_some_and(|name| name == ".henia") {
+        root.parent().unwrap_or(root)
+    } else {
+        root
+    }
 }
 
 /// Builds the library from scanned packages, setting aside skills whose

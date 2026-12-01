@@ -19,7 +19,7 @@ use serde_json::Value;
 
 pub(crate) use check::markup_diagnostics;
 pub use check::{check, typed};
-pub use expand::{DocId, Includes, Targets, Unit, expand};
+pub use expand::{DocId, Includes, Targets, Unit, expand, expand_for_render, expand_with_included};
 
 use crate::host::{Host, HostError};
 use crate::library::{AddressError, Part};
@@ -35,10 +35,7 @@ pub enum ComponentError {
     /// The file cannot be read.
     #[error("{0}")]
     Unreadable(String),
-    /// The frontmatter is not YAML.
-    #[error("{0}")]
-    Frontmatter(String),
-    /// The frontmatter breaks the declaration schema.
+    /// The frontmatter is not YAML or breaks the declaration schema.
     #[error("schema: {0}")]
     Schema(String),
     /// A file name that is no directive name.
@@ -136,7 +133,8 @@ pub struct Declaration {
     attributes: BTreeMap<AttrName, Attribute>,
     body: BodySpec,
     render: Render,
-    template: Template,
+    /// The template, or why it does not parse.
+    template: Result<Template, String>,
     origin: DeclOrigin,
     doc: Option<String>,
     /// The lines before the template in its file.
@@ -261,7 +259,7 @@ impl Builtin {
                 .collect(),
             body,
             render: Render::Expand,
-            template,
+            template: Ok(template),
             origin: DeclOrigin::Builtin(self),
             doc: None,
             offset: 0,
@@ -789,6 +787,8 @@ pub enum DiagnosticId {
     WrongForm,
     /// `invalid-template`.
     InvalidTemplate,
+    /// `invalid-component`.
+    InvalidComponent,
     /// `unknown-field`.
     UnknownField,
     /// `unused-component`.
@@ -809,6 +809,9 @@ pub enum DiagnosticId {
     IncludeCycle,
     /// `removed-composition`.
     RemovedComposition,
+    /// A document whose frontmatter does not transform, which henia-go
+    /// reports without an id.
+    Untransformed,
 }
 
 impl DiagnosticId {
@@ -826,6 +829,7 @@ impl DiagnosticId {
             Self::DisallowedChild => "disallowed-child",
             Self::WrongForm => "wrong-form",
             Self::InvalidTemplate => "invalid-template",
+            Self::InvalidComponent => "invalid-component",
             Self::UnknownField => "unknown-field",
             Self::UnusedComponent => "unused-component",
             Self::InvalidMarkup => "invalid-markup",
@@ -836,6 +840,7 @@ impl DiagnosticId {
             Self::ComponentCycle => "component-cycle",
             Self::IncludeCycle => "include-cycle",
             Self::RemovedComposition => "removed-composition",
+            Self::Untransformed => "",
         }
     }
 }
@@ -893,20 +898,19 @@ impl Diagnostic {
 }
 
 /// As henia-go prints it: `path[:line:column]: severity [id] message`, each
-/// note indented below.
+/// note indented below; a diagnostic without an id leaves out `[id]`.
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.origin.file())?;
         if let Some(at) = self.origin.position() {
             write!(f, ":{}:{}", at.line(), at.column())?;
         }
-        write!(
-            f,
-            ": {} [{}] {}",
-            self.severity,
-            self.id.as_str(),
-            self.message
-        )?;
+        write!(f, ": {} ", self.severity)?;
+        match self.id.as_str() {
+            "" => {}
+            id => write!(f, "[{id}] ")?,
+        }
+        f.write_str(&self.message)?;
         for note in &self.notes {
             write!(f, "\n  note: {note}")?;
         }
@@ -950,6 +954,19 @@ impl Declaration {
         origin: DeclOrigin,
         source: &str,
     ) -> Result<Self, Vec<Problem<ComponentError>>> {
+        match Self::parse_with_problems(name, origin, source) {
+            (Some(declaration), problems) if problems.is_empty() => Ok(declaration),
+            (_, problems) => Err(problems),
+        }
+    }
+
+    /// [`Declaration::parse`]'s problems, and the declaration also when
+    /// only its template fails to parse: calls of it then fail to expand.
+    fn parse_with_problems(
+        name: ComponentName,
+        origin: DeclOrigin,
+        source: &str,
+    ) -> (Option<Self>, Vec<Problem<ComponentError>>) {
         let file = origin.path().map_or_else(
             || name.to_string(),
             |path| path.to_string_lossy().into_owned(),
@@ -957,10 +974,9 @@ impl Declaration {
         let whole = || whole_file(&file);
         let parsed = Frontmatter::parse(&file, source);
         if let Some(problem) = parsed.problems.into_iter().next() {
-            return Err(vec![Problem::new(
-                problem.origin,
-                ComponentError::Frontmatter(problem.message),
-            )]);
+            let message = problem.message.strip_prefix("parse frontmatter: ");
+            let kind = ComponentError::Schema(message.unwrap_or(&problem.message).to_owned());
+            return (None, vec![Problem::new(whole(), kind)]);
         }
         let (header, body, offset) = parsed.value.map_or((String::new(), 0, 0), |head| {
             (head.text, head.body, head.lines)
@@ -968,12 +984,13 @@ impl Declaration {
         let schema: wire::Declaration = if header.trim().is_empty() {
             wire::Declaration::default()
         } else {
-            serde_norway::from_str(&header).map_err(|error| {
-                vec![Problem::new(
-                    whole(),
-                    ComponentError::Schema(error.to_string()),
-                )]
-            })?
+            match serde_norway::from_str(&header) {
+                Ok(schema) => schema,
+                Err(error) => {
+                    let kind = ComponentError::Schema(error.to_string());
+                    return (None, vec![Problem::new(whole(), kind)]);
+                }
+            }
         };
         let mut errors = Vec::new();
         let forms = collect(&mut errors, forms(schema.form.as_ref()));
@@ -1010,35 +1027,34 @@ impl Declaration {
             .into_iter()
             .map(|kind| Problem::new(whole(), kind))
             .collect();
+        let schema_valid = problems.is_empty();
         let text = source.get(body..).unwrap_or_default();
-        let template = match template::parse(TemplateName::new(name.to_string()), text.to_owned()) {
-            Ok(template) => Some(template),
-            Err(problem) => {
+        let template = template::parse(TemplateName::new(name.to_string()), text.to_owned())
+            .map_err(|problem| {
+                let message = problem.kind().to_string();
                 let line = offset + syntax_line(text);
                 let at = Position::new(0..0, line..=line, 1).ok();
                 problems.push(Problem::new(
                     Origin::new(file.as_str(), at).unwrap_or_else(|_| whole()),
-                    ComponentError::Template(problem.kind().to_string()),
+                    ComponentError::Template(message.clone()),
                 ));
-                None
-            }
+                message
+            });
+        let declaration = match (forms, body_spec, render) {
+            (Some(forms), Some(body), Some(render)) if schema_valid => Some(Self {
+                name,
+                forms,
+                attributes,
+                body,
+                render,
+                template,
+                origin,
+                doc: schema.doc,
+                offset,
+            }),
+            _ => None,
         };
-        match (forms, body_spec, render, template) {
-            (Some(forms), Some(body), Some(render), Some(template)) if problems.is_empty() => {
-                Ok(Self {
-                    name,
-                    forms,
-                    attributes,
-                    body,
-                    render,
-                    template,
-                    origin,
-                    doc: schema.doc,
-                    offset,
-                })
-            }
-            _ => Err(problems),
-        }
+        (declaration, problems)
     }
 
     /// The component.
@@ -1136,20 +1152,21 @@ fn whole_file(file: &str) -> Origin {
         .unwrap_or_else(|_| unreachable!("the origin names a file"))
 }
 
-/// The diagnostics `component::load`'s `problems` raise in every document
-/// of their package: a `.henia/templates` directory is henia-go's
-/// `removed-composition`.
+/// The diagnostics `component::load`'s `problems` raise: a
+/// `.henia/templates` directory is henia-go's `removed-composition`, a
+/// template that does not parse `invalid-template`, any other problem
+/// `invalid-component`.
 #[must_use]
 pub fn load_diagnostics(problems: &[Problem<ComponentError>]) -> Vec<Diagnostic> {
     problems
         .iter()
-        .filter(|problem| matches!(problem.kind(), ComponentError::RemovedTemplates))
         .map(|problem| {
-            Diagnostic::error(
-                DiagnosticId::RemovedComposition,
-                problem.origin().clone(),
-                problem.kind().to_string(),
-            )
+            let id = match problem.kind() {
+                ComponentError::RemovedTemplates => DiagnosticId::RemovedComposition,
+                ComponentError::Template(_) => DiagnosticId::InvalidTemplate,
+                _ => DiagnosticId::InvalidComponent,
+            };
+            Diagnostic::error(id, problem.origin().clone(), problem.kind().to_string())
         })
         .collect()
 }
@@ -1217,43 +1234,50 @@ pub fn load(
             .collect();
         files.sort();
         for path in files {
-            match read(host, &path, origin) {
-                Ok(declaration) => {
-                    declarations.insert(declaration.name.to_string(), declaration);
-                }
-                Err(found) => problems.extend(found),
+            let (declaration, found) = read(host, &path, origin);
+            problems.extend(found);
+            if let Some(declaration) = declaration {
+                declarations.insert(declaration.name.to_string(), declaration);
             }
         }
     }
     (declarations.into_values().collect(), problems)
 }
 
-/// The declaration in the file `path`.
+/// The declaration in the file `path`, as [`Declaration::parse_with_problems`]
+/// reads it.
 fn read(
     host: &impl Host,
     path: &Path,
     origin: fn(PathBuf) -> DeclOrigin,
-) -> Result<Declaration, Vec<Problem<ComponentError>>> {
-    let at = |kind| vec![Problem::new(whole_file(&path.to_string_lossy()), kind)];
+) -> (Option<Declaration>, Vec<Problem<ComponentError>>) {
+    let at = |kind| {
+        (
+            None,
+            vec![Problem::new(whole_file(&path.to_string_lossy()), kind)],
+        )
+    };
     let stem = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let name: ComponentName = stem
-        .parse()
-        .map_err(|_| at(ComponentError::Name(stem.clone())))?;
+    let Ok(name) = stem.parse::<ComponentName>() else {
+        return at(ComponentError::Name(stem.clone()));
+    };
     let builtin = BUILTINS
         .iter()
         .find(|builtin| builtin.as_str() == name.as_str());
     let origin = match builtin {
         Some(Builtin::Head) => DeclOrigin::OverriddenHead(path.to_owned()),
-        Some(_) => return Err(at(ComponentError::Reserved(name))),
+        Some(_) => return at(ComponentError::Reserved(name)),
         None => origin(path.to_owned()),
     };
-    let bytes = host
-        .read(path)
-        .map_err(|error| at(ComponentError::Unreadable(error.to_string())))?;
-    Declaration::parse(name, origin, &String::from_utf8_lossy(&bytes))
+    match host.read(path) {
+        Ok(bytes) => {
+            Declaration::parse_with_problems(name, origin, &String::from_utf8_lossy(&bytes))
+        }
+        Err(error) => at(ComponentError::Unreadable(error.to_string())),
+    }
 }
 
 /// The declarations by name, a later one shadowing an earlier.

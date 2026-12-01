@@ -1181,7 +1181,7 @@ fn build_config_artifact() {
     let warnings = &harness_build(&builds, "codex").warnings;
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
-        warnings[0].as_str().contains("no status line"),
+        warnings[0].to_string().contains("no status line"),
         "codex took a status line silently: {warnings:?}"
     );
 }
