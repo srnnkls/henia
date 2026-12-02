@@ -1361,6 +1361,7 @@ pub struct RuntimeSettings {
 
 impl RuntimeSettings {
     /// The preload settings, or the setting henia refuses.
+    #[must_use]
     pub fn preload(&self) -> &Result<preload::Settings, PreloadConfigError> {
         &self.preload
     }

@@ -1259,8 +1259,7 @@ fn read(
     };
     let stem = path
         .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|stem| stem.to_string_lossy().into_owned());
     let Ok(name) = stem.parse::<ComponentName>() else {
         return at(ComponentError::Name(stem.clone()));
     };

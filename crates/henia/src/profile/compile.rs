@@ -233,8 +233,7 @@ pub(super) fn json(value: &Value) -> String {
 fn parse_canonical(frontmatter: &Value) -> Result<(), String> {
     let map: crate::artifact::wire::Frontmatter = frontmatter
         .as_object()
-        .map(|map| map.clone().into_iter().collect())
-        .unwrap_or_default();
+        .map_or_default(|map| map.clone().into_iter().collect());
     SkillFrontmatter::try_from(map)
         .map(drop)
         .map_err(|errors: Vec<_>| {

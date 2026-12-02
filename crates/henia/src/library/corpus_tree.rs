@@ -394,7 +394,7 @@ impl Kind {
                 let path = source.path();
                 let file = base(path);
                 if artifact::main_file_name(kind) == Some(file.as_str()) {
-                    path.parent().map(base).unwrap_or_default()
+                    path.parent().map_or_default(base)
                 } else {
                     file.strip_suffix(".md").unwrap_or(&file).to_owned()
                 }

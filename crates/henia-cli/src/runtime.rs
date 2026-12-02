@@ -215,15 +215,14 @@ impl<'a> DiskCache<'a> {
     fn new(context: &'a Context) -> Self {
         let executable = std::env::current_exe()
             .and_then(std::fs::metadata)
-            .map(|meta| {
+            .map_or_default(|meta| {
                 let modified = meta
                     .modified()
                     .ok()
                     .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
                     .unwrap_or_default();
                 format!("{} {}", meta.len(), modified.as_nanos())
-            })
-            .unwrap_or_default();
+            });
         Self {
             context,
             executable,

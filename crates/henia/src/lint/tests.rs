@@ -335,8 +335,7 @@ fn dir_name(path: &str) -> String {
     Path::new(path)
         .parent()
         .and_then(Path::file_name)
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
 fn harness_of(finding: &FindingJson) -> &str {
@@ -1655,8 +1654,7 @@ fn inline_rules() {
                 finding.severity,
                 Path::new(&finding.path)
                     .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
+                    .map_or_default(|name| name.to_string_lossy().into_owned()),
                 finding.line
             )
         })

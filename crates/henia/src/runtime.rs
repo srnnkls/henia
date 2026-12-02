@@ -1083,8 +1083,7 @@ impl<'a> Answers<'a> {
         let renderer = &self.renderer;
         let harnesses = renderer
             .consumer
-            .map(|config| config.harnesses().keys().cloned().collect::<Vec<_>>())
-            .unwrap_or_default();
+            .map_or_default(|config| config.harnesses().keys().cloned().collect::<Vec<_>>());
         std::iter::once(Caller::Neutral)
             .chain(harnesses.into_iter().map(Caller::Harness))
             .any(|caller| {

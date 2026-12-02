@@ -1558,8 +1558,7 @@ pub fn select(resolution: &Resolution, slots: &[SlotName]) -> Vec<Row> {
 fn skill_path(library: &Library, skill: &SkillId) -> String {
     library
         .skill(skill)
-        .map(|skill| skill.main().display().to_string())
-        .unwrap_or_default()
+        .map_or_default(|skill| skill.main().display().to_string())
 }
 
 fn site_path(library: &Library, site: &Site<'_>) -> String {

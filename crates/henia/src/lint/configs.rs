@@ -97,8 +97,7 @@ pub(super) fn findings(
             }
         };
         let profile = deciding_profile(name.as_str(), table.profile.as_deref())
-            .map(|profile| profile.to_string())
-            .unwrap_or_default();
+            .map_or_default(|profile| profile.to_string());
         let found = warnings
             .into_iter()
             .map(|warning| at(&key, Severity::Warning, "config-schema", warning, reach()))

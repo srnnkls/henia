@@ -932,7 +932,7 @@ fn commands_and_agents(
             .main()
             .parent()
             .filter(|_| nested)
-            .map(|dir| {
+            .map_or_default(|dir| {
                 sources
                     .iter()
                     .filter(|file| file.path() != found.main())
@@ -941,8 +941,7 @@ fn commands_and_agents(
                         Some((rel, file.clone()))
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         documents.push(LibraryDocument {
             package: package.clone(),
             main: source.clone(),

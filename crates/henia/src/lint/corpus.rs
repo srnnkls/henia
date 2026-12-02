@@ -618,8 +618,7 @@ impl Base<'_> {
             node.text = attrs
                 .iter()
                 .find(|(key, _)| *key == "slot")
-                .map(|(_, slot)| slot.clone())
-                .unwrap_or_default();
+                .map_or_default(|(_, slot)| slot.clone());
             node.attrs.extend(
                 attrs
                     .into_iter()
@@ -776,8 +775,7 @@ fn external(destination: &str) -> bool {
 fn dir_name(path: &Path) -> String {
     path.parent()
         .and_then(Path::file_name)
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
 /// The nodes below `file`, itself included.

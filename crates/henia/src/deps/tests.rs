@@ -87,8 +87,7 @@ fn source_names(manifest: &str) -> Vec<String> {
     table
         .get("sources")
         .and_then(toml::Value::as_table)
-        .map(|sources| sources.keys().cloned().collect())
-        .unwrap_or_default()
+        .map_or_default(|sources| sources.keys().cloned().collect())
 }
 
 fn deployed() -> PhoraOutput {
@@ -728,8 +727,7 @@ fn sync_keeps_transitive_pins_at_their_locked_commit() {
             let manifest = fake.text("/state/p/phora.toml").expect("a phora.toml");
             let locked = fake
                 .text("/state/p/phora.lock")
-                .map(|text| commits(&text))
-                .unwrap_or_default();
+                .map_or_default(|text| commits(&text));
             let mut lock = Vec::new();
             for name in source_names(&manifest) {
                 let head = if name == "leaf" {
@@ -1091,8 +1089,7 @@ fn sync_writes_local_overrides_to_phora_local_toml() {
             let manifest = fake.text("/state/p/phora.toml").expect("a phora.toml");
             let locked = fake
                 .text("/state/p/phora.lock")
-                .map(|text| commits(&text))
-                .unwrap_or_default();
+                .map_or_default(|text| commits(&text));
             let lock: Vec<(String, String)> = source_names(&manifest)
                 .into_iter()
                 .map(|name| {

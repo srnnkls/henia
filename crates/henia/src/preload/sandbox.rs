@@ -95,9 +95,8 @@ pub fn run(
     settings: &Settings,
     sandbox: Option<Sandbox>,
 ) -> Result<RunResult, Outcome> {
-    let path: Vec<PathBuf> = env::var_os("PATH")
-        .map(|path| env::split_paths(&path).collect())
-        .unwrap_or_default();
+    let path: Vec<PathBuf> =
+        env::var_os("PATH").map_or_default(|path| env::split_paths(&path).collect());
     let bash = on_path(&path, "bash").ok_or(Outcome::NoBash)?;
     if sandbox.is_none() && settings.user.unsandboxed == Unsandboxed::Skip {
         return Err(Outcome::Unsandboxable);

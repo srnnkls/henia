@@ -581,12 +581,12 @@ fn slot_options() {
     ]);
     assert_eq!(config.slots().len(), 2);
     assert_eq!(disabled(&config, "code.style"), ["loqui:loqui"]);
-    assert!(slot(&config, "code.style").provide().is_empty());
+    assert_eq!(slot(&config, "code.style").provide(), []);
     assert_eq!(
         slot(&config, "implement.approach").provide(),
         provisions(&["ponytail:ponytail", "tropos:loqui#tdd"])
     );
-    assert!(disabled(&config, "implement.approach").is_empty());
+    assert_eq!(disabled(&config, "implement.approach"), [] as [String; 0]);
 }
 
 #[test]

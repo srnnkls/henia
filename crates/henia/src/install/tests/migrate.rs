@@ -215,14 +215,13 @@ fn meros_units(units: &Units, file: &std::path::Path) -> BTreeSet<String> {
         Units::Meros(records) => records
             .iter()
             .find(|(path, _)| path.as_path() == file)
-            .map(|(_, record)| {
+            .map_or_default(|(_, record)| {
                 record
                     .entries
                     .keys()
                     .map(|key| key.as_str().to_owned())
                     .collect()
-            })
-            .unwrap_or_default(),
+            }),
         other => panic!("not migrated to meros records: {other:?}"),
     }
 }

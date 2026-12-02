@@ -221,17 +221,14 @@ fn encode(file: &ConfigFile, value: Value) -> Result<String, String> {
         }
         FileFormat::Yaml => {
             let header = schema
-                .map(|schema| format!("# yaml-language-server: $schema={schema}\n"))
-                .unwrap_or_default();
+                .map_or_default(|schema| format!("# yaml-language-server: $schema={schema}\n"));
             Ok(header + &yaml(&value)?)
         }
         FileFormat::Toml => {
             if !value.is_object() {
                 return Err("toml must evaluate to a table".to_owned());
             }
-            let header = schema
-                .map(|schema| format!("#:schema {schema}\n\n"))
-                .unwrap_or_default();
+            let header = schema.map_or_default(|schema| format!("#:schema {schema}\n\n"));
             Ok(header + &toml::to_string(&value).map_err(|error| error.to_string())?)
         }
     }

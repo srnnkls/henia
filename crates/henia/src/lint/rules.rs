@@ -486,7 +486,7 @@ fn compile_error(error: &CompileError, settings: &LintSettings) -> LintError {
             param,
             expected,
         } if raw(rule, param).is_some() => {
-            let value = raw(rule, param).map(shown).unwrap_or_default();
+            let value = raw(rule, param).map_or_default(shown);
             match expected {
                 ParamKind::Number => {
                     format!("lint.config.{rule}.{param}: {value:?} is not a number")

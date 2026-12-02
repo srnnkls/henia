@@ -49,8 +49,7 @@ impl Tables {
                 &Environment::default(),
                 &Extensions::embedded(),
             )
-            .map(|defaults| defaults.harnesses().tables().clone())
-            .unwrap_or_default()
+            .map_or_default(|defaults| defaults.harnesses().tables().clone())
         } else {
             let configured = config.harnesses().tables();
             names

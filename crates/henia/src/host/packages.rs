@@ -161,7 +161,7 @@ impl System {
     pub fn link_resources(&self, root: &Path, links: ResourceLinks) -> Result<(), HostError> {
         let (exclude, prefix) = exclude_file(root).unzip();
         let prefix = prefix.unwrap_or_default();
-        let previous = exclude.as_deref().map(linked_paths).unwrap_or_default();
+        let previous = exclude.as_deref().map_or_default(linked_paths);
         let mut wanted = Vec::new();
         if links == ResourceLinks::Linked {
             let skills = root.join("skills");

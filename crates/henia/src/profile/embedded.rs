@@ -332,13 +332,12 @@ fn codex_config(input: &ComputeInput) -> Result<Option<Value>, String> {
         let pairs = |key: &str| -> Vec<(String, Value)> {
             field(s, key)
                 .and_then(Value::as_object)
-                .map(|table| {
+                .map_or_default(|table| {
                     table
                         .iter()
                         .map(|(key, value)| (key.clone(), value.clone()))
                         .collect()
                 })
-                .unwrap_or_default()
         };
         let reference = |value: &Value| value.as_str().is_some_and(|text| text.starts_with('$'));
         let some = |items: Vec<(String, Value)>| {

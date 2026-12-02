@@ -169,8 +169,7 @@ fn model(
     };
     let semantic = context
         .config(&config_path, false, &[])
-        .map(|loaded| loaded.config.lint().semantic().clone())
-        .unwrap_or_default();
+        .map_or_default(|loaded| loaded.config.lint().semantic().clone());
     let cache = henia::similarity::hub_cache(&context.env);
     henia::similarity::model_dir(&context.host, model, &semantic, &cache)
         .map_err(|error| Failure::chain(&error))

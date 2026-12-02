@@ -394,8 +394,7 @@ impl Host for System {
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from),
             search_path: std::env::var_os("PATH")
-                .map(|path| std::env::split_paths(&path).collect())
-                .unwrap_or_default(),
+                .map_or_default(|path| std::env::split_paths(&path).collect()),
             tools: self.directories()?.cache.join("tools"),
             releases: phora::RELEASES.to_owned(),
             archive: phora::pinned_archive(std::env::consts::OS, std::env::consts::ARCH),

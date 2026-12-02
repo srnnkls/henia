@@ -418,13 +418,12 @@ fn unit_outcomes(report: &Report, path: &Path) -> BTreeMap<String, meros::Outcom
         .units()
         .iter()
         .find(|(file, _)| file.as_path() == path)
-        .map(|(_, units)| {
+        .map_or_default(|(_, units)| {
             units
                 .iter()
                 .map(|(key, outcome)| (key.as_str().to_owned(), outcome.clone()))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// The keys of the units of `path` that conflict.
