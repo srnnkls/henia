@@ -13,12 +13,12 @@ use super::{
     ArtifactId, BuildError, DocumentOutcome, HarnessBuild, InstallScope, OutputContent, OutputFile,
     OutputOrigin, RenderContext, Warning,
 };
-use crate::artifact::{self, Artifact, Source, SupportOrigin};
+use crate::artifact::{self, Artifact, Source, SupportFile, SupportOrigin};
 use crate::component::{
     self, DeclOrigin, Declaration, Diagnostic, DiagnosticId, DocId, Expansion, Targets, Unit,
 };
 use crate::config::{ArtifactKind, Config, Environment, Layer};
-use crate::library::{self, Library, LibrarySkill, Package, PackageSettings, SkillId, Tier};
+use crate::library::{self, Library, LibrarySkill, Package, SkillId, Tier};
 use crate::name::{ArtifactName, HarnessName, PackageName, RelPath, VarName};
 use crate::profile::{self, Extensions, HarnessConfig, ProfileError, ProfileLayers};
 use crate::reference::MARKDOWN;
@@ -32,218 +32,26 @@ pub(super) fn build(
     declarations: &[Declaration],
     context: &RenderContext,
 ) -> Result<Vec<HarnessBuild>, BuildError> {
-    configs(library, config, layers, context)?
+    configs(config, layers)?
         .iter()
         .map(|harness| {
-            let plan = plan(library, config, layers, declarations, harness, context)?;
+            let plan = plan(library, config, declarations, harness, context)?;
             Build::new(library, config, harness, context).run(plan)
         })
         .collect()
 }
 
-/// Each harness `context` renders, parsed from [`tables`].
+/// Each harness `config` names, parsed from its table.
 pub(crate) fn configs(
-    library: &Library,
     config: &Config,
     layers: &ProfileLayers,
-    context: &RenderContext,
 ) -> Result<Vec<HarnessConfig>, BuildError> {
-    tables(library, config, context)
+    config
+        .harnesses()
+        .tables()
         .iter()
-        .map(|(name, (table, owner))| harness_config(name, table, owner, layers))
+        .map(|(name, table)| harness_config(name, table, config, layers))
         .collect()
-}
-
-/// Each harness `context` renders, its table and the config the table
-/// parses against: `config`'s, or, for a harness a package that owns its
-/// harness configures, the first such package's own with the project's
-/// modes and strictness and the project's support files beside its own.
-/// With such packages, `config` adds only the harnesses it names.
-pub(crate) fn tables<'c>(
-    library: &'c Library,
-    config: &'c Config,
-    context: &RenderContext,
-) -> BTreeMap<HarnessName, (profile::wire::HarnessTable, &'c Config)> {
-    let mut owned: BTreeMap<HarnessName, (profile::wire::HarnessTable, &'c Config)> =
-        BTreeMap::new();
-    for package in library.packages() {
-        let PackageSettings::Configured(own) = package.settings() else {
-            continue;
-        };
-        if !owns_harness(context, package.tier()) {
-            continue;
-        }
-        for name in own.harnesses().keys() {
-            let Some(table) = own.build().harnesses().tables().get(name) else {
-                continue;
-            };
-            if let Entry::Vacant(free) = owned.entry(name.clone()) {
-                let table = owner_table(library, config, context, name, package, table);
-                free.insert((table, own.build()));
-            }
-        }
-    }
-    let project = config.harnesses().tables().iter();
-    if owned.is_empty() {
-        return project
-            .map(|(name, table)| (name.clone(), (table.clone(), config)))
-            .collect();
-    }
-    if config.harnesses().selection() == crate::config::Selection::Named {
-        for (name, table) in project {
-            owned
-                .entry(name.clone())
-                .or_insert_with(|| (table.clone(), config));
-        }
-    }
-    owned
-}
-
-/// The table `package` gives the harness `name`: its support file sources
-/// rooted in the package, then the project's own beside them; the
-/// project's mode lists applied and its strictness.
-fn owner_table(
-    library: &Library,
-    config: &Config,
-    context: &RenderContext,
-    name: &HarnessName,
-    package: &Package,
-    table: &profile::wire::HarnessTable,
-) -> profile::wire::HarnessTable {
-    let mut table = table.clone();
-    for file in table.files.iter_mut().flat_map(BTreeMap::values_mut) {
-        if let Some(source) = file.source.as_mut()
-            && std::path::Path::new(source.as_str()).is_relative()
-        {
-            *source = package
-                .root()
-                .join(source.as_str())
-                .to_string_lossy()
-                .into_owned();
-        }
-    }
-    let project = config.harnesses().tables().get(name);
-    if let Some(files) = project.and_then(|project| project.files.as_ref()) {
-        let own = table.files.get_or_insert_with(BTreeMap::new);
-        for (path, file) in files {
-            own.entry(path.clone()).or_insert_with(|| file.clone());
-        }
-    }
-    table.strict = Some(project.and_then(|project| project.strict).unwrap_or(false));
-    owner_modes(library, config, context, name, table)
-}
-
-/// `table` with the project's mode lists for the harness `name` applied,
-/// outside a global install.
-fn owner_modes(
-    library: &Library,
-    config: &Config,
-    context: &RenderContext,
-    name: &HarnessName,
-    mut table: profile::wire::HarnessTable,
-) -> profile::wire::HarnessTable {
-    if matches!(context, RenderContext::Install(InstallScope::Global)) {
-        return table;
-    }
-    let project = config.harnesses().tables().get(name);
-    let own = |kind: ArtifactKind| own_artifacts(library, kind);
-    let listed =
-        |kind: fn(&profile::wire::HarnessTable) -> &Option<profile::wire::ArtifactsToml>| {
-            project.and_then(|project| kind(project).as_ref())
-        };
-    table.skills = Some(project_modes(
-        table.skills.take(),
-        listed(|table| &table.skills),
-        &own(ArtifactKind::Skills),
-    ));
-    table.commands = Some(project_modes(
-        table.commands.take(),
-        listed(|table| &table.commands),
-        &own(ArtifactKind::Commands),
-    ));
-    table.agents = Some(project_modes(
-        table.agents.take(),
-        listed(|table| &table.agents),
-        &own(ArtifactKind::Agents),
-    ));
-    table
-}
-
-/// The names of the project package's artifacts of `kind`.
-fn own_artifacts(library: &Library, kind: ArtifactKind) -> Vec<String> {
-    let project = |package: &PackageName| {
-        library
-            .packages()
-            .iter()
-            .any(|known| known.name() == package && known.tier() == Tier::Project)
-    };
-    let documents = match kind {
-        ArtifactKind::Skills => {
-            return library
-                .ordered()
-                .filter(|(package, _, _)| package.tier() == Tier::Project)
-                .map(|(_, id, _)| id.name().to_string())
-                .collect();
-        }
-        ArtifactKind::Commands => library.commands(),
-        ArtifactKind::Agents => library.agents(),
-        ArtifactKind::Config => return Vec::new(),
-    };
-    documents
-        .iter()
-        .filter(|document| project(&document.package))
-        .filter_map(|document| artifact::document_name(document.main.path(), kind).ok())
-        .map(|name| name.to_string())
-        .collect()
-}
-
-/// `modes` with the project's `listed` modes applied, and the project's
-/// `own` artifacts it does not list given its default, static when it sets
-/// none.
-fn project_modes(
-    modes: Option<profile::wire::ArtifactsToml>,
-    listed: Option<&profile::wire::ArtifactsToml>,
-    own: &[String],
-) -> profile::wire::ArtifactsToml {
-    let mut modes = modes.unwrap_or_default();
-    let empty = profile::wire::ArtifactsToml::default();
-    let listed = listed.unwrap_or(&empty);
-    let fallback = listed
-        .default
-        .clone()
-        .unwrap_or_else(|| "static".to_owned());
-    let mut assigned: BTreeMap<String, String> = own
-        .iter()
-        .map(|name| (name.clone(), fallback.clone()))
-        .collect();
-    for (mode, names) in [
-        ("static", &listed.static_names),
-        ("dynamic", &listed.dynamic),
-        ("hybrid", &listed.hybrid),
-    ] {
-        for name in names.iter().flatten() {
-            assigned.insert(name.clone(), mode.to_owned());
-        }
-    }
-    let mut lists: BTreeMap<String, Vec<String>> = [
-        ("static", modes.static_names.take()),
-        ("dynamic", modes.dynamic.take()),
-        ("hybrid", modes.hybrid.take()),
-    ]
-    .into_iter()
-    .map(|(mode, names)| (mode.to_owned(), names.unwrap_or_default()))
-    .collect();
-    for (name, mode) in assigned {
-        for names in lists.values_mut() {
-            names.retain(|listed| *listed != name);
-        }
-        lists.entry(mode).or_default().push(name);
-    }
-    let mut take = |mode: &str| lists.remove(mode).filter(|names| !names.is_empty());
-    modes.static_names = take("static");
-    modes.dynamic = take("dynamic");
-    modes.hybrid = take("hybrid");
-    modes
 }
 
 /// The harness `name` of `config` as `table` configures it.
@@ -276,24 +84,11 @@ pub(crate) fn harness_config(
 }
 
 /// Each harness's variables as components read them: the presets', then
-/// each dependency's tables, then `config`'s.
-pub(crate) fn targets(
-    library: &Library,
-    config: &Config,
-) -> BTreeMap<HarnessName, BTreeMap<VarName, String>> {
+/// `config`'s.
+pub(crate) fn targets(config: &Config) -> BTreeMap<HarnessName, BTreeMap<VarName, String>> {
     let presets = defaults().harnesses().tables().clone();
-    let dependencies = library
-        .packages()
-        .iter()
-        .filter_map(|package| match package.settings() {
-            PackageSettings::Configured(own) => Some(own.build().harnesses().tables().clone()),
-            _ => None,
-        });
     let mut targets: BTreeMap<HarnessName, BTreeMap<VarName, String>> = BTreeMap::new();
-    for layer in std::iter::once(presets)
-        .chain(dependencies)
-        .chain(std::iter::once(config.harnesses().tables().clone()))
-    {
+    for layer in [presets, config.harnesses().tables().clone()] {
         for (name, table) in layer {
             let variables = targets.entry(name).or_default();
             for (key, value) in table.variables.into_iter().flatten() {
@@ -352,23 +147,20 @@ pub(crate) struct Pending<'a> {
 ///
 /// # Errors
 ///
-/// When a dependency's harness table does not parse, or a command or agent
-/// neither parses nor yields a name.
+/// When a command or agent neither parses nor yields a name.
 pub(crate) fn plan<'a>(
     library: &'a Library,
     config: &Config,
-    layers: &ProfileLayers,
     declarations: &[Declaration],
     harness: &HarnessConfig,
     context: &RenderContext,
 ) -> Result<Plan<'a>, BuildError> {
-    let packages = Packages::new(library, config, declarations, layers, context);
+    let packages = Packages::new(library, declarations, context);
     let mut planner = Planner {
         library,
         packages: &packages,
         harness,
         known: known(library),
-        harnesses: BTreeMap::new(),
         checked: BTreeMap::new(),
         plan: Plan {
             units: Vec::new(),
@@ -377,14 +169,14 @@ pub(crate) fn plan<'a>(
             served: BTreeSet::new(),
             targets: Targets {
                 target: harness.name().clone(),
-                harnesses: targets(library, config),
+                harnesses: targets(config),
             },
             projected: BTreeSet::new(),
             failures: Vec::new(),
             failed: BTreeMap::new(),
         },
     };
-    planner.skills()?;
+    planner.skills();
     planner.documents()?;
     planner.check();
     let mut plan = planner.plan;
@@ -422,16 +214,6 @@ fn renders(context: &RenderContext, tier: Tier) -> bool {
     (tier == Tier::Global) == global
 }
 
-/// Whether a package of `tier` renders `context` with its own config's
-/// harness table: a global package in a global install, a dependency
-/// otherwise.
-fn owns_harness(context: &RenderContext, tier: Tier) -> bool {
-    match context {
-        RenderContext::Install(InstallScope::Global) => tier == Tier::Global,
-        _ => tier == Tier::Dependency,
-    }
-}
-
 /// The names each package's skills know: their frontmatter keys and
 /// `henia.variables`.
 pub(crate) fn known(library: &Library) -> BTreeMap<PackageName, BTreeSet<VarName>> {
@@ -454,24 +236,15 @@ pub(crate) fn known(library: &Library) -> BTreeMap<PackageName, BTreeSet<VarName
     known
 }
 
-/// What each built package renders with: its components and, for a
-/// package that owns its harness, its own config.
+/// What each built package renders with: its components.
 struct Packages<'a> {
     library: &'a Library,
-    config: &'a Config,
     declarations: BTreeMap<PackageName, Vec<Declaration>>,
-    layers: &'a ProfileLayers,
     context: &'a RenderContext,
 }
 
 impl<'a> Packages<'a> {
-    fn new(
-        library: &'a Library,
-        config: &'a Config,
-        project: &[Declaration],
-        layers: &'a ProfileLayers,
-        context: &'a RenderContext,
-    ) -> Self {
+    fn new(library: &'a Library, project: &[Declaration], context: &'a RenderContext) -> Self {
         let declarations = library
             .packages()
             .iter()
@@ -479,9 +252,7 @@ impl<'a> Packages<'a> {
             .collect();
         Self {
             library,
-            config,
             declarations,
-            layers,
             context,
         }
     }
@@ -492,58 +263,25 @@ impl<'a> Packages<'a> {
             .iter()
             .find(|package| package.name() == name)
     }
-
-    /// The harness a package's documents render for: its own config's
-    /// table with the project's mode lists when it writes one for the
-    /// harness, else the project's.
-    fn harness(
-        &self,
-        name: &PackageName,
-        project: &HarnessConfig,
-    ) -> Result<HarnessConfig, BuildError> {
-        let harness = project.name();
-        let owner = self
-            .package(name)
-            .and_then(|package| match package.settings() {
-                PackageSettings::Configured(own)
-                    if owns_harness(self.context, package.tier())
-                        && own.harnesses().contains_key(harness) =>
-                {
-                    let table = own.build().harnesses().tables().get(harness)?;
-                    Some((own.build(), table))
-                }
-                _ => None,
-            });
-        let Some((own, table)) = owner else {
-            return Ok(project.clone());
-        };
-        let table = owner_modes(
-            self.library,
-            self.config,
-            self.context,
-            harness,
-            table.clone(),
-        );
-        harness_config(harness, &table, own, self.layers)
-    }
 }
 
 /// The components a package's documents expand with: the project's, or a
-/// dependency's own over the built-ins.
+/// package's own over the built-ins and the user's.
 pub(crate) fn components(package: &Package, project: &[Declaration]) -> Vec<Declaration> {
     if package.tier() == Tier::Project {
         return project.to_vec();
     }
-    let builtins = project
+    project
         .iter()
-        .filter(|declaration| matches!(declaration.origin(), DeclOrigin::Builtin(_)))
-        .cloned();
-    match package.settings() {
-        PackageSettings::Configured(config) => builtins
-            .chain(config.components().iter().cloned())
-            .collect(),
-        _ => builtins.collect(),
-    }
+        .filter(|declaration| {
+            matches!(
+                declaration.origin(),
+                DeclOrigin::Builtin(_) | DeclOrigin::User(_)
+            )
+        })
+        .chain(package.components())
+        .cloned()
+        .collect()
 }
 
 /// A plan in the making.
@@ -552,7 +290,6 @@ struct Planner<'a, 'p> {
     packages: &'p Packages<'p>,
     harness: &'p HarnessConfig,
     known: BTreeMap<PackageName, BTreeSet<VarName>>,
-    harnesses: BTreeMap<PackageName, HarnessConfig>,
     /// The documents of each package, for its source-stage checks.
     checked: BTreeMap<PackageName, Vec<Source>>,
     plan: Plan<'a>,
@@ -561,13 +298,13 @@ struct Planner<'a, 'p> {
 impl Planner<'_, '_> {
     /// A unit per skill document of the built packages, resources included,
     /// and the skills the harness renders.
-    fn skills(&mut self) -> Result<(), BuildError> {
+    fn skills(&mut self) {
         let library = self.library;
         for (package, _, skill) in library.ordered() {
             if !renders(self.packages.context, package.tier()) {
                 continue;
             }
-            let harness = self.package_harness(package.name())?;
+            let harness = self.harness.clone();
             let doc = DocId::Skill(skill.id().clone());
             let raw: serde_json::Map<String, Value> =
                 skill.frontmatter().clone().into_iter().collect();
@@ -647,7 +384,6 @@ impl Planner<'_, '_> {
                 Err(problems) => self.fail(id, &skill.main(), &problems),
             }
         }
-        Ok(())
     }
 
     /// A unit per command and agent of the built packages, and those the
@@ -697,7 +433,7 @@ impl Planner<'_, '_> {
                     ArtifactKind::Agents => DocId::Agent(id.clone()),
                     _ => DocId::Command(id.clone()),
                 };
-                let harness = self.package_harness(package.name())?;
+                let harness = self.harness.clone();
                 let raw = profile::json_frontmatter(frontmatter);
                 let scope = scope(
                     &self.known,
@@ -799,16 +535,6 @@ impl Planner<'_, '_> {
             .failures
             .push((id, DocumentOutcome::Failed { error, canonical }));
     }
-
-    /// The harness the documents of `package` render for, once per package.
-    fn package_harness(&mut self, package: &PackageName) -> Result<HarnessConfig, BuildError> {
-        if let Some(harness) = self.harnesses.get(package) {
-            return Ok(harness.clone());
-        }
-        let harness = self.packages.harness(package, self.harness)?;
-        self.harnesses.insert(package.clone(), harness.clone());
-        Ok(harness)
-    }
 }
 
 /// One harness's build.
@@ -881,22 +607,25 @@ impl<'a> Build<'a> {
         }
         self.catalog(&projected)?;
         for file in self.harness.support_files() {
-            let source = file.source();
-            let local = source.is_relative()
-                && library::clean(&source.to_string_lossy())
-                    .parse::<RelPath>()
-                    .is_ok();
-            let packaged = source.is_absolute()
-                && self.library.packages().iter().any(|package| {
-                    package.tier() != Tier::Project && source.starts_with(package.root())
-                });
-            if file.origin() == SupportOrigin::Project && !local && !packaged {
-                return Err(BuildError::Harness {
-                    harness: self.harness.name().clone(),
-                    message: format!("invalid supporting file source {:?}", source.display()),
-                });
-            }
-            if let Some((path, output)) = profile::support(file, self.context) {
+            let file = match file.origin() {
+                SupportOrigin::Package(package) => self.offered(file, package)?,
+                SupportOrigin::Project
+                    if !(file.source().is_relative()
+                        && library::clean(&file.source().to_string_lossy())
+                            .parse::<RelPath>()
+                            .is_ok()) =>
+                {
+                    return Err(BuildError::Harness {
+                        harness: self.harness.name().clone(),
+                        message: format!(
+                            "invalid supporting file source {:?}",
+                            file.source().display()
+                        ),
+                    });
+                }
+                _ => file.clone(),
+            };
+            if let Some((path, output)) = profile::support(&file, self.context) {
                 self.insert(path, output)?;
             }
         }
@@ -937,6 +666,35 @@ impl<'a> Build<'a> {
             transforms: self.transforms,
             served,
         })
+    }
+
+    /// `file` with its source in `package`, which must offer it.
+    fn offered(
+        &self,
+        file: &SupportFile,
+        package: &PackageName,
+    ) -> Result<SupportFile, BuildError> {
+        let source = file.source().to_string_lossy();
+        let refused = |message: String| BuildError::Harness {
+            harness: self.harness.name().clone(),
+            message: format!("files.{}: {message}", file.output()),
+        };
+        let owner = self
+            .library
+            .packages()
+            .iter()
+            .find(|known| {
+                known.name() == package
+                    && known.tier() != Tier::Project
+                    && renders(self.context, known.tier())
+            })
+            .ok_or_else(|| refused(format!("no package {package} sources {source:?}")))?;
+        let Some(confined) = owner.offer_of(&source) else {
+            return Err(refused(format!(
+                "package {package} does not offer {source:?} in its [package] files"
+            )));
+        };
+        Ok(file.offered(owner.root().join(file.source()), confined))
     }
 
     /// Renders each pending document from its expansion; a document that

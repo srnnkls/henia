@@ -67,9 +67,8 @@ pub(crate) fn project(
     };
     let location = Location::Project { root: root.clone() };
     let prepared = Prepared::load(context, &project_source(root), &path, true, &[])?;
-    let settings = context.project_only(&path)?;
-    let tables = settings.install();
-    uninstall_disabled(context, &prepared, tables, &location, &RenderContext::Build)?;
+    let tables = prepared.config.install();
+    uninstall_disabled(context, &prepared, tables, &location)?;
     let strict = explicit || !tables.is_empty();
     let produced = match produced(&prepared, selected, &RenderContext::Build) {
         Ok(produced) => produced,
@@ -97,15 +96,18 @@ pub(crate) fn project(
             .strip_prefix(root)
             .map_or_else(|_| target.dir.as_path().to_owned(), Path::to_owned);
         let render = RenderContext::Install(InstallScope::Project { dir });
-        let installed = harness(
-            context, &prepared, &target, &render, &location, &roots, force,
-        )
-        .and_then(|()| {
-            context
-                .host
-                .ensure_gitignore(&root.join(".henia"))
-                .map_err(|error| Failure::chain(&error))
-        });
+        let installed = inside(context, root, &target)
+            .and_then(|()| {
+                harness(
+                    context, &prepared, &target, &render, &location, &roots, force,
+                )
+            })
+            .and_then(|()| {
+                context
+                    .host
+                    .ensure_gitignore(&root.join(".henia"))
+                    .map_err(|error| Failure::chain(&error))
+            });
         if let Err(failure) = installed {
             let failure = Failure::new(format!("install {}: {failure}", target.harness));
             if strict || target.explicit {
@@ -115,6 +117,26 @@ pub(crate) fn project(
         }
     }
     Ok(Ended::Done)
+}
+
+/// Refuses `target` when its real path, through its nearest existing
+/// directory, leaves the project at `root`.
+fn inside(context: &Context, root: &Path, target: &HarnessTarget) -> Result<(), Failure> {
+    let dir = target.dir.as_path();
+    let real = |path: &Path| context.host.canonicalize(path).ok();
+    let leaves = dir
+        .ancestors()
+        .find_map(real)
+        .zip(real(root))
+        .is_some_and(|(dir, root)| !dir.starts_with(root));
+    if leaves {
+        return Err(Failure::new(format!(
+            "install.{}: path {} resolves outside the project",
+            target.harness,
+            dir.display()
+        )));
+    }
+    Ok(())
 }
 
 /// Installs the global packages into the harness homes the user henia.toml
@@ -145,10 +167,10 @@ pub(crate) fn global(
         &configured,
     )
     .map_err(|error| Failure::chain(&error))?;
-    uninstall_disabled(context, &prepared, tables, &location, &render)?;
+    uninstall_disabled(context, &prepared, tables, &location)?;
     if targets.is_empty() && explicit {
         println!(
-            "Nothing to install: no installed package configures a harness found on this machine"
+            "Nothing to install: no harness the user config names, else no preset, is found on this machine"
         );
     }
     let roots = Roots {
@@ -247,7 +269,6 @@ fn uninstall_disabled(
     prepared: &Prepared,
     tables: &BTreeMap<HarnessName, InstallTarget>,
     location: &Location,
-    render: &RenderContext,
 ) -> Result<(), Failure> {
     let disabled: Vec<&HarnessName> = tables
         .iter()
@@ -257,7 +278,7 @@ fn uninstall_disabled(
     if disabled.is_empty() {
         return Ok(());
     }
-    let configs = prepared.configs(render)?;
+    let configs = prepared.configs()?;
     for name in disabled {
         let config = match configs.iter().find(|config| config.name() == name) {
             Some(config) => config.clone(),

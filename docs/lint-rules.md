@@ -169,8 +169,8 @@ Follow :$deploy, then :$announce.
 ### Config checks
 
 Config checks point at the `henia.toml` key they concern, in the
-highest-precedence layer that sets it: `henia.local.toml`, the project's
-`henia.toml`, then the user's.
+highest-precedence layer that sets it: `henia.local.toml`, then the project's
+`henia.toml`.
 
 | Id | Reports |
 |---|---|
@@ -178,7 +178,7 @@ highest-precedence layer that sets it: `henia.local.toml`, the project's
 | `mcp-header` | `headers` on a server without `url`, or a header value other than a literal, `$NAME`, or `Bearer $NAME` on `Authorization` |
 | `config-invalid` | a profile config expression that fails, such as a codex env reference naming another variable |
 | `config-schema` | a warning: a rendered config file its harness schema rejects |
-| `config-unused` | a warning: a harness input, such as `statusline`, its profile never reads |
+| `config-unused` | a warning: a harness input, such as `statusline`, that the profile deciding the harness's config files never reads |
 
 `mcp-transport` and `mcp-header` hold for all harnesses; the others name the
 harness they concern. In the project above, its references rewritten:

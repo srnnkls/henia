@@ -1107,12 +1107,12 @@ pub fn resolve(library: &Library, config: &Config, project_config: &Path) -> Res
             continue;
         }
         match package.settings() {
-            PackageSettings::Unconfigured => {}
-            PackageSettings::Configured(settings) => {
+            PackageSettings::Unconfigured | PackageSettings::Configured(_) => {}
+            PackageSettings::Manifest(manifest) => {
                 provide(
                     library,
-                    settings.slots(),
-                    settings.path(),
+                    manifest.slots(),
+                    manifest.path(),
                     &mut offers,
                     &mut problems,
                 );

@@ -67,6 +67,9 @@ pub struct SupportFileToml {
     /// The source file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The package that offers `source`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
     /// Text replacements, old to new.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replace: Option<BTreeMap<String, String>>,

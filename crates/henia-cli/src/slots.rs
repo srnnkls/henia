@@ -67,13 +67,14 @@ pub(crate) fn run(args: &Args) -> Result<Ended, Failure> {
     let context = args.runtime.context()?;
     let library = context.library(&args.runtime.packages);
     let caller = context.caller(args.runtime.harness.as_ref());
-    let layers = context.package_layers(&library);
+    let layers = context.profile_layers(&args.runtime.packages);
     let declarations = context.declarations();
     let answers = Answers::new(Reading {
         library: &library,
         caller: &caller,
         layers: &layers,
         declarations: &declarations,
+        consumer: henia::runtime::consumer(&library),
     });
     let mut requested = args.slots.clone();
     let mut applied: Vec<SlotName> = Vec::new();

@@ -11,15 +11,16 @@ use henia::artifact::Source;
 use henia::build::{self, RenderContext};
 use henia::config::{ArtifactKind, Layer, LayerOrigin, wire::HeniaToml};
 use henia::host::{Host as _, System};
-use henia::library::{self, Package, PackageSettings, Tier};
+use henia::library::{self, Package, PackageManifest, PackageSettings, Tier};
 use henia::lint::{
     self, LintOutcome, ModelSource, Module, RuleSet, SemanticLint, SemanticModel, wire::FindingJson,
 };
 use henia::name::{PackageName, RuleId};
+use henia::profile::ProfileLayers;
 
 use crate::exit::{Ended, FailOn};
 use crate::failure::{Failure, io_message};
-use crate::load::{Context, Loaded};
+use crate::load::{Context, Loaded, package_name};
 use crate::runtime::json;
 
 #[derive(Debug, clap::Args)]
@@ -70,7 +71,8 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     };
     let disabled = disable_layer(&args.disable)?;
     let loaded = context.config(&path, config.is_some(), &disabled)?;
-    let others = context.packages(Some(&path), &[]);
+    check_manifest(&context, &path)?;
+    let others = context.packages(&[]);
     let modules = modules(&context)?;
     let rules =
         RuleSet::new(modules, loaded.config.lint()).map_err(|error| Failure::chain(&error))?;
@@ -106,7 +108,7 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     );
     let build_config = context.config(&path, config.is_some(), &extra)?.config;
     let declarations = context.declarations();
-    let profiles = context.build_profile_layers(&context.dependencies());
+    let profiles = context.profile_layers(&[]);
     let builds = build::build(
         &library.distinct(),
         &build_config,
@@ -184,15 +186,92 @@ fn disable_layer(rules: &[RuleId]) -> Result<Vec<Layer>, Failure> {
     ])
 }
 
-/// The lint modules: each dependency's `.henia/lint`, named after its
-/// package, then the user's and the project's.
+/// The problems of the project's own `[package]` manifest at `path`: an
+/// offered file or profile that does not exist, an offered profile that
+/// declares `[config]` or takes a preset's name, and a `requires` entry
+/// outside `[dependencies]`.
+fn check_manifest(context: &Context, path: &Path) -> Result<(), Failure> {
+    let Some(text) = context.text(path)? else {
+        return Ok(());
+    };
+    let table: HeniaToml =
+        toml::from_str(&text).map_err(|error| Failure::new(error.to_string()))?;
+    if table.package.is_none() {
+        return Ok(());
+    }
+    let layer = Layer::parse(LayerOrigin::Project(path.to_owned()), &text)
+        .map_err(|problems| Failure::joined(&problems))?;
+    let manifest = PackageManifest::parse(path.to_owned(), &layer)
+        .map_err(|problems| Failure::joined(&problems))?;
+    let root = library::project_root(path.parent().unwrap_or(&context.project));
+    let mut problems = Vec::new();
+    for file in manifest.files() {
+        let offered = root.join(file);
+        let exists = match file.strip_suffix('/') {
+            Some(_) => offered.is_dir(),
+            None => offered.is_file(),
+        };
+        if !exists {
+            problems.push(format!("[package] files: {file} does not exist"));
+        }
+    }
+    let presets = ProfileLayers::default();
+    for profile in manifest.profiles() {
+        let transform = root
+            .join(".henia/harnesses")
+            .join(profile.as_str())
+            .join("transform.toml");
+        if presets.load(profile).is_ok() {
+            problems.push(format!(
+                "[package] profiles: {profile} is a preset profile and cannot be offered"
+            ));
+        }
+        match context.text(&transform)? {
+            None => problems.push(format!(
+                "[package] profiles: {profile} has no {}",
+                transform.display()
+            )),
+            Some(text)
+                if toml::from_str::<toml::Table>(&text)
+                    .is_ok_and(|profile| profile.contains_key("config")) =>
+            {
+                problems.push(format!(
+                    "[package] profiles: {profile} declares [config]; the harness decides its config files"
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    let declared = table.dependencies.unwrap_or_default();
+    for name in manifest.requires() {
+        if !declared.contains_key(name.as_str()) {
+            problems.push(format!(
+                "[package] requires: {name} is not a [dependencies] entry"
+            ));
+        }
+    }
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(Failure::joined(
+        &problems
+            .iter()
+            .map(|problem| format!("{}: {problem}", path.display()))
+            .collect::<Vec<_>>(),
+    ))
+}
+
+/// The lint modules: each dependency's `.henia/lint` its manifest offers,
+/// named after its package, then the user's and the project's.
 fn modules(context: &Context) -> Result<Vec<Module>, Failure> {
     let mut dirs: Vec<(PathBuf, Option<String>)> = context
         .dependencies()
         .into_iter()
         .filter_map(|root| {
-            let name = root.file_name()?.to_string_lossy().into_owned();
-            Some((root.join(".henia").join("lint"), Some(name)))
+            let dir = root.file_name()?.to_string_lossy().into_owned();
+            let offered = package_name(&dir)
+                .is_none_or(|name| context.package_settings(&name, &root).offers_lint());
+            offered.then(|| (root.join(".henia").join("lint"), Some(dir)))
         })
         .collect();
     dirs.push((context.dirs.config.join("lint"), None));

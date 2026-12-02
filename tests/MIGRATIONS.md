@@ -118,3 +118,47 @@ Blocks whose observed exit stays:
 | components.md:56, :350 (344) | `grep -c` counting zero lines | 1 | not a henia exit |
 
 Other henia invocations that fail change their own exit under AD-12, but each runs inside a pipeline or before a later command, so no block observes it: the build and lint failures in components.md, the stopped renders at components.md:322, :362, :388 and :501, and runtime.md:701 (699).
+
+## HRS-037
+
+The package manifest (owner decision 2026-12-02): a package offers consumers only its `[package]` section, and user and project configs never layer. Blocks and tests that asserted the first-owner rule or user-over-project layering now assert the consumer's table alone; fixtures that still mean "the package offers X" declare it in `[package]`.
+
+| Site | Cause | Old expected | New expected |
+|---|---|---|---|
+| crates/henia/src/build/tests.rs:445 dependency_skills_render_under_the_consumer_settings | a dependency's `[harness.*]` never reaches the consumer | a project skill takes the owner's tools; the dependency skill stays dynamic under its owner | both render under the project's table only |
+| crates/henia/src/build/tests.rs:1516 configured_dependency | ProjectOverride goes | the dependency config layers the project's tables over its own | the dependency config is its own only |
+| crates/henia/src/build/tests.rs:1593 dependency_harness_tables_never_reach_the_project | package variables stay local | own renders "Flavor: dependency."; dep never built | a variable only the dependency declares stops both; dep builds with the project's variables |
+| crates/henia/src/build/tests.rs:2228 a_condition_reads_the_consumer_variables_only | package variables stay local | the project skill reads the owner's `effort` | both skills stop: no harness declares variable effort |
+| crates/henia/src/build/tests.rs:2270 skills_render_under_the_project_harness_a_dependency_also_writes | the first-owner rule goes | "Run `ProjRead` and `DepBash`. Model: DEP." | "Run `ProjRead` and `Bash`. Model: opus." for project and dependency skills |
+| crates/henia/src/lint/tests.rs:1091 lint_expands_dependencies_under_the_consumer_harnesses | a dependency's tables declare no target or variable for the consumer | no unknown-target or unknown-variable | unknown-target and unknown-variable at skills/p/SKILL.md |
+| crates/henia/src/lint/tests.rs:2106 a_dependency_harness_that_does_not_parse_reaches_neither_build_nor_lint | consumers never read a dependency's `[harness.*]` | build fails, lint reports config-invalid on skills.default | build succeeds, no config-invalid |
+| crates/henia/src/install/tests/cli.rs:428 global_install_ignores_a_package_harness_strictness | a global package's `[harness.*]` never reaches `install --global` | the package's strict table checks its own skills | the user's table checks every skill |
+| crates/henia/src/install/tests/cli.rs global_install_layers_user_config_over_the_configuring_package | user and package configs never layer | the user's hooks and scalars merge over the configuring package's | deleted; write.rs install_global_takes_harness_config_from_the_user_alone covers the user-only merge |
+| crates/henia/src/install/tests/cli.rs global_install_config | input: the config is the user's alone | tropos's `[shared]` and statusline under the user's layer | the same keys in the user layer; unchanged |
+| crates/henia/src/install/tests/cli.rs global_install_into_another_target_keeps_the_first | input: the config is the user's alone | tropos's statusline under the user's `config` | the same keys in the user layer; unchanged |
+| crates/henia/src/deps/tests.rs:658 closure_follows_stored_manifests | a consumer's own declaration of a name wins | "dependency leaf is declared differently" | the closure holds the consumer's leaf |
+| crates/henia/src/deps/tests.rs:719 sync_keeps_transitive_pins_at_their_locked_commit | `requires` closes the sync over the named dependencies | every stored `[dependencies]` entry syncs | only `[package] requires` names sync |
+| crates/henia/src/deps/tests.rs:799 update_past_a_stale_store_that_declares_a_dependency_differently | input: the stored manifest offers leaf through `[package] requires` | `[dependencies.leaf]` alone | unchanged |
+| crates/henia-cli/tests/write.rs:444 build_renders_dependency_skills_under_the_project_harness | a dependency's artifacts, modes, agent profile and files stay its own | CLAUDE.md, agents/helper.md, the hybrid entry and the catalog skill | the four skills, static, no harness file or agent |
+| crates/henia-cli/tests/write.rs:509 build_takes_project_modes_alone_over_dependency_skills | a dependency's `skills.default` stays its own | claude/skills/library absent | present |
+| crates/henia-cli/tests/write.rs:589 build_applies_project_modes_alone_to_every_package | the project's modes alone select every package's skills | the owner's modes under the project's listings | each case's static set under the project's table alone; entry never hybrid |
+| crates/henia-cli/tests/write.rs:665 build_ignores_a_dependency_harness_strictness | a dependency's `strict` stays its own | the owner's skill with unsupported frontmatter fails the build | the build passes |
+| crates/henia-cli/tests/write.rs:734 build_takes_harness_config_from_the_project_alone | neither a dependency's nor the user's `config` reaches a project build | model opus; PreToolUse fas, peer, limen; Stop limen, project | no model; no PreToolUse; Stop project; the project states `artifacts` |
+| crates/henia-cli/tests/write.rs:1391 install_uninstalls_a_disabled_project_harness | a dependency's `[harness.mine]` selects no project harness | the dependency's harness installs | `install.mine` errors until the project declares the harness |
+| crates/henia-cli/tests/write.rs:1588 build_loads_the_user_config_from_the_henia_config_dir | user harness tables reach only `install --global` | the project build reads the user variables | the project build reads none; the global install reads them |
+| crates/henia-cli/tests/read.rs:1277 lint_loads_profiles_a_dependency_offers | an unqualified profile never resolves to a package's `.henia/harnesses` | `profile = "terse"` builds and lints | `dep:terse`, offered, builds and lints; `terse` fails both |
+| runtime.md:9 (fixture) | input: the project states its own claude and pi tables, with `flavor = "pi"` | tropos's tables reach the project | unchanged |
+| runtime.md:146 | show renders under the project's table, never the owning package's | ``See `henia show style-guide` and `/code`.`` | ``See `/style-guide` and `/code`.`` |
+| runtime.md:174 | input: tropos offers `mini` through `[package] profiles`; the project names `tropos:mini` | `profile = "mini"` in tropos | unchanged |
+| runtime.md:185 | input: the nostyle table moves to the project config | unchanged | unchanged |
+| runtime.md:195 | show renders under the project's table, never the owning package's | ``See `henia show style-guide` and `henia show code`.`` | ``See `/style-guide` and `henia show code`.`` |
+| runtime.md:394, :486, :515 | follow-on: the project keeps its henia.toml | `ls` lists nothing; `rm "$P/henia.toml"` | `henia.toml` listed; the config is restored |
+| runtime.md:891 | a dependency's modes never reach the project | `henia o1a o1b o2b` and the o2b head | `henia o1a` and the o1a head |
+| components.md:425 | an included skill renders under the project's variables | `# Own`, `## Usage`, `Dep flavored.` | `# Own`, `## Usage` |
+| slots.md:331 | `[package.slots]` provide for consumers, a package's plain `[slots]` do not | acme's `[slots]` | acme's `[package.slots]`, beside a plain `[slots]` that does not count; unchanged |
+| slots.md:401 | input: tropos offers `files`; the user sources `{ package, source }` | tropos's `[harness.claude.files]` | unchanged |
+| install.md:20 | input: a global package's tables select no harness; the user config names them | `[harness.claude]`, `[harness.codex]` | `[package]` |
+| contract/config.md:3-25 | the schema gains `[package]`, `[package.slots]` and `files.*.package` | none | rows added |
+| contract/config.md:51, :173, :210 | the every-key, dependency and unknown-keys blocks cover the manifest | none | `package.*` keys load; `package.bogus` and `package.slots.a.b.bogus` are named |
+| crates/henia/src/install/tests/cli.rs:169 project_targets | a project `[install.X]` path outside the project is refused | `abs=/srv/abs` installs | `/srv/abs` errors |
+| crates/henia/src/install/tests/cli.rs:228 target_paths_are_cleaned_as_henia_go_joins_them | a project `[install.X]` path outside the project is refused | `../pi`, `~/.omp/` and `/srv/./abs` resolve to `/pi`, `/home/u/.omp` and `/srv/./abs` | each errors; global paths unchanged |

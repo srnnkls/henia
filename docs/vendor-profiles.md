@@ -112,9 +112,13 @@ Profiles merge from three places, later ones over earlier:
 3. `<project>/.henia/harnesses/<profile>/transform.toml`, where the project is
    the directory that holds the selected `henia.toml`.
 
-A harness that a skill package configures resolves its profiles in that
-package instead of the project, so a project build and `henia install` find a
-package's custom profiles in the package's own `.henia/harnesses/`.
+A package's `.henia/harnesses/` never joins these layers. A profile the
+package offers in its `[package] profiles` loads by itself as
+`<package>:<profile>`, as `profile = "tropos:pi-omp"`; see
+[the package manifest](build.md#package-manifest). An offered profile declares
+no `[config]`: a harness's config files and built-in commands and agents come
+from its preset's profile, with the user and project layers of that name,
+whatever profile its table names.
 
 Tables merge recursively. Arrays concatenate, and later scalars override, so a
 layer can add to `fields` but never remove from it. A completely different

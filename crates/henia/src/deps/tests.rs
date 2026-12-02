@@ -693,10 +693,13 @@ fn closure_follows_stored_manifests() {
         stored("/store/p/middle/henia.toml", vec![git("leaf", "dev")]),
     )]);
     let top = [git("middle", "main"), git("leaf", "main")];
-    let error = closure(manifest, &top, &[], &conflicting).expect_err("a conflict");
+    let declared = closure(manifest, &top, &[], &conflicting)
+        .unwrap_or_else(|error| panic!("the consumer's own leaf wins: {error}"));
+    assert_eq!(names(&declared), ["leaf", "middle"]);
     assert_eq!(
-        error.to_string(),
-        "dependency leaf is declared differently by /p/henia.toml and /store/p/middle/henia.toml"
+        declared[&package("leaf")],
+        git("leaf", "main"),
+        "the consumer's own declaration of leaf wins over middle's"
     );
 
     let overridden = [dependency(
@@ -742,7 +745,7 @@ fn sync_keeps_transitive_pins_at_their_locked_commit() {
                 if name == "middle" {
                     fake.put(
                         "/store/p/middle/henia.toml",
-                        "[dependencies.leaf]\ngit = \"file:///remote/leaf\"\nbranch = \"main\"\n",
+                        "[package]\nrequires = [\"leaf\"]\n\n[dependencies.leaf]\ngit = \"file:///remote/leaf\"\nbranch = \"main\"\n\n[dependencies.own]\ngit = \"file:///remote/own\"\nbranch = \"main\"\n",
                     );
                 }
                 fake.put(
@@ -764,6 +767,14 @@ fn sync_keeps_transitive_pins_at_their_locked_commit() {
 
     sync(&fake, &layout, Operation::Sync).expect("the first sync");
     assert_eq!(locked_leaf(&fake).as_deref(), Some("l1"), "the first sync");
+    assert!(
+        fake.runs
+            .borrow()
+            .iter()
+            .all(|run| !run.manifest.contains("[sources.own]")),
+        "a dependency middle does not require reached the sync:\n{}",
+        fake.runs.borrow()[fake.runs.borrow().len() - 1].manifest
+    );
 
     *leaf_head.borrow_mut() = "l2".to_owned();
     fake.runs.borrow_mut().clear();
@@ -801,7 +812,7 @@ fn update_past_a_stale_store_that_declares_a_dependency_differently() {
                     fake.put(
                         "/store/p/middle/henia.toml",
                         &format!(
-                            "[dependencies.leaf]\ngit = \"file:///remote/leaf\"\nbranch = \"{}\"\n",
+                            "[package]\nrequires = [\"leaf\"]\n\n[dependencies.leaf]\ngit = \"file:///remote/leaf\"\nbranch = \"{}\"\n",
                             branch.borrow()
                         ),
                     );
@@ -1142,4 +1153,109 @@ fn sync_reports_phora_failures() {
         message.contains("phora sync failed: a: repository not found"),
         "{message}"
     );
+}
+
+fn storing_middle(
+    files: &'static [(&'static str, &'static str)],
+) -> impl Fn(&Fake, &[String]) -> PhoraOutput {
+    move |fake, _| {
+        let manifest = fake.text("/state/p/phora.toml").expect("a phora.toml");
+        let mut lock = Vec::new();
+        for name in source_names(&manifest) {
+            if name == "middle" {
+                for (path, text) in files {
+                    fake.put(format!("/store/p/middle/{path}"), text);
+                }
+            }
+            fake.put(
+                format!("/store/p/{name}/skills/{name}/SKILL.md"),
+                &format!("---\nname: {name}\n---\n"),
+            );
+            lock.push((name, "c1".to_owned()));
+        }
+        fake.put("/state/p/phora.lock", &lock_text(&lock));
+        deployed()
+    }
+}
+
+const MIDDLE: &str = "[dependencies.middle]\ngit = \"file:///remote/middle\"\nbranch = \"main\"\n";
+
+#[test]
+fn sync_parses_only_the_dependencies_a_package_requires() {
+    const MIDDLE_FILES: &[(&str, &str)] = &[(
+        "henia.toml",
+        "[package]\nrequires = [\"leaf\"]\n\n[dependencies.leaf]\ngit = \"file:///remote/leaf\"\nbranch = \"main\"\n\n[dependencies.Bad]\ngit = \"file:///remote/bad\"\n",
+    )];
+    let fake = Fake::new(&[("/p/henia.toml", MIDDLE)], storing_middle(MIDDLE_FILES));
+
+    if let Err(error) = sync(&fake, &layout(STATE, STORE), Operation::Sync) {
+        panic!(
+            "an entry middle does not require failed the sync: {}",
+            chain(&error)
+        );
+    }
+    let written = fake.text("/state/p/phora.toml").expect("a phora.toml");
+    assert!(
+        written.contains("[sources.leaf]\ngit = \"file:///remote/leaf\"\nbranch = \"main\"\n"),
+        "the required leaf did not sync:\n{written}"
+    );
+}
+
+#[test]
+fn sync_reads_requires_from_the_manifest_package_loading_selects() {
+    const MIDDLE_FILES: &[(&str, &str)] = &[
+        ("henia.toml", "[package]\n"),
+        (
+            ".henia/henia.toml",
+            "[package]\nrequires = [\"leaf\"]\n\n[dependencies.leaf]\ngit = \"file:///remote/leaf\"\nbranch = \"main\"\n",
+        ),
+    ];
+    let fake = Fake::new(&[("/p/henia.toml", MIDDLE)], storing_middle(MIDDLE_FILES));
+
+    sync(&fake, &layout(STATE, STORE), Operation::Sync)
+        .unwrap_or_else(|error| panic!("{}", chain(&error)));
+    let runs = fake.runs.borrow();
+    assert!(
+        runs.iter()
+            .all(|run| !run.manifest.contains("[sources.leaf]")),
+        "a requires of the .henia/henia.toml beside the root henia.toml reached the sync:\n{}",
+        runs[runs.len() - 1].manifest
+    );
+}
+
+#[test]
+fn sync_of_taken_skills_keeps_the_package_offered_files() {
+    let fake = Fake::new(
+        &[
+            (
+                "/p/henia.toml",
+                "[dependencies.tropos]\ngit = \"file:///pkg\"\nbranch = \"main\"\nskills = [\"lib\"]\n",
+            ),
+            (
+                "/pkg/henia.toml",
+                "[package]\nfiles = [\"instructions/AGENTS.md\", \"docs/\"]\n",
+            ),
+            ("/pkg/skills/lib/SKILL.md", "---\nname: lib\n---\n"),
+            ("/pkg/instructions/AGENTS.md", "# Instructions\n"),
+            ("/pkg/docs/guide.md", "# Guide\n"),
+        ],
+        |fake, _| {
+            fake.copy_tree("/pkg", "/store/p/tropos");
+            deployed()
+        },
+    );
+
+    sync(&fake, &layout(STATE, STORE), Operation::Sync)
+        .unwrap_or_else(|error| panic!("{}", chain(&error)));
+    let written = fake.text("/state/p/phora.toml").expect("a phora.toml");
+    let include = written
+        .lines()
+        .find(|line| line.starts_with("include = "))
+        .unwrap_or_else(|| panic!("no include list:\n{written}"));
+    for offered in ["\"instructions/AGENTS.md\"", "\"docs/\""] {
+        assert!(
+            include.contains(offered),
+            "the include list of a skills-filtered package lacks its offered {offered}:\n{written}"
+        );
+    }
 }

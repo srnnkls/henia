@@ -16,12 +16,13 @@ use serde_json::Value;
 
 pub use self::corpus_tree::{CorpusTree, Document, Rendering, corpus, documents};
 pub(crate) use self::corpus_tree::{MAX_FILE, clean, spec};
-use crate::artifact::{self, ArtifactError, Source};
+use crate::artifact::{self, ArtifactError, Confinement, Source};
 use crate::component::Declaration;
-use crate::config::{ArtifactKind, Config, ConfigError, SlotSettings};
+use crate::config::{ArtifactKind, Config, ConfigError, Layer, SlotSettings};
 use crate::deps::{self, ProjectKey, StoreKey};
 use crate::name::{
-    Anchor, HarnessName, ModuleSegment, NonEmpty, PackageName, RelPath, Sha256, SkillName, SlotName,
+    Anchor, HarnessName, ModuleSegment, NonEmpty, PackageName, ProfileName, RelPath, Sha256,
+    SkillName, SlotName,
 };
 use crate::problem::Problem;
 use crate::profile;
@@ -89,6 +90,7 @@ pub struct Package {
     tier: Tier,
     root: PackageRoot,
     settings: PackageSettings,
+    components: Vec<Declaration>,
 }
 
 impl Package {
@@ -101,7 +103,15 @@ impl Package {
             tier,
             root: PackageRoot(root),
             settings,
+            components: Vec::new(),
         }
+    }
+
+    /// The package with its own `.henia/components`, which expand its
+    /// documents only.
+    #[must_use]
+    pub fn with_components(self, components: Vec<Declaration>) -> Self {
+        Self { components, ..self }
     }
 
     pub(crate) fn name(&self) -> &PackageName {
@@ -119,6 +129,31 @@ impl Package {
     pub(crate) fn settings(&self) -> &PackageSettings {
         &self.settings
     }
+
+    pub(crate) fn components(&self) -> &[Declaration] {
+        &self.components
+    }
+
+    /// The confinement of `file` to the `files` entry of the package's
+    /// manifest that offers it, relative to its root: `file` itself, or a
+    /// directory above it.
+    pub(crate) fn offer_of(&self, file: &str) -> Option<Confinement> {
+        let PackageSettings::Manifest(manifest) = &self.settings else {
+            return None;
+        };
+        file.parse::<RelPath>().ok()?;
+        manifest
+            .files
+            .iter()
+            .find(|offered| {
+                *offered == file
+                    || offered
+                        .strip_suffix('/')
+                        .and_then(|dir| file.strip_prefix(dir))
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .map(|offer| Confinement::new(self.root(), manifest.path(), offer))
+    }
 }
 
 /// A package's own henia.toml.
@@ -126,8 +161,10 @@ impl Package {
 pub enum PackageSettings {
     /// The package has no henia.toml.
     Unconfigured,
-    /// The package's config parsed.
+    /// The project package's config: the consumer's.
     Configured(Box<PackageConfig>),
+    /// What a package's `[package]` offers its consumers.
+    Manifest(Box<PackageManifest>),
     /// The package's config did not parse.
     Broken {
         /// The henia.toml.
@@ -137,33 +174,49 @@ pub enum PackageSettings {
     },
 }
 
-/// A dependency's config as the workflows that read it need it.
+impl PackageSettings {
+    /// Whether the package's `.henia/lint` modules join its consumers'
+    /// lint: a manifest's `lint`, else true.
+    #[must_use]
+    pub fn offers_lint(&self) -> bool {
+        match self {
+            Self::Manifest(manifest) => manifest.lint,
+            _ => true,
+        }
+    }
+
+    /// Whether consumers load the package's artifacts of `kind`: a
+    /// manifest's `artifacts`, else skills, commands and agents.
+    #[must_use]
+    pub fn offers_artifacts(&self, kind: ArtifactKind) -> bool {
+        match self {
+            Self::Manifest(manifest) => manifest.artifacts.contains(&kind),
+            _ => kind != ArtifactKind::Config,
+        }
+    }
+}
+
+/// The project's consumer config as the workflows that read it need it.
 #[derive(Debug, Clone)]
 pub struct PackageConfig {
     path: PathBuf,
     build: Config,
     harnesses: BTreeMap<HarnessName, profile::wire::HarnessTable>,
-    slots: BTreeMap<SlotName, SlotSettings>,
-    components: Vec<Declaration>,
 }
 
 impl PackageConfig {
-    /// The config at `path`: its `build`, `harnesses`, `slots` and
-    /// `components`.
+    /// The config at `path`: its merged `build` and its `harnesses` as
+    /// written.
     #[must_use]
     pub fn new(
         path: PathBuf,
         build: Config,
         harnesses: BTreeMap<HarnessName, profile::wire::HarnessTable>,
-        slots: BTreeMap<SlotName, SlotSettings>,
-        components: Vec<Declaration>,
     ) -> Self {
         Self {
             path,
             build,
             harnesses,
-            slots,
-            components,
         }
     }
 
@@ -171,23 +224,113 @@ impl PackageConfig {
         &self.path
     }
 
-    pub(crate) fn slots(&self) -> &BTreeMap<SlotName, SlotSettings> {
-        &self.slots
-    }
-
-    /// The `[harness.X]` tables of the package's own henia.toml, as written.
+    /// The `[harness.X]` tables of the project's henia.toml, as written.
     pub(crate) fn harnesses(&self) -> &BTreeMap<HarnessName, profile::wire::HarnessTable> {
         &self.harnesses
     }
 
-    /// The config the package's own skills build with.
+    /// The merged config.
     pub(crate) fn build(&self) -> &Config {
         &self.build
     }
+}
 
-    /// The package's components.
-    pub(crate) fn components(&self) -> &[Declaration] {
-        &self.components
+/// A package's `[package]` manifest: all it offers its consumers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PackageManifest {
+    path: PathBuf,
+    artifacts: BTreeSet<ArtifactKind>,
+    profiles: BTreeSet<ProfileName>,
+    files: Vec<String>,
+    lint: bool,
+    requires: BTreeSet<PackageName>,
+    slots: BTreeMap<SlotName, SlotSettings>,
+}
+
+impl PackageManifest {
+    /// The manifest of the henia.toml `layer`, read from `path`; a layer
+    /// without `[package]` offers the defaults.
+    ///
+    /// # Errors
+    ///
+    /// The manifest values that do not parse.
+    pub fn parse(path: PathBuf, layer: &Layer) -> Result<Self, Vec<Problem<ConfigError>>> {
+        let mut errors = Vec::new();
+        let package = layer.table().package.clone().unwrap_or_default();
+        let artifacts = match package.artifacts {
+            Some(kinds) => kinds
+                .iter()
+                .filter_map(|kind| kind.parse().map_err(|error| errors.push(error)).ok())
+                .collect(),
+            None => BTreeSet::from([
+                ArtifactKind::Skills,
+                ArtifactKind::Commands,
+                ArtifactKind::Agents,
+            ]),
+        };
+        let mut parsed = |key: &str, error| {
+            errors.push(ConfigError::Name {
+                key: format!("package.{key}"),
+                source: error,
+            });
+        };
+        let profiles = package
+            .profiles
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|name| name.parse().map_err(|error| parsed("profiles", error)).ok())
+            .collect();
+        let requires = package
+            .requires
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|name| name.parse().map_err(|error| parsed("requires", error)).ok())
+            .collect();
+        let slots = crate::config::package_slots(package.slots.unwrap_or_default())
+            .map_err(|slot_errors| errors.extend(slot_errors))
+            .unwrap_or_default();
+        if !errors.is_empty() {
+            return Err(errors
+                .into_iter()
+                .map(|error| layer.problem(error))
+                .collect());
+        }
+        Ok(Self {
+            path,
+            artifacts,
+            profiles,
+            files: package.files.unwrap_or_default(),
+            lint: package.lint.unwrap_or(true),
+            requires,
+            slots,
+        })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The profiles the package offers, by name.
+    #[must_use]
+    pub fn profiles(&self) -> &BTreeSet<ProfileName> {
+        &self.profiles
+    }
+
+    /// The files and directories the package offers, relative to its root.
+    #[must_use]
+    pub fn files(&self) -> &[String] {
+        &self.files
+    }
+
+    /// The dependencies consumers sync with the package.
+    #[must_use]
+    pub fn requires(&self) -> &BTreeSet<PackageName> {
+        &self.requires
+    }
+
+    /// The `[package.slots]` provides.
+    pub(crate) fn slots(&self) -> &BTreeMap<SlotName, SlotSettings> {
+        &self.slots
     }
 }
 
@@ -709,8 +852,9 @@ pub fn project_root(root: &Path) -> &Path {
 }
 
 /// Builds the library from scanned packages, setting aside skills whose
-/// frontmatter does not parse. Packages take precedence by tier, and a
-/// package whose name an earlier one holds is shadowed.
+/// frontmatter does not parse. Packages take precedence by tier, a package
+/// whose name an earlier one holds is shadowed, and a package without
+/// documents is left out unless it carries the consumer config.
 #[must_use]
 pub fn open(mut packages: Vec<(Package, Vec<Source>)>) -> Library {
     packages.sort_by_key(|(package, _)| package.tier);
@@ -733,7 +877,16 @@ pub fn open(mut packages: Vec<(Package, Vec<Source>)>) -> Library {
         let (skills, broken): (Vec<_>, Vec<_>) = scan(&package.name, &package.root.0, sources)
             .into_iter()
             .partition(|skill| skill.problems.is_empty());
-        if skills.is_empty() && broken.is_empty() && commands.is_empty() && agents.is_empty() {
+        let configured = matches!(
+            package.settings,
+            PackageSettings::Configured(_) | PackageSettings::Manifest(_)
+        );
+        if skills.is_empty()
+            && broken.is_empty()
+            && commands.is_empty()
+            && agents.is_empty()
+            && !configured
+        {
             continue;
         }
         library

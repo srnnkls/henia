@@ -13,6 +13,7 @@ pub(crate) mod text;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use crate::artifact::Confinement;
 use crate::component::{Declaration, Diagnostic};
 use crate::config::Config;
 use crate::library::{Library, SkillId};
@@ -265,6 +266,7 @@ pub struct OutputFile {
     content: OutputContent,
     mode: FileMode,
     origin: OutputOrigin,
+    confined: Option<Confinement>,
 }
 
 impl OutputFile {
@@ -274,7 +276,13 @@ impl OutputFile {
             content,
             mode: FileMode::default(),
             origin,
+            confined: None,
         }
+    }
+
+    /// The same file, the real path of its source within `confined`.
+    pub(crate) fn confined(self, confined: Option<Confinement>) -> Self {
+        Self { confined, ..self }
     }
 
     /// Rendered `bytes` from `origin`, written `0644`.
@@ -398,20 +406,16 @@ pub fn build(
     harness::build(library, config, layers, declarations, &context)
 }
 
-/// The config of each harness `context` renders: the harness tables of
-/// `config`, or, for a harness a package that owns its harness configures,
-/// that package's own with the project's modes and strictness.
+/// The config of each harness table of `config`.
 ///
 /// # Errors
 ///
 /// When a harness table does not parse.
 pub fn harnesses(
-    library: &Library,
     config: &Config,
     layers: &ProfileLayers,
-    context: &RenderContext,
 ) -> Result<Vec<HarnessConfig>, BuildError> {
-    harness::configs(library, config, layers, context)
+    harness::configs(config, layers)
 }
 
 /// What a publish wrote and which documents it left out.

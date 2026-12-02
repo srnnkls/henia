@@ -220,6 +220,52 @@ text_name!(
     "profile name",
     |text| grammar(text, lower_alnum, lower_word)
 );
+/// A profile a harness table names: `<profile>` in the embedded, user and
+/// project layers, or `<package>:<profile>`, offered by the package.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProfileRef {
+    package: Option<PackageName>,
+    name: ProfileName,
+}
+
+impl ProfileRef {
+    /// The offering package, when named.
+    #[must_use]
+    pub fn package(&self) -> Option<&PackageName> {
+        self.package.as_ref()
+    }
+
+    /// The profile.
+    #[must_use]
+    pub fn name(&self) -> &ProfileName {
+        &self.name
+    }
+}
+
+impl FromStr for ProfileRef {
+    type Err = NameError;
+
+    fn from_str(text: &str) -> Result<Self, NameError> {
+        let (package, name) = match text.split_once(':') {
+            Some((package, name)) => (Some(package.parse()?), name),
+            None => (None, text),
+        };
+        Ok(Self {
+            package,
+            name: name.parse()?,
+        })
+    }
+}
+
+impl fmt::Display for ProfileRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(package) = &self.package {
+            write!(f, "{package}:")?;
+        }
+        write!(f, "{}", self.name)
+    }
+}
+
 text_name!(
     /// A profile `[*.files.<id>]` or `[config.<id>]` key.
     FileName,

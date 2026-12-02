@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::config::{ArtifactKind, Disclosure};
 use crate::library::{LibrarySkill, PackageRoot, SkillId};
 use crate::name::{
-    ArtifactName, NameError, ProfileName, RelPath, RuleId, SlotName, ToolName, VarName,
+    ArtifactName, NameError, PackageName, ProfileName, RelPath, RuleId, SlotName, ToolName, VarName,
 };
 use crate::problem::Problem;
 use crate::profile::HarnessConfig;
@@ -213,6 +213,7 @@ pub struct SupportFile {
     source: PathBuf,
     replacements: Vec<(String, String)>,
     origin: SupportOrigin,
+    confined: Option<Confinement>,
 }
 
 impl SupportFile {
@@ -227,6 +228,7 @@ impl SupportFile {
             source,
             replacements,
             origin,
+            confined: None,
         }
     }
 
@@ -242,18 +244,63 @@ impl SupportFile {
         &self.replacements
     }
 
-    pub(crate) fn origin(&self) -> SupportOrigin {
-        self.origin
+    pub(crate) fn origin(&self) -> &SupportOrigin {
+        &self.origin
+    }
+
+    /// Where the real path of its source must stay.
+    pub(crate) fn confined(&self) -> Option<&Confinement> {
+        self.confined.as_ref()
+    }
+
+    /// The file with its source at `source`, offered by a package: its real
+    /// path stays within `confined`.
+    pub(crate) fn offered(&self, source: PathBuf, confined: Confinement) -> Self {
+        Self {
+            source,
+            confined: Some(confined),
+            ..self.clone()
+        }
     }
 }
 
-/// The layer that declares a support file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where an offered file's real path stays: below the package's working
+/// tree, the directory that really holds its manifest, and below the
+/// offered entry there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Confinement {
+    /// The package's manifest, below its root.
+    pub(crate) manifest: PathBuf,
+    /// The components of the manifest's path below the package root.
+    pub(crate) depth: usize,
+    /// The offered file or directory, relative to the package root.
+    pub(crate) offer: PathBuf,
+}
+
+impl Confinement {
+    /// The confinement to `offer` of the package at `root` with its
+    /// manifest at `manifest`.
+    pub(crate) fn new(root: &Path, manifest: &Path, offer: &str) -> Self {
+        Self {
+            manifest: manifest.to_owned(),
+            depth: manifest
+                .strip_prefix(root)
+                .map_or(1, |below| below.components().count()),
+            offer: PathBuf::from(offer),
+        }
+    }
+}
+
+/// Where a support file's source comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupportOrigin {
     /// The user henia.toml; renders only for a global install.
     User,
     /// The project henia.toml.
     Project,
+    /// A file the package offers in its `[package] files`, relative to its
+    /// root.
+    Package(PackageName),
 }
 
 /// A skill's frontmatter: the canonical fields, the `henia` table and the rest.

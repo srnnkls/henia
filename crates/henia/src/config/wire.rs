@@ -43,6 +43,36 @@ pub struct HeniaToml {
     /// Whether global installs add the henia skill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_henia_skill: Option<bool>,
+    /// `[package]`, what the package offers its consumers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<PackageToml>,
+    /// Keys henia does not know.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+/// `[package]`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PackageToml {
+    /// The artifact directories consumers load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifacts: Option<Vec<String>>,
+    /// The `.henia/harnesses` profiles consumers may name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profiles: Option<Vec<String>>,
+    /// The package-relative files consumers may source; a trailing `/`
+    /// offers a directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
+    /// Whether the `.henia/lint` modules join consumers' lint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lint: Option<bool>,
+    /// The `[dependencies]` entries consumers sync with the package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<Vec<String>>,
+    /// `[package.slots."<slot>"]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slots: Option<BTreeMap<String, Value>>,
     /// Keys henia does not know.
     #[serde(flatten)]
     pub unknown: BTreeMap<String, Value>,

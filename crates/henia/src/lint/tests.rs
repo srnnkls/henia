@@ -16,7 +16,7 @@ use crate::build::{self, RenderContext};
 use crate::component::{self, DeclOrigin, Declaration};
 use crate::config::{Config, Environment, Layer, LayerOrigin, LocalOf, merge};
 use crate::host::System;
-use crate::library::{self, Package, PackageConfig, PackageSettings, Tier};
+use crate::library::{self, Package, PackageManifest, PackageSettings, Tier};
 use crate::name::PackageName;
 use crate::profile::{Extensions, ProfileLayers};
 
@@ -1088,7 +1088,7 @@ const PRESETS: [&str; 11] = [
 ];
 
 #[test]
-fn lint_expands_dependencies_with_their_harnesses() {
+fn lint_expands_dependencies_under_the_consumer_harnesses() {
     let root = dependency_root("dep");
     let path = PathBuf::from(format!("{root}/henia.toml"));
     let mut tables = String::new();
@@ -1097,21 +1097,13 @@ fn lint_expands_dependencies_with_their_harnesses() {
     }
     let own = Layer::parse(LayerOrigin::Package(parsed("dep"), path.clone()), &tables)
         .unwrap_or_else(|problems| panic!("the dependency config parses: {problems:#?}"));
-    let build = merge(&[own], &env(), &Extensions::embedded())
-        .unwrap_or_else(|problems| panic!("the dependency config merges: {problems:#?}"));
-    let harnesses = build.harnesses().tables().clone();
-    let slots = build.slots().clone();
+    let manifest = PackageManifest::parse(path, &own)
+        .unwrap_or_else(|problems| panic!("the dependency config is a manifest: {problems:#?}"));
     let dependency = Package::new(
         parsed("dep"),
         Tier::Dependency,
         PathBuf::from(&root),
-        PackageSettings::Configured(Box::new(PackageConfig::new(
-            path,
-            build,
-            harnesses,
-            slots,
-            Vec::new(),
-        ))),
+        PackageSettings::Manifest(Box::new(manifest)),
     );
     let d = skill_file("d", "", ":::when{flavor=dep}\n## Part\n\nDep part.\n:::\n");
     let p = skill_file(
@@ -1125,13 +1117,15 @@ fn lint_expands_dependencies_with_their_harnesses() {
             sources(&root, &owned(&[("skills/d/SKILL.md", &d)])),
         ))
         .findings();
-    let found = with_rule(
-        &found,
-        &["unknown-target", "unknown-variable", "missing-include"],
-    );
+    let at_p = |rule: &str| {
+        found
+            .iter()
+            .any(|finding| finding.rule == rule && relative(&finding.path) == "skills/p/SKILL.md")
+    };
     assert!(
-        found.is_empty(),
-        "the dependency's harnesses declare the target and the variable: {found:#?}"
+        at_p("unknown-target") && at_p("unknown-variable"),
+        "the dependency's harness tables declare no target or variable for the consumer: {:#?}",
+        described(&found)
     );
 }
 
@@ -2101,7 +2095,7 @@ fn table_rules_through_negation() {
 }
 
 #[test]
-fn a_dependency_harness_that_does_not_parse_fails_build_and_lint_alike() {
+fn a_dependency_harness_that_does_not_parse_reaches_neither_build_nor_lint() {
     let root = dependency_root("dep");
     let path = PathBuf::from(format!("{root}/henia.toml"));
     let own = Layer::parse(
@@ -2109,21 +2103,13 @@ fn a_dependency_harness_that_does_not_parse_fails_build_and_lint_alike() {
         "[harness.claude.skills]\ndefault = \"bogus\"\n",
     )
     .unwrap_or_else(|problems| panic!("the dependency config parses: {problems:#?}"));
-    let build = merge(&[own], &env(), &Extensions::embedded())
-        .unwrap_or_else(|problems| panic!("the dependency config merges: {problems:#?}"));
-    let harnesses = build.harnesses().tables().clone();
-    let slots = build.slots().clone();
+    let manifest = PackageManifest::parse(path, &own)
+        .unwrap_or_else(|problems| panic!("the dependency config is a manifest: {problems:#?}"));
     let dependency = Package::new(
         parsed("dep"),
         Tier::Dependency,
         PathBuf::from(&root),
-        PackageSettings::Configured(Box::new(PackageConfig::new(
-            path,
-            build,
-            harnesses,
-            slots,
-            Vec::new(),
-        ))),
+        PackageSettings::Manifest(Box::new(manifest)),
     );
     let d = skill_file("d", "", "# D\n");
     let project = Project::new(&[("skills/p/SKILL.md", &skill_file("p", "", "# P\n"))])
@@ -2132,20 +2118,15 @@ fn a_dependency_harness_that_does_not_parse_fails_build_and_lint_alike() {
             dependency,
             sources(&root, &owned(&[("skills/d/SKILL.md", &d)])),
         ));
-    let error = match project.build() {
-        Ok(builds) => panic!("the build succeeds: {} harnesses", builds.len()),
-        Err(error) => error.to_string(),
-    };
-    assert!(error.contains("skills.default"), "{error}");
+    if let Err(error) = project.build() {
+        panic!("the dependency's own claude table failed the consumer's build: {error}");
+    }
     let found = project
         .lint(&[])
         .unwrap_or_else(|error| panic!("lint runs: {error}"));
-    let invalid = with_rule(&found, &["config-invalid"]);
     assert!(
-        invalid.iter().any(|finding| harness_of(finding) == "claude"
-            && finding.severity == "error"
-            && finding.message.contains("skills.default")),
-        "the dependency's claude table is a config error: {:#?}",
+        with_rule(&found, &["config-invalid"]).is_empty(),
+        "the dependency's own claude table reached the consumer's lint: {:#?}",
         described(&found)
     );
 }

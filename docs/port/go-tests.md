@@ -65,7 +65,7 @@ A row is `ported` to a named Rust test in the module of the crate layout (design
 | internal/build | TestCleanBuildCannotReplaceCanonicalSource | ported | `build` | `build::tests::clean_build_cannot_replace_canonical_source` |  | done |
 | internal/build | TestCleanBuildPrunesAndKeepsPreviousOutputOnFailure | ported | `build` | `build::tests::clean_build_prunes_and_keeps_previous_output_on_failure` |  | done |
 | internal/build | TestDependencyComponents | ported | `build` | `build::tests::dependency_components` | the removed-composition half is `component::tests::load_reports_removed_templates` | done |
-| internal/build | TestDependencyHarnessDefaults | ported | `build` | `build::tests::dependency_harness_defaults` | the Rust port tests through the CLI-level first-owner rule (`tables()`); the own-skill expectation is henia-go's CLI output, while Go's own test calls `build.Run` below that rule | done |
+| internal/build | TestDependencyHarnessDefaults | ported | `build` | `build::tests::dependency_harness_tables_never_reach_the_project` | HRS-037 inverts it: a dependency's harness tables never reach the consumer | done |
 | internal/build | TestLinkedSourceTreeBuildsLikeRealTree | ported | `build` | `build::tests::linked_source_tree_builds_like_real_tree` |  | done |
 | internal/build | TestNativeAgentsAndSupportingDocuments | ported | `build` | `build::tests::native_agents_and_supporting_documents` |  | done |
 | internal/build | TestOutputAliasCannotOverwriteSource | ported | `build` | `build::tests::output_alias_cannot_overwrite_source` |  | done |

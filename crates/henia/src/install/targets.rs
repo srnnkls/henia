@@ -50,14 +50,15 @@ const HOMES: [(&str, Option<&str>, &str); 4] = [
 
 /// The install targets of the harnesses `built` produces and those the
 /// `[install]` tables `install` list, by harness name: a disabled one installs nowhere, a
-/// `path` is used as given (`~/` expanded, relative to the project root in
+/// `path` is used as given (`~/` expanded; relative to the project root in
 /// a project), else the harness's project directory or home; a global
 /// install skips an unlisted harness whose home does not exist.
 ///
 /// # Errors
 ///
-/// When a listed harness has no known directory and no `path`, or a project
-/// build does not produce a listed harness.
+/// When a listed harness has no known directory and no `path`, a project
+/// build does not produce a listed harness, or a project `path` is
+/// absolute, starts with `~/` or leaves the project.
 pub fn targets(
     install: &BTreeMap<HarnessName, InstallTarget>,
     env: &Environment,
@@ -88,8 +89,23 @@ pub fn targets(
                     .iter()
                     .find(|(harness, _)| *harness == name.as_str())
                     .map(|(_, dir)| PathBuf::from(dir));
-                match path.or(known) {
-                    Some(path) if path.is_absolute() => path,
+                let written = match listed {
+                    Some(InstallTarget::Enabled { path: Some(path) }) => Some(path.as_path()),
+                    _ => None,
+                };
+                if let Some(written) = written {
+                    let joined = cleaned(&root.join(written));
+                    if written.is_absolute()
+                        || written.starts_with("~")
+                        || !joined.starts_with(cleaned(root))
+                    {
+                        return unresolved(format!(
+                            "install.{name}: path {:?} is outside the project",
+                            written.display()
+                        ));
+                    }
+                }
+                match written.map(Path::to_owned).or(known) {
                     Some(path) => cleaned(&root.join(path)),
                     None if explicit => {
                         return unresolved(format!(

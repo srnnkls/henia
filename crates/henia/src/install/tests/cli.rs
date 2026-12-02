@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use meros::Force;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{
     Fixture, Run, conflicted, conflicts, digest, file_outcome, go_manifest, harness_build,
@@ -16,7 +16,7 @@ use crate::install::{
     ConflictCause, FileOutcome, InstallOutcome, InstallRecord, TargetScope, Trigger, targets,
     uninstall,
 };
-use crate::library::{self, Library, Package, PackageConfig, PackageSettings, Tier};
+use crate::library::{self, Library, Package, PackageManifest, PackageSettings, Tier};
 use crate::name::{HarnessName, SkillName};
 use crate::profile::{ProfileLayers, Schemas};
 
@@ -169,9 +169,8 @@ fn install_targets() {
 fn project_targets() {
     let f = Fixture::project();
     let env = Environment::new(PathBuf::from("/home/u"), BTreeMap::new());
-    let config = f.config(
-        "[install.codex]\npath = \".henia/codex\"\n[install.omp]\nenabled = false\n[install.abs]\npath = \"/srv/abs\"\n",
-    );
+    let config =
+        f.config("[install.codex]\npath = \".henia/codex\"\n[install.omp]\nenabled = false\n");
     let found = targets(
         config.install(),
         &env,
@@ -182,7 +181,6 @@ fn project_targets() {
     assert_eq!(
         listed(&found),
         [
-            "abs=/srv/abs true",
             "claude=/p/.claude false",
             "codex=/p/.henia/codex true",
             "github=/p/.github false",
@@ -211,34 +209,51 @@ fn project_targets() {
         .is_err(),
         "a listed harness without a project directory needs a path"
     );
+    let abs = f.config("[install.abs]\npath = \"/srv/abs\"\n");
+    assert!(
+        targets(
+            abs.install(),
+            &env,
+            TargetScope::Project(Path::new("/p")),
+            &built(&["abs"])
+        )
+        .is_err(),
+        "an absolute project path is outside the project"
+    );
 }
 
 /// henia-go's `filepath.Join`: a relative or `~/` path is cleaned
-/// lexically, an absolute one kept as written.
+/// lexically; a project path outside the project is refused.
 #[test]
 fn target_paths_are_cleaned_as_henia_go_joins_them() {
     let f = Fixture::project();
     let env = Environment::new(PathBuf::from("/home/u"), BTreeMap::new());
-    let config = f.config(
-        "[install.claude]\npath = \".claude/\"\n[install.codex]\npath = \"./x\"\n[install.pi]\npath = \"../pi\"\n[install.omp]\npath = \"~/.omp/\"\n[install.abs]\npath = \"/srv/./abs\"\n",
-    );
+    let config =
+        f.config("[install.claude]\npath = \".claude/\"\n[install.codex]\npath = \"./x\"\n");
     let found = targets(
         config.install(),
         &env,
         TargetScope::Project(Path::new("/p")),
-        &built(&["claude", "codex", "pi", "omp", "abs"]),
+        &built(&["claude", "codex"]),
     )
     .unwrap_or_else(|error| panic!("targets resolve: {error}"));
     assert_eq!(
         listed(&found),
-        [
-            "abs=/srv/./abs true",
-            "claude=/p/.claude true",
-            "codex=/p/x true",
-            "omp=/home/u/.omp true",
-            "pi=/pi true",
-        ]
+        ["claude=/p/.claude true", "codex=/p/x true"]
     );
+    for (harness, path) in [("pi", "../pi"), ("omp", "~/.omp/"), ("abs", "/srv/./abs")] {
+        let outside = f.config(&format!("[install.{harness}]\npath = \"{path}\"\n"));
+        assert!(
+            targets(
+                outside.install(),
+                &env,
+                TargetScope::Project(Path::new("/p")),
+                &built(&[harness]),
+            )
+            .is_err(),
+            "the project path {path:?} is outside the project"
+        );
+    }
     let global = Fixture::global().config("[install.claude]\npath = \"~/./agents/../.claude/\"\n");
     let found = targets(
         global.install(),
@@ -425,22 +440,17 @@ fn apply_refuses_symlinked_directories() {
 }
 
 #[test]
-fn global_install_keeps_harness_strictness_to_its_owner() {
+fn global_install_ignores_a_package_harness_strictness() {
     let f = Fixture::global();
-    let owner = f.config_layers(vec![
-        f.package_layer("tropos", "[harness.claude]\nstrict = true\n"),
-    ]);
+    let owner = f.package_layer("tropos", "[harness.claude]\nstrict = true\n");
     let tropos = Package::new(
         parsed("tropos"),
         Tier::Global,
         f.at("tropos"),
-        PackageSettings::Configured(Box::new(PackageConfig::new(
-            f.at("tropos/henia.toml"),
-            owner.clone(),
-            owner.harnesses().tables().clone(),
-            BTreeMap::new(),
-            Vec::new(),
-        ))),
+        PackageSettings::Manifest(Box::new(
+            PackageManifest::parse(f.at("tropos/henia.toml"), &owner)
+                .unwrap_or_else(|problems| panic!("tropos's manifest: {problems:?}")),
+        )),
     );
     let mut imp = package("imp", Tier::Global, &f.at("imp"), &[]);
     imp.1.push(Source::new(
@@ -452,18 +462,33 @@ fn global_install_keeps_harness_strictness_to_its_owner() {
             tropos,
             vec![Source::new(
                 f.at("tropos/skills/pinned/SKILL.md"),
-                skill_md("pinned"),
+                "---\nname: pinned\ndescription: Pinned skill.\nversion: 1.0.0\n---\n\n# Pinned\n"
+                    .to_owned(),
             )],
         ),
         imp,
     ]);
 
     let lenient = f.config("install_henia_skill = false\n[harness.claude]\n");
-    installed(&f.install("claude", "home/.claude", &lenient, &library, Force::Off));
+    let result = f.run(&Run {
+        harness: "claude",
+        target: f.at("home/.claude"),
+        config: &lenient,
+        library: &library,
+        force: Force::Off,
+        trigger: Trigger::Explicit,
+        schemas: Schemas::pinned(),
+    });
     assert!(
-        f.exists("home/.claude/skills/ext/SKILL.md"),
-        "another package's unsupported frontmatter failed the owner's strict harness"
+        matches!(result, Ok(InstallOutcome::Installed(_))),
+        "tropos's own strict claude table reached the user's install: {result:?}"
     );
+    for skill in ["pinned", "ext"] {
+        assert!(
+            f.exists(&format!("home/.claude/skills/{skill}/SKILL.md")),
+            "{skill} did not install under the user's lenient table"
+        );
+    }
 
     let strict = f.config("install_henia_skill = false\n[harness.claude]\nstrict = true\n");
     let result = f.run(&Run {
@@ -485,81 +510,12 @@ fn global_install_keeps_harness_strictness_to_its_owner() {
         }
     }
 }
-
-const PACKAGE_HOOKS: &str = r#"[harness.claude.config]
-model = "sonnet"
-effortLevel = "high"
-[harness.claude.config.hooks]
-SessionStart = [{ hooks = [{ type = "command", command = "fas" }] }]
-PreToolUse = [
-  { hooks = [{ type = "command", command = "fas" }] },
-  { matcher = "Task", hooks = [{ type = "command", command = "peer" }] },
-]
-"#;
-
-const USER_HOOKS: &str = r#"[harness.claude.config]
-model = "opus"
-[harness.claude.config.hooks]
-SessionStart = [{ hooks = [{ type = "command", command = "limen" }] }]
-PreToolUse = [
-  { hooks = [{ type = "command", command = "fas" }] },
-  { matcher = "Ask", hooks = [{ type = "command", command = "limen" }] },
-]
-Stop = [{ hooks = [{ type = "command", command = "limen" }] }]
-"#;
-
-fn hook_commands(settings: &Value, event: &str) -> Vec<String> {
-    settings["hooks"][event]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|group| group["hooks"].as_array().into_iter().flatten())
-        .filter_map(|hook| hook["command"].as_str().map(str::to_owned))
-        .collect()
-}
-
-#[test]
-fn global_install_layers_user_config_over_the_configuring_package() {
-    let f = Fixture::global();
-    let config = f.config_layers(vec![
-        f.package_layer(
-            "tropos",
-            &format!("artifacts = [\"skills\", \"config\"]\n{PACKAGE_HOOKS}"),
-        ),
-        f.layer(&format!("install_henia_skill = false\n{USER_HOOKS}")),
-    ]);
-    installed(&f.install(
-        "claude",
-        "home/.claude",
-        &config,
-        &f.library(&["pinned"]),
-        Force::Off,
-    ));
-    let settings = f.json("home/.claude/settings.json");
-    assert_eq!(
-        (&settings["model"], &settings["effortLevel"]),
-        (&json!("opus"), &json!("high")),
-        "scalars: {settings}"
-    );
-    for (event, want) in [
-        ("SessionStart", vec!["fas", "limen"]),
-        ("PreToolUse", vec!["fas", "peer", "limen"]),
-        ("Stop", vec!["limen"]),
-    ] {
-        assert_eq!(hook_commands(&settings, event), want, "{event} hooks");
-    }
-}
-
 #[test]
 fn global_install_config() {
     let f = Fixture::global();
-    let config = f.config_layers(vec![
-        f.package_layer(
-            "tropos",
-            "artifacts = [\"skills\", \"config\"]\n[shared.mcp.github]\ncommand = \"gh-mcp\"\n[harness.claude.statusline]\ncommand = \"starship statusline\"\n",
-        ),
-        f.layer("install_henia_skill = false\n"),
-    ]);
+    let config = f.config(
+        "install_henia_skill = false\nartifacts = [\"skills\", \"config\"]\n[shared.mcp.github]\ncommand = \"gh-mcp\"\n[harness.claude.statusline]\ncommand = \"starship statusline\"\n",
+    );
     f.write(
         "home/.claude.json",
         r#"{"numStartups": 9007199254740993, "mcpServers": {"mine": {"command": "mine"}}}"#,
@@ -591,13 +547,9 @@ fn global_install_config() {
 #[test]
 fn global_install_into_another_target_keeps_the_first() {
     let f = Fixture::global();
-    let config = f.config_layers(vec![
-        f.package_layer(
-            "tropos",
-            "artifacts = [\"skills\", \"config\"]\n[harness.claude.statusline]\ncommand = \"starship statusline\"\n",
-        ),
-        f.layer("install_henia_skill = false\n[harness.claude.config]\nmodel = 'opus'\n"),
-    ]);
+    let config = f.config(
+        "install_henia_skill = false\nartifacts = [\"skills\", \"config\"]\n[harness.claude.statusline]\ncommand = \"starship statusline\"\n[harness.claude.config]\nmodel = 'opus'\n",
+    );
     let library = f.library(&["pinned"]);
     f.write("home/.claude/settings.json", r#"{"theme": "dark"}"#);
     installed(&f.install("claude", "home/.claude", &config, &library, Force::Off));

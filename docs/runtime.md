@@ -110,12 +110,12 @@ A dependency hides a global package of the same name, so a project that pins
 its own Loqui reads only that one.
 
 `henia build` compiles the project's skills, from `.henia/skills/`, together
-with its dependencies'. A harness a dependency configures builds as
-`henia install --global` writes it, with the project's skills added and the
-user henia.toml, then the project's harness table of the same name, merged over
-the dependency's key by key; see [Building](build.md#dependencies). `henia lint` lints the project's own
-files and resolves references against its dependencies, whose `.henia/lint/`
-modules join the rule set.
+with its dependencies', every package under the project's harness tables; see
+[Building](build.md#dependencies). `henia show` renders every package's skills
+through the project's table for the caller, never the package's own.
+`henia lint` lints the project's own files and resolves references against its
+dependencies, whose `.henia/lint/` modules join the rule set unless their
+`[package] lint` is false.
 
 Runtime commands take `--project DIR` to read another project's library, and
 `--package DIR` to add a package for one command.
@@ -219,7 +219,9 @@ skills and harness files, each harness into its project directory:
 A harness without a directory there, such as `chatgpt`, installs only where the
 project `henia.toml` names a path. `[install.<harness>]` there moves a
 directory, relative to the project root, or turns a harness off, which removes
-what Henia installed for it:
+what Henia installed for it. A path that is absolute, starts with `~/`, or
+leaves the project through `..` or a symlink fails the install, naming the
+harness and the path:
 
 ```toml
 [install.codex]
@@ -241,11 +243,12 @@ Installed 96 file(s) for claude into ~/.claude
 ```
 
 There each harness gets its static skills, hybrid heads, agents and harness
-files, rendered by the package that configures that harness, with the other
-global packages as its dependencies. That package's `strict` covers its own
-artifacts; the other packages' render strictly only when the user `henia.toml`
-sets `strict` for the harness. Henia installs every harness that an
-installed package configures and whose home exists on this machine:
+files, every global package rendered under the user `henia.toml`'s harness
+table; a package's own `[harness.*]` never reaches it. Harness files source
+`{ package, source }` from the global packages, and their directives render
+under the same table, variables and `[slots]`. Henia installs the
+harnesses the user `henia.toml` names, else the presets, whose home exists on
+this machine:
 
 | Harness | Home |
 |---|---|
@@ -593,10 +596,6 @@ dynamic = []
 A skill is listed in at most one mode. Without `default`, listing `static` or
 `hybrid` skills makes the rest dynamic, and listing none builds every skill
 static. References to dynamic skills render as `henia show` commands.
-
-Under a harness a dependency configures, the project's table sets only the
-modes it lists, and its `default` covers only the project's own skills, which
-stay static without one; see [Dependencies](build.md#dependencies).
 
 ### Hybrid skills
 

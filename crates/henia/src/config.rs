@@ -117,6 +117,56 @@ impl Layer {
             }
         }
     }
+
+    /// All a consumer reads of the package henia.toml `text` read from
+    /// `origin`: its `[package]` and the `[dependencies]` entries its
+    /// `requires` names.
+    ///
+    /// # Errors
+    ///
+    /// The TOML error of the file or of the sections read.
+    pub fn package(origin: LayerOrigin, text: &str) -> Result<Self, Vec<Problem<ConfigError>>> {
+        let mut table: toml::Table = match toml::from_str(text) {
+            Ok(table) => table,
+            Err(_) => return Self::parse(origin, text),
+        };
+        let mut read = toml::Table::new();
+        if let Some(package) = table.remove("package") {
+            let named: Vec<String> = package
+                .get("requires")
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect();
+            if let Some(toml::Value::Table(entries)) = table.remove("dependencies") {
+                let required: toml::Table = entries
+                    .into_iter()
+                    .filter(|(name, _)| named.contains(name))
+                    .collect();
+                read.insert("dependencies".to_owned(), toml::Value::Table(required));
+            }
+            read.insert("package".to_owned(), package);
+        }
+        match toml::Value::Table(read).try_into() {
+            Ok(table) => Ok(Self::new(origin, table)),
+            Err(error) => Err(vec![Problem::new(
+                origin.origin(),
+                ConfigError::Toml(error.message().to_owned()),
+            )]),
+        }
+    }
+}
+
+impl Layer {
+    pub(crate) fn table(&self) -> &wire::HeniaToml {
+        &self.table
+    }
+
+    /// `kind` at the layer's file.
+    pub(crate) fn problem(&self, kind: ConfigError) -> Problem<ConfigError> {
+        Problem::new(self.origin.origin(), kind)
+    }
 }
 
 /// The embedded defaults henia.toml.
@@ -153,8 +203,6 @@ pub enum LayerOrigin {
     Project(PathBuf),
     /// A package's own henia.toml.
     Package(PackageName, PathBuf),
-    /// The project's harness tables stacked over a dependency's config.
-    ProjectOverride(PathBuf),
     /// The `.local` overlay of another file.
     Local(LocalOf),
 }
@@ -166,8 +214,6 @@ pub enum LocalOf {
     User(PathBuf),
     /// The project henia.local.toml.
     Project(PathBuf),
-    /// A package's henia.local.toml.
-    Package(PackageName, PathBuf),
 }
 
 impl LayerOrigin {
@@ -177,10 +223,7 @@ impl LayerOrigin {
             Self::User(path)
             | Self::Project(path)
             | Self::Package(_, path)
-            | Self::ProjectOverride(path)
-            | Self::Local(
-                LocalOf::User(path) | LocalOf::Project(path) | LocalOf::Package(_, path),
-            ) => Some(path),
+            | Self::Local(LocalOf::User(path) | LocalOf::Project(path)) => Some(path),
         }
     }
 
@@ -538,7 +581,6 @@ pub fn merge(
     env: &Environment,
     extensions: &profile::Extensions,
 ) -> Result<Config, Vec<Problem<ConfigError>>> {
-    let presets = preset_profiles();
     let mut problems = Vec::new();
     let mut user_files: BTreeMap<HarnessName, BTreeSet<String>> = BTreeMap::new();
     let mut merged = Map::new();
@@ -611,7 +653,7 @@ pub fn merge(
             set_by.insert(key.clone(), origin.clone());
         }
         merge_layer(&mut merged, value, &|harness, table| {
-            extend_paths(extensions, &presets, harness, table)
+            extend_paths(extensions, harness, table)
         });
     }
     user_files.retain(|_, files| !files.is_empty());
@@ -776,6 +818,39 @@ fn track_user_files(
     }
 }
 
+/// The provides of a `[package.slots]` table, keyed by full slot name.
+pub(crate) fn package_slots(
+    slots: BTreeMap<String, Value>,
+) -> Result<BTreeMap<SlotName, SlotSettings>, Vec<ConfigError>> {
+    let mut table = Map::from_iter([(
+        "slots".to_owned(),
+        Value::Object(slots.into_iter().collect()),
+    )]);
+    flatten_slots(&mut table).map_err(|error| vec![error])?;
+    let mut parsed = BTreeMap::new();
+    let mut errors = Vec::new();
+    for (slot, options) in table
+        .remove("slots")
+        .into_iter()
+        .flat_map(|slots| match slots {
+            Value::Object(slots) => slots,
+            _ => Map::new(),
+        })
+    {
+        match parse_slot(&slot, &options) {
+            Ok((name, settings)) => {
+                parsed.insert(name, settings);
+            }
+            Err(slot_errors) => errors.extend(slot_errors),
+        }
+    }
+    if errors.is_empty() {
+        Ok(parsed)
+    } else {
+        Err(errors)
+    }
+}
+
 fn parse_slot(slot: &str, options: &Value) -> Result<(SlotName, SlotSettings), Vec<ConfigError>> {
     let mut errors = Vec::new();
     let name = slot
@@ -829,7 +904,7 @@ fn parse_slot(slot: &str, options: &Value) -> Result<(SlotName, SlotSettings), V
 }
 
 /// Every unknown key of a layer, as dotted paths.
-fn unknown_keys(table: &wire::HeniaToml) -> Vec<DottedPath> {
+pub(crate) fn unknown_keys(table: &wire::HeniaToml) -> Vec<DottedPath> {
     let mut keys = Vec::new();
     let mut add = |prefix: &str, unknown: &BTreeMap<String, Value>| {
         keys.extend(unknown.keys().map(|key| {
@@ -895,7 +970,19 @@ fn unknown_keys(table: &wire::HeniaToml) -> Vec<DottedPath> {
     }
     let mut slot_keys = Vec::new();
     for (slot, options) in table.slots.iter().flatten() {
-        collect_slot_keys(slot, options, &mut slot_keys);
+        collect_slot_keys(
+            "slots",
+            slot,
+            options,
+            &["provide", "disable"],
+            &mut slot_keys,
+        );
+    }
+    if let Some(package) = &table.package {
+        add("package", &package.unknown);
+        for (slot, options) in package.slots.iter().flatten() {
+            collect_slot_keys("package.slots", slot, options, &["provide"], &mut slot_keys);
+        }
     }
     keys.extend(slot_keys);
     keys.sort();
@@ -904,13 +991,19 @@ fn unknown_keys(table: &wire::HeniaToml) -> Vec<DottedPath> {
         .collect()
 }
 
-fn collect_slot_keys(name: &str, table: &Value, keys: &mut Vec<String>) {
+fn collect_slot_keys(
+    prefix: &str,
+    name: &str,
+    table: &Value,
+    known: &[&str],
+    keys: &mut Vec<String>,
+) {
     let Value::Object(table) = table else { return };
     for (key, value) in table {
         if value.is_object() {
-            collect_slot_keys(&format!("{name}.{key}"), value, keys);
-        } else if !matches!(key.as_str(), "provide" | "disable") {
-            keys.push(format!("slots.{name}.{key}"));
+            collect_slot_keys(prefix, &format!("{name}.{key}"), value, known, keys);
+        } else if !known.contains(&key.as_str()) {
+            keys.push(format!("{prefix}.{name}.{key}"));
         }
     }
 }
@@ -959,6 +1052,7 @@ fn resolve_paths(
                 .files
                 .iter_mut()
                 .flat_map(BTreeMap::values_mut)
+                .filter(|file| file.package.is_none())
                 .filter_map(|file| file.source.as_mut())
             {
                 *source = layer_file(source, root, env);
@@ -1206,7 +1300,7 @@ fn select(merged: &mut Map<String, Value>, named: &BTreeSet<String>) -> Selectio
 }
 
 /// The profile the embedded defaults give each harness.
-fn preset_profiles() -> BTreeMap<String, String> {
+pub(crate) fn preset_profiles() -> BTreeMap<String, String> {
     Layer::defaults()
         .table
         .harness
@@ -1216,21 +1310,16 @@ fn preset_profiles() -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The paths `extensions` gives the profile `table` names, or else the
-/// profile of the harness's preset.
+/// The paths `extensions` gives the profile of the harness's preset, which
+/// decides its config files, or else the profile `table` names.
 fn extend_paths<'a>(
     extensions: &'a profile::Extensions,
-    presets: &BTreeMap<String, String>,
     harness: &str,
     table: &Map<String, Value>,
 ) -> &'a [DottedPath] {
-    table
-        .get("profile")
-        .and_then(Value::as_str)
-        .filter(|name| !name.is_empty())
-        .or_else(|| presets.get(harness).map(String::as_str))
-        .and_then(|name| name.parse().ok())
-        .map_or(&[], |name| extensions.paths(&name))
+    profile::deciding_profile(harness, table.get("profile").and_then(Value::as_str))
+        .filter(|profile| profile.package().is_none())
+        .map_or(&[], |profile| extensions.paths(profile.name()))
 }
 
 fn merge_value(table: &mut Map<String, Value>, key: &str, value: Value, concat: bool) {

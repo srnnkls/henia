@@ -10,6 +10,7 @@ mod schema;
 pub mod wire;
 
 pub(crate) use compile::tool_list;
+pub(crate) use harness::deciding_profile;
 pub use project::project;
 pub(crate) use project::{json_frontmatter, source_file, support};
 

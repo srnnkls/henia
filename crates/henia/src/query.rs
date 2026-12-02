@@ -21,8 +21,9 @@ use crate::lint::ModelDir;
 use crate::name::{CommandLine, NonEmpty};
 use crate::preload::{self, Command, OwnCommand};
 use crate::profile::HarnessConfig;
+use crate::profile::ProfileLayers;
 use crate::reference;
-use crate::runtime::{Caller, PackageLayers, Reading};
+use crate::runtime::{Caller, Reading};
 use crate::slots;
 
 /// Why query input does not parse.
@@ -39,8 +40,8 @@ pub enum Corpus {
         view: View,
         /// The harness rendering for.
         harness: Caller,
-        /// Each package's profile layers.
-        layers: PackageLayers,
+        /// The project's profile layers.
+        layers: ProfileLayers,
     },
     /// Files given with `--path`.
     Paths(NonEmpty<PathBuf>),
@@ -240,6 +241,7 @@ pub fn query(
                 caller: harness,
                 layers,
                 declarations,
+                consumer: crate::runtime::consumer(library),
             };
             let bodies = crate::runtime::rendered_bodies(reading);
             rendered = Some(crate::runtime::skill_syntax(reading));
@@ -348,7 +350,7 @@ fn link_rendered(
         .iter()
         .map(|(id, syntax)| ((id.package().to_string(), id.name().to_string()), syntax))
         .collect();
-    let (config, path) = crate::runtime::project_config(library);
+    let (config, path) = crate::runtime::project_config(crate::runtime::consumer(library));
     let resolution = OnceCell::new();
     let skill_link = |reference: &str, dest: String| {
         let target = corpus

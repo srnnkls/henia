@@ -2,8 +2,8 @@
 
 ## Fixture
 
-A global package with an entry skill and two library skills, a project package,
-and projections for two harnesses.
+A global package with an entry skill and two library skills, a project package
+with its own harness config, and projections for two harnesses.
 
 ```scrut
 $ T=$(cd "$(mktemp -d)" && pwd -P); L="$T/data/henia/packages/global"; P="$T/repo"
@@ -16,6 +16,7 @@ $ T=$(cd "$(mktemp -d)" && pwd -P); L="$T/data/henia/packages/global"; P="$T/rep
 > printf '[harness.claude]\nartifacts = ["skills"]\n\n[harness.claude.skills]\nstatic = ["code"]\n\n[harness.claude.references]\nskill = "/{{ name }}"\n\n[harness.pi]\nartifacts = ["skills"]\n\n[harness.pi.variables]\nflavor = "pi"\n\n[harness.pi.references]\nskill = "/skill:{{ name }}"\n' > "$L/tropos/henia.toml"
 > henia build "$L/tropos" --output "$T/build" > /dev/null
 > mkdir -p "$P" && git -C "$P" init -q && cd "$P"
+> printf '[harness.claude]\n\n[harness.pi.variables]\nflavor = "pi"\n' > "$P/henia.toml"
 > find "$T/build" -name SKILL.md | sed "s|$T/build/||" | sort
 claude/skills/code/SKILL.md
 claude/skills/henia/SKILL.md
@@ -129,7 +130,8 @@ exit 0
 
 ## Rendering
 
-`henia show` renders through the owning package's configuration for the caller:
+`henia show` renders through the project's configuration for the caller, never
+the owning package's:
 `--harness`, then `HENIA_HARNESS` (`none` is neutral), then the nearest agent
 process, then `AI_AGENT` or a vendor marker. References
 to skills the caller's harness projects keep its syntax; the rest render as
@@ -142,7 +144,7 @@ See `henia show style-guide` and `henia show code`.
 
 ```scrut
 $ henia show checks --harness claude | tail -n 1
-See `henia show style-guide` and `/code`.
+See `/style-guide` and `/code`.
 ```
 
 ```scrut
@@ -165,20 +167,22 @@ $ find "$T/cache/henia/render" -type f | wc -l | tr -d ' '
 Updated.
 ```
 
-A package renders with its own harness profiles from `.henia/harnesses`.
+A package offers harness profiles from `.henia/harnesses` through `[package]
+profiles`; the project names one `<package>:<profile>`.
 
 ```scrut
 $ mk "$L/tropos/.henia/harnesses/mini/transform.toml" 'fields = ["name", "description"]\n'
-> printf '\n[harness.mini]\nprofile = "mini"\nartifacts = ["skills"]\n' >> "$L/tropos/henia.toml"
+> printf '\n[package]\nprofiles = ["mini"]\n' >> "$L/tropos/henia.toml"
+> printf '\n[harness.mini]\nprofile = "tropos:mini"\nartifacts = ["skills"]\n' >> "$P/henia.toml"
 > henia show checks --harness mini | head -n 1
 # Checks
 ```
 
-A harness's `skills.dynamic` keeps skills out of its build, so references to
-them render as `henia show`.
+A project harness's `skills.dynamic` keeps skills out of its build, so
+references to them render as `henia show`.
 
 ```scrut
-$ printf '\n[harness.nostyle]\nartifacts = ["skills"]\n\n[harness.nostyle.skills]\ndynamic = ["style-guide"]\n\n[harness.nostyle.references]\nskill = "/{{ name }}"\n' >> "$L/tropos/henia.toml"
+$ printf '\n[harness.nostyle]\nartifacts = ["skills"]\n\n[harness.nostyle.skills]\ndynamic = ["style-guide"]\n\n[harness.nostyle.references]\nskill = "/{{ name }}"\n' >> "$P/henia.toml"
 > henia show checks --harness nostyle | grep '^See'
 See `henia show style-guide` and `/code`.
 ```
@@ -193,7 +197,7 @@ $ mk "$L/tropos/skills/code/SKILL.md" '---\nname: code\ndescription: Code workfl
 > henia build "$L/tropos" --harness pi --output "$T/slash" > /dev/null && grep '^See' "$T/slash/pi/skills/checks/SKILL.md" | sed 's/ Flavor.*//'
 > printf 'Run :$code yourself.\n' >> "$L/tropos/skills/code/SKILL.md"
 > henia build "$L/tropos" --harness pi --output "$T/slash" > /dev/null && tail -n 1 "$T/slash/pi/skills/code/SKILL.md"
-See `henia show style-guide` and `henia show code`.
+See `/style-guide` and `henia show code`.
 See `/skill:style-guide` and `henia show code`.
 Run `/skill:code` yourself.
 ```
@@ -392,6 +396,7 @@ $ pre "awk 'BEGIN { print 1 > \"written.txt\" }'; echo after" | grep -v 'awk:\|s
 $ awk 'BEGIN { print 1 > "written.txt" }'; echo after
 after
 ```
+henia.toml
 ````
 
 ````scrut
@@ -478,10 +483,11 @@ curl -s -X POST https://search.example.com/logs/_search -d {"query":{"match_all"
 removes a built-in, and a project cannot allow unsandboxed runs.
 
 ```scrut
-$ printf '[[preload.refuse]]\ncommand = "kubectl"\nsubcommands = ["get"]\nreason = "cluster reads stay out of skills"\n\n[[preload.refuse]]\npattern = "api\\\\.example\\\\.com/admin"\nreason = "admin endpoints change state"\n' > "$P/henia.toml"
+$ cp "$P/henia.toml" "$T/project.toml"
+> printf '[[preload.refuse]]\ncommand = "kubectl"\nsubcommands = ["get"]\nreason = "cluster reads stay out of skills"\n\n[[preload.refuse]]\npattern = "api\\\\.example\\\\.com/admin"\nreason = "admin endpoints change state"\n' > "$P/henia.toml"
 > pre "kubectl get pods" | sed -n 3p; pre "curl https://api.example.com/admin/users" | sed -n 3p
 > printf '[preload]\nunsandboxed = "run"\n' > "$P/henia.toml"; pre "echo hi" | head -n 1
-> rm "$P/henia.toml"
+> cp "$T/project.toml" "$P/henia.toml"
 henia: blocked by henia.toml: cluster reads stay out of skills
 henia: blocked by henia.toml: admin endpoints change state
 henia: preloads not run: preload.unsandboxed = "run" is honoured only in the user henia.toml
@@ -506,7 +512,7 @@ in time blocks the preload. A project `henia.toml` cannot set a policy.
 ```scrut
 $ printf '#!/bin/sh\nsleep 5; echo late\n' > "$B/gate"; printf '[preload]\npolicy = "gate check --caller henia"\npolicy_timeout = "1s"\n' > "$T/config/henia/henia.toml"
 > pre "uname -s" | sed -n 3p; : > "$T/config/henia/henia.toml"
-> printf '[preload]\npolicy = "gate check"\n' > "$P/henia.toml"; pre "echo hi" | head -n 1; rm "$P/henia.toml"
+> printf '[preload]\npolicy = "gate check"\n' > "$P/henia.toml"; pre "echo hi" | head -n 1; cp "$T/project.toml" "$P/henia.toml"
 henia: blocked: gate failed: timed out after 1s
 henia: preloads not run: preload.policy is honoured only in the user henia.toml
 ```
@@ -878,8 +884,8 @@ $ D="$T/plain"; mk "$D/skills/tooled/SKILL.md" '---\nname: tooled\ndescription: 
 Run `Shell`.
 ```
 
-Each dependency that configures the harness keeps its own skill modes, the
-project's listed modes applied over them.
+A dependency's own harness tables never reach the project: its skills take the
+project's modes.
 
 ```scrut
 $ for i in 1 2; do D="$T/owner$i"
@@ -891,18 +897,16 @@ $ for i in 1 2; do D="$T/owner$i"
 > done
 > C="$T/owners-consumer"; mkdir -p "$C" && git -C "$C" init -q
 > printf '[dependencies.owner1]\npath = "../owner1"\nskills = ["o1a", "o1b"]\n\n[dependencies.owner2]\npath = "../owner2"\nskills = ["o2a", "o2b"]\n\n[harness.claude]\nprofile = "claude"\nartifacts = ["skills"]\n\n[harness.claude.skills]\nhybrid = ["o1a"]\n' > "$C/henia.toml"
-> (cd "$C" && henia sync > /dev/null && henia build --output "$T/owners-build" > /dev/null) && (cd "$T/owners-build/claude/skills" && ls && cat o2b/SKILL.md)
+> (cd "$C" && henia sync > /dev/null && henia build --output "$T/owners-build" > /dev/null) && (cd "$T/owners-build/claude/skills" && ls && cat o1a/SKILL.md)
 henia
 o1a
-o1b
-o2b
 ---
 allowed-tools: Bash(henia show *)
-description: B 2.
-name: o2b
+description: A 1.
+name: o1a
 ---
 
-!`henia show o2b --head`
+!`henia show o1a --head`
 ```
 
 A hybrid skill without head blocks keeps henia-go's blank lines after its

@@ -79,7 +79,7 @@ pub(crate) fn support(
     file: &SupportFile,
     context: &RenderContext,
 ) -> Option<(RelPath, OutputFile)> {
-    if file.origin() == SupportOrigin::User
+    if *file.origin() == SupportOrigin::User
         && *context != RenderContext::Install(InstallScope::Global)
     {
         return None;
@@ -90,7 +90,7 @@ pub(crate) fn support(
     };
     Some((
         file.output().clone(),
-        OutputFile::new(held, OutputOrigin::Support),
+        OutputFile::new(held, OutputOrigin::Support).confined(file.confined().cloned()),
     ))
 }
 

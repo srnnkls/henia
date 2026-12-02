@@ -13,7 +13,7 @@ use super::{Evidence, Finding, LayerSource, PerHarness, Reach, RuleSet, Severity
 use crate::build::{BuildError, RenderContext, harness_config};
 use crate::config::{ArtifactKind, Config};
 use crate::name::HarnessName;
-use crate::profile::ProfileLayers;
+use crate::profile::{ProfileLayers, deciding_profile};
 
 /// A header value every harness carries: a whole `$NAME`, or `Bearer $NAME`.
 static HEADER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
@@ -22,13 +22,14 @@ static HEADER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The commands and agents built into the harnesses lint renders for, as
-/// `command:<name>` and `agent:<name>`.
+/// `command:<name>` and `agent:<name>`: those of each harness's
+/// [`deciding_profile`].
 pub(super) fn builtins(tables: &Tables, layers: &ProfileLayers) -> Vec<String> {
     let mut builtins: Vec<String> = tables
         .project
-        .values()
-        .filter_map(|table| table.profile.as_deref()?.parse().ok())
-        .filter_map(|profile| layers.load(&profile).ok())
+        .iter()
+        .filter_map(|(name, table)| deciding_profile(name.as_str(), table.profile.as_deref()))
+        .filter_map(|profile| layers.load_ref(&profile).ok())
         .flat_map(|profile| profile.builtins())
         .collect();
     builtins.sort();
@@ -95,7 +96,9 @@ pub(super) fn findings(
                 continue;
             }
         };
-        let profile = table.profile.clone().unwrap_or_default();
+        let profile = deciding_profile(name.as_str(), table.profile.as_deref())
+            .map(|profile| profile.to_string())
+            .unwrap_or_default();
         let found = warnings
             .into_iter()
             .map(|warning| at(&key, Severity::Warning, "config-schema", warning, reach()))

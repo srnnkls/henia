@@ -71,7 +71,7 @@ fn canonical() -> Corpus {
     Corpus::Library {
         view: View::Canonical,
         harness: Caller::Neutral,
-        layers: PackageLayers::default(),
+        layers: ProfileLayers::default(),
     }
 }
 

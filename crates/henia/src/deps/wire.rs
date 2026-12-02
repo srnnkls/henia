@@ -120,4 +120,18 @@ pub struct Manifest {
     /// `[dependencies.<name>]`.
     #[serde(default)]
     pub dependencies: BTreeMap<String, Dependency>,
+    /// `[package]`, its other keys ignored.
+    #[serde(default)]
+    pub package: Requires,
+}
+
+/// The `requires` and `files` of a `[package]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Requires {
+    /// The `[dependencies]` entries consumers sync with the package.
+    #[serde(default)]
+    pub requires: Vec<String>,
+    /// The package-relative files and directories consumers may source.
+    #[serde(default)]
+    pub files: Vec<String>,
 }

@@ -1,6 +1,7 @@
 # Command matrix: the henia.toml schema
 
-Every table and key henia-go v0.1.0-alpha.37 (AD-17) reads from `henia.toml`.
+Every table and key henia-go v0.1.0-alpha.37 (AD-17) reads from `henia.toml`,
+with the package manifest and package-sourced harness files (HRS-037).
 A file that sets each of them loads; a key outside them is a config error that
 names its dotted path. `[shared]`, `[lint.config]` and a harness's `config`,
 `default_config`, `statusline`, `variables`, `tools` and `references` are open
@@ -15,7 +16,7 @@ tables. Template strings are minijinja (AD-4); this schema sets none.
 | `[shared]` | any |
 | `[build]` | `clean`, `output` |
 | `[harness.<name>]` | `files`, `profile`, `strict`, `directives`, `layout`, `artifacts`, `frontmatter`, `variables`, `tools`, `references`, `skills`, `agents`, `commands`, `config`, `default_config`, `statusline` |
-| `[harness.<name>.files."<path>"]` | `source`, `replace` |
+| `[harness.<name>.files."<path>"]` | `source`, `package`, `replace` |
 | `[harness.<name>.frontmatter]`, `[harness.<name>.<kind>.frontmatter]` | `rename`, `values` |
 | `[harness.<name>.<kind>]` for `skills`, `agents`, `commands` | `profile`, `layout`, `frontmatter`, `default`, `static`, `dynamic`, `hybrid`, `catalog` |
 | `[preload]` | `timeout`, `policy`, `policy_timeout`, `output`, `unsandboxed`, `refuse` |
@@ -24,6 +25,8 @@ tables. Template strings are minijinja (AD-4); this schema sets none.
 | `[dependencies.<name>]` | `repo`, `host`, `git`, `path`, `branch`, `tag`, `rev`, `root`, `skills`, `link`, `transitive` |
 | `[slots."<slot>"]`, or nested `[slots.<a>.<b>]` | `disable`, `provide` |
 | `[install.<harness>]` | `path`, `enabled` |
+| `[package]` | `artifacts`, `profiles`, `files`, `lint`, `requires` |
+| `[package.slots."<slot>"]` | `provide` |
 
 ## Fixture
 
@@ -42,10 +45,11 @@ staged
 ## Every key
 
 A `henia.toml` setting every key outside `[dependencies]` loads for `lint` and
-`slots --check`.
+`slots --check`; the files and profile its `[package]` offers exist.
 
 ```scrut
-$ cat > henia.toml <<'TOML'
+$ mkdir -p .henia/harnesses/mini docs && printf 'fields = ["name", "description"]\n' > .henia/harnesses/mini/transform.toml && printf '# Notes\n' > notes.md
+> cat > henia.toml <<'TOML'
 > artifacts = ["skills", "agents", "commands"]
 > install_henia_skill = false
 > 
@@ -146,14 +150,24 @@ $ cat > henia.toml <<'TOML'
 > [install.claude]
 > path = ".claude"
 > enabled = true
+> 
+> [package]
+> artifacts = ["skills", "agents", "commands"]
+> profiles = ["mini"]
+> files = ["notes.md", "docs/"]
+> lint = true
+> requires = []
+> 
+> [package.slots."code.style"]
+> provide = ["project:tidy"]
 > TOML
 > henia lint; echo "lint exit $?"; henia slots --check; echo "slots exit $?"
 lint exit 0
 slots exit 0
 ```
 
-Dependency tables load as well; `lint` would fetch them, so `slots --check`
-reads them.
+Dependency tables, and a harness file sourced from a dependency, load as well;
+`lint` would fetch them, so `slots --check` reads them.
 
 ```scrut
 $ cat >> henia.toml <<'TOML'
@@ -177,6 +191,10 @@ $ cat >> henia.toml <<'TOML'
 > path = "../local"
 > link = true
 > 
+> [harness.claude.files."AGENTS.md"]
+> package = "local"
+> source = "AGENTS.md"
+> 
 > TOML
 > henia slots --check; echo "slots exit $?"
 slots exit 0
@@ -189,7 +207,7 @@ A key outside the schema names its dotted path, in any table.
 Changed from henia-go (AD-12): the config error exits 2.
 
 ```scrut
-$ for table in '' '[lint]' '[lint.semantic]' '[[lint.rules]]\nid = "r"\nquery = "(heading) @h"\nmessage = "m"' '[build]' '[harness.claude]' '[harness.claude.files."a.md"]\nsource = "a.md"' '[harness.claude.frontmatter]' '[harness.claude.skills]' '[harness.claude.skills.frontmatter]' '[preload]' '[[preload.refuse]]\ncommand = "x"' '[resources]' '[dependencies.x]\npath = "p"' '[slots."a.b"]' '[install.claude]'; do printf -- "$table\nbogus = 1\n" > henia.toml; henia lint > /dev/null 2> "$T/err"; echo "exit $? $(grep -o 'unknown henia.toml keys: .*' "$T/err")"; done
+$ for table in '' '[lint]' '[lint.semantic]' '[[lint.rules]]\nid = "r"\nquery = "(heading) @h"\nmessage = "m"' '[build]' '[harness.claude]' '[harness.claude.files."a.md"]\nsource = "a.md"' '[harness.claude.frontmatter]' '[harness.claude.skills]' '[harness.claude.skills.frontmatter]' '[preload]' '[[preload.refuse]]\ncommand = "x"' '[resources]' '[dependencies.x]\npath = "p"' '[slots."a.b"]' '[install.claude]' '[package]' '[package.slots."a.b"]'; do printf -- "$table\nbogus = 1\n" > henia.toml; henia lint > /dev/null 2> "$T/err"; echo "exit $? $(grep -o 'unknown henia.toml keys: .*' "$T/err")"; done
 exit 2 unknown henia.toml keys: bogus
 exit 2 unknown henia.toml keys: lint.bogus
 exit 2 unknown henia.toml keys: lint.semantic.bogus
@@ -206,6 +224,8 @@ exit 2 unknown henia.toml keys: resources.bogus
 exit 2 unknown henia.toml keys: dependencies.x.bogus
 exit 2 unknown henia.toml keys: slots.a.b.bogus
 exit 2 unknown henia.toml keys: install.claude.bogus
+exit 2 unknown henia.toml keys: package.bogus
+exit 2 unknown henia.toml keys: package.slots.a.b.bogus
 ```
 
 `[shared]` is open: any key loads.

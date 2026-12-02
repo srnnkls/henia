@@ -155,13 +155,14 @@ pub(crate) fn show(args: &ShowArgs) -> Shown {
         return shown;
     }
     let caller = context.caller(args.runtime.harness.as_ref());
-    let layers = context.package_layers(&library);
+    let layers = context.profile_layers(&args.runtime.packages);
     let declarations = context.declarations();
     let reading = Reading {
         library: &library,
         caller: &caller,
         layers: &layers,
         declarations: &declarations,
+        consumer: runtime::consumer(&library),
     };
     let installed = context.installed(&caller);
     let settings = context.runtime();
@@ -309,13 +310,14 @@ pub(crate) fn context(args: &ContextArgs) -> ContextShown {
         Ok(context) => {
             let library = context.library(&args.runtime.packages);
             let caller = context.caller(args.runtime.harness.as_ref());
-            let layers = context.package_layers(&library);
+            let layers = context.profile_layers(&args.runtime.packages);
             let declarations = context.declarations();
             let reading = Reading {
                 library: &library,
                 caller: &caller,
                 layers: &layers,
                 declarations: &declarations,
+                consumer: runtime::consumer(&library),
             };
             runtime::context(reading, skill)
         }
@@ -339,13 +341,14 @@ pub(crate) fn preload(args: &PreloadArgs) -> Result<Ended, Failure> {
     let context = args.runtime.context()?;
     let library = context.library(&args.runtime.packages);
     let caller = context.caller(args.runtime.harness.as_ref());
-    let layers = context.package_layers(&library);
+    let layers = context.profile_layers(&args.runtime.packages);
     let declarations = context.declarations();
     let answers = Answers::new(Reading {
         library: &library,
         caller: &caller,
         layers: &layers,
         declarations: &declarations,
+        consumer: runtime::consumer(&library),
     });
     let settings = context.runtime();
     let runner = settings

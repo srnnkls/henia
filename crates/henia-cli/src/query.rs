@@ -121,7 +121,7 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     } else {
         let library = context.library(&args.runtime.packages);
         let harness = context.caller(args.runtime.harness.as_ref());
-        let layers = context.package_layers(&library);
+        let layers = context.profile_layers(&args.runtime.packages);
         (
             Corpus::Library {
                 view,

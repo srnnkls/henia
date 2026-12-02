@@ -324,11 +324,12 @@ $ (cd "$P" && henia show tropos:testing) | sed "s|$T/||g"
 - `test.approach.backend`: invalid in `my repo/henia.toml`
 ```
 
-A package's own `henia.toml` provides for every project that uses the package.
+A package's `[package.slots]` provide for every project that uses the package;
+its plain `[slots]` stay its own.
 
 ```scrut
 $ skill "$G/acme/skills/lazy" '' ''
-> mk "$G/acme/henia.toml" '[slots."test.approach.mobile"]\nprovide = ["acme:lazy", "acme:absent"]\n'
+> mk "$G/acme/henia.toml" '[slots."test.approach.mobile"]\nprovide = ["acme:crlf"]\n\n[package.slots."test.approach.mobile"]\nprovide = ["acme:lazy", "acme:absent"]\n'
 > slots "$P" test.approach.mobile
 test.approach.mobile global henia show acme:lazy
 test.approach.mobile invalid data/henia/packages/global/acme/henia.toml
@@ -392,14 +393,16 @@ Branching:
 Finished.
 ```
 
-`henia install --global` renders the harness files of a global package the same way,
-against the global packages and the user `henia.toml`.
+`henia install --global` renders a harness file the user `henia.toml` sources
+from a global package the same way, against the global packages and the user
+`henia.toml`.
 
 ```scrut
 $ mk "$G/tropos/AGENTS.md" 'Commits:\n\n:slot[git.commits]{.inline}\n\nBranching:\n\n:slot[git.branching]{.inline}\n'
-> mk "$G/tropos/henia.toml" '[harness.claude.files]\n"CLAUDE.md" = { source = "AGENTS.md" }\n'
-> mk "$T/config/henia/henia.toml" "[install.claude]\npath = \"$T/claude\"\n"
+> mk "$G/tropos/henia.toml" '[package]\nfiles = ["AGENTS.md"]\n'
+> mk "$T/config/henia/henia.toml" "[install.claude]\npath = \"$T/claude\"\n\n[harness.claude.files]\n\"CLAUDE.md\" = { package = \"tropos\", source = \"AGENTS.md\" }\n"
 > henia install --global --harness claude >/dev/null && cat "$T/claude/CLAUDE.md"
+> : > "$T/config/henia/henia.toml"
 Commits:
 
 # gcommits

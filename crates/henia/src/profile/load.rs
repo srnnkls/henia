@@ -14,7 +14,8 @@ use super::{
     merge,
 };
 use crate::name::{
-    DottedPath, FieldName, FileMode, FileName, NonEmpty, ProfileName, RelPath, VarName,
+    DottedPath, FieldName, FileMode, FileName, NonEmpty, PackageName, ProfileName, ProfileRef,
+    RelPath, VarName,
 };
 use crate::template::{self, TemplateName};
 
@@ -36,6 +37,7 @@ const CONFIG_NAMES: [&str; 3] = ["shared", "harness", "ctx"];
 pub struct ProfileLayers {
     user: BTreeMap<ProfileName, String>,
     project: BTreeMap<ProfileName, String>,
+    packages: BTreeMap<PackageName, BTreeMap<ProfileName, String>>,
 }
 
 impl ProfileLayers {
@@ -45,7 +47,54 @@ impl ProfileLayers {
         user: BTreeMap<ProfileName, String>,
         project: BTreeMap<ProfileName, String>,
     ) -> Self {
-        Self { user, project }
+        Self {
+            user,
+            project,
+            packages: BTreeMap::new(),
+        }
+    }
+
+    /// The layers with the `transform.toml` texts of the profiles each
+    /// package offers, which load only as `<package>:<profile>`.
+    #[must_use]
+    pub fn with_packages(
+        self,
+        packages: BTreeMap<PackageName, BTreeMap<ProfileName, String>>,
+    ) -> Self {
+        Self { packages, ..self }
+    }
+
+    /// The profile `profile` names: an offered package profile alone, or
+    /// [`Self::load`].
+    ///
+    /// # Errors
+    ///
+    /// When the package does not offer the profile, or [`Self::load`]'s.
+    pub fn load_ref(&self, profile: &ProfileRef) -> Result<HarnessProfile, ProfileError> {
+        let Some(package) = profile.package() else {
+            return self.load(profile.name());
+        };
+        let name = profile.name();
+        let text = self
+            .packages
+            .get(package)
+            .and_then(|offered| offered.get(name))
+            .ok_or_else(|| {
+                ProfileError::Unknown(format!(
+                    "{profile}: package {package} offers no profile {name} in its [package] profiles"
+                ))
+            })?;
+        let invalid = |message: String| ProfileError::Load {
+            profile: name.clone(),
+            message: format!("{package}:{name}: {message}"),
+        };
+        let table = toml::from_str::<Map<String, Value>>(text)
+            .map_err(|error| error.to_string())
+            .and_then(sectioned)
+            .map_err(&invalid)?;
+        let toml: wire::ProfileToml = serde_json::from_value(Value::Object(table))
+            .map_err(|error| invalid(error.to_string()))?;
+        parse(name, toml, &EmbeddedValues::default()).map_err(invalid)
     }
 
     /// The profile `name`, its layers merged: tables by key, arrays

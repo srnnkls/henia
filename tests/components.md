@@ -418,7 +418,8 @@ stopped unknown-component
 stopped unknown-component 
 ```
 
-An included skill keeps its own package's harness variables.
+An included skill renders under the project's harness variables, never its own
+package's.
 
 ```scrut
 $ D="$T/dep"; mk "$D/skills/dep/SKILL.md" '---\nname: dep\ndescription: Dep.\n---\n\n# Dep\n\n## Usage\n\n:::when{flavor="dep"}\nDep flavored.\n:::\n'
@@ -428,7 +429,6 @@ $ D="$T/dep"; mk "$D/skills/dep/SKILL.md" '---\nname: dep\ndescription: Dep.\n--
 > henia show own --harness codex --package "$D" | grep -v '^$'
 # Own
 ## Usage
-Dep flavored.
 ```
 
 ## Lint

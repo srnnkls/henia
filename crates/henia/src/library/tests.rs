@@ -28,6 +28,7 @@ fn package(
         tier,
         root: PackageRoot(root),
         settings: PackageSettings::Unconfigured,
+        components: Vec::new(),
     };
     (package, sources)
 }

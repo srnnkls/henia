@@ -7,7 +7,7 @@ use super::*;
 use crate::artifact::Source;
 use crate::config::{ConfigError, Environment, Layer, LayerOrigin, merge};
 use crate::library::{
-    self, Address, Lookup, Package, PackageConfig, PackageSettings, Resolved, SkillId,
+    self, Address, Lookup, Package, PackageManifest, PackageSettings, Resolved, SkillId,
 };
 use crate::name::{NonEmpty, PackageName};
 use crate::profile::Extensions;
@@ -670,17 +670,13 @@ fn dependency_package_config() {
     let acme: PackageName = "acme".parse().expect("a package name");
     let layer = Layer::parse(
         LayerOrigin::Package(acme, acme_config.clone()),
-        "[slots.\"test.approach.mobile\"]\nprovide = [\"acme:lazy\", \"acme:absent\"]\n",
+        "[package.slots.\"test.approach.mobile\"]\nprovide = [\"acme:lazy\", \"acme:absent\"]\n",
     )
     .unwrap_or_else(|problems| panic!("the package layer parses: {problems:#?}"));
-    let build = merged(&[layer]);
-    let configured = PackageSettings::Configured(Box::new(PackageConfig::new(
-        acme_config,
-        build.clone(),
-        BTreeMap::new(),
-        build.slots().clone(),
-        Vec::new(),
-    )));
+    let configured = PackageSettings::Manifest(Box::new(
+        PackageManifest::parse(acme_config, &layer)
+            .unwrap_or_else(|problems| panic!("the package manifest parses: {problems:#?}")),
+    ));
 
     let gestalt_config = PathBuf::from("/deps/gestalt/henia.toml");
     let gestalt: PackageName = "gestalt".parse().expect("a package name");

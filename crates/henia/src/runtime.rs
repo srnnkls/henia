@@ -19,8 +19,8 @@ use crate::component::{
 use crate::config::{Config, Disclosure, RuntimeSettings};
 use crate::host::Host;
 use crate::library::{
-    self, Address, AddressError, Library, LibrarySkill, Lookup, Miss, Package, PackageSettings,
-    Part, Resolved, Resource, SkillId, SkillRef, Tier,
+    self, Address, AddressError, Library, LibrarySkill, Lookup, Miss, Package, PackageConfig,
+    PackageSettings, Part, Resolved, Resource, SkillId, SkillRef, Tier,
 };
 use crate::name::{
     Anchor, CommandLine, HarnessName, NonEmpty, PackageName, RelPath, Revision12, Sha256, SkillName,
@@ -66,18 +66,21 @@ impl fmt::Display for Caller {
 }
 
 /// The library as a caller reads it, with what its skills render with:
-/// each package's profile layers and the project's components, built-ins
-/// included, as [`crate::build::build`] takes them.
+/// the project's profile layers and components, built-ins included, as
+/// [`crate::build::build`] takes them.
 #[derive(Clone, Copy)]
 pub struct Reading<'a> {
     /// The library.
     pub library: &'a Library,
     /// The caller.
     pub caller: &'a Caller,
-    /// Each package's profile layers.
-    pub layers: &'a PackageLayers,
+    /// The project's profile layers.
+    pub layers: &'a ProfileLayers,
     /// The project's components.
     pub declarations: &'a [Declaration],
+    /// The consumer's config the skills render under: the project's, the
+    /// user's for a global install.
+    pub consumer: Option<&'a PackageConfig>,
 }
 
 /// Where `show` keeps the bodies it renders between runs, by a key over
@@ -87,39 +90,6 @@ pub trait RenderCache {
     fn get(&self, key: &str) -> Option<String>;
     /// Keeps `body` under `key`.
     fn put(&self, key: &str, body: &str);
-}
-
-/// The profile layers each package's harnesses load.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PackageLayers {
-    packages: BTreeMap<PackageName, ProfileLayers>,
-    none: ProfileLayers,
-}
-
-impl PackageLayers {
-    /// The `layers` of each package of `library` at its
-    /// [`library::project_root`].
-    #[must_use]
-    pub fn new(library: &Library, layers: impl Fn(&Path) -> ProfileLayers) -> Self {
-        let packages = library
-            .packages()
-            .iter()
-            .map(|package| {
-                let project = library::project_root(package.root());
-                (package.name().clone(), layers(project))
-            })
-            .collect();
-        Self {
-            packages,
-            none: ProfileLayers::default(),
-        }
-    }
-
-    /// The layers of `package`, the embedded profiles alone for a package
-    /// without any.
-    fn of(&self, package: &PackageName) -> &ProfileLayers {
-        self.packages.get(package).unwrap_or(&self.none)
-    }
 }
 
 /// How the caller was detected.
@@ -674,19 +644,18 @@ pub fn rendered_bodies(reading: Reading<'_>) -> BTreeMap<SkillId, String> {
 }
 
 /// The text before and after the name in the code spans each library
-/// skill's references to skills render as for the caller, for the skills
-/// whose package configures the caller's harness.
+/// skill's references to skills render as for the caller, when the project
+/// configures the caller's harness.
 #[must_use]
 pub fn skill_syntax(reading: Reading<'_>) -> BTreeMap<SkillId, (String, String)> {
-    let renderer = Renderer::new(reading);
+    let (harness, named) = Renderer::new(reading).harness();
+    let Some((prefix, suffix)) = harness.skill_syntax().filter(|_| named) else {
+        return BTreeMap::new();
+    };
     reading
         .library
         .ordered()
-        .filter_map(|(package, id, _)| {
-            let (harness, named) = renderer.package_harness(package);
-            let (prefix, suffix) = harness.skill_syntax().filter(|_| named)?;
-            Some((id.clone(), (prefix.to_owned(), suffix.to_owned())))
-        })
+        .map(|(_, id, _)| (id.clone(), (prefix.to_owned(), suffix.to_owned())))
         .collect()
 }
 
@@ -964,7 +933,7 @@ impl<'a> Answers<'a> {
     pub fn slots(&self, presentation: Presentation, requested: &[SlotName]) -> String {
         let library = self.renderer.library;
         let resolution = self.resolution.get_or_init(|| {
-            let (config, path) = project_config(library);
+            let (config, path) = project_config(self.renderer.consumer);
             slots::resolve(library, &config, &path)
         });
         if presentation == Presentation::Markdown || self.depth.get() >= INLINE_DEPTH {
@@ -1102,7 +1071,7 @@ impl<'a> Answers<'a> {
 
     /// Whether `skill` declares `command`: its own `show --head`, `--toc`
     /// or `context`, or a preload of its body as it renders neutrally or for
-    /// any harness its package configures.
+    /// any harness the project configures.
     fn declares(&self, skill: &SkillId, command: &CommandLine) -> bool {
         if let Command::Own(
             OwnCommand::ShowHead(own) | OwnCommand::ShowToc(own) | OwnCommand::Context(own),
@@ -1113,16 +1082,8 @@ impl<'a> Answers<'a> {
         }
         let renderer = &self.renderer;
         let harnesses = renderer
-            .library
-            .packages()
-            .iter()
-            .find(|package| package.name() == skill.package())
-            .and_then(|package| match package.settings() {
-                PackageSettings::Configured(config) => {
-                    Some(config.harnesses().keys().cloned().collect::<Vec<_>>())
-                }
-                _ => None,
-            })
+            .consumer
+            .map(|config| config.harnesses().keys().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
         std::iter::once(Caller::Neutral)
             .chain(harnesses.into_iter().map(Caller::Harness))
@@ -1132,6 +1093,7 @@ impl<'a> Answers<'a> {
                     caller: &caller,
                     layers: renderer.layers,
                     declarations: renderer.declarations,
+                    consumer: renderer.consumer,
                 };
                 preload::find(&Renderer::new(reading).body(skill))
                     .iter()
@@ -1212,13 +1174,14 @@ enum Rendered {
 }
 
 /// The library as the caller reads it: every skill document expanded with
-/// its package's components, each skill rendered with its package's harness
-/// for the caller, or neutrally when the package configures none.
+/// its package's components, each skill rendered with the project's harness
+/// for the caller, or neutrally when the project configures none.
 struct Renderer<'a> {
     library: &'a Library,
     caller: &'a Caller,
-    layers: &'a PackageLayers,
+    layers: &'a ProfileLayers,
     declarations: &'a [Declaration],
+    consumer: Option<&'a PackageConfig>,
     expansions: OnceCell<BTreeMap<DocId, Expansion>>,
     cache: Option<&'a dyn RenderCache>,
     inputs: OnceCell<Sha256>,
@@ -1231,6 +1194,7 @@ impl<'a> Renderer<'a> {
             caller: reading.caller,
             layers: reading.layers,
             declarations: reading.declarations,
+            consumer: reading.consumer,
             expansions: OnceCell::new(),
             cache: None,
             inputs: OnceCell::new(),
@@ -1250,8 +1214,8 @@ impl<'a> Renderer<'a> {
     fn key(&self, id: &SkillId, head: bool) -> String {
         let inputs = self.inputs.get_or_init(|| {
             let inputs = format!(
-                "{:?}\0{:?}\0{:?}\0{:?}",
-                self.caller, self.layers, self.declarations, self.library
+                "{:?}\0{:?}\0{:?}\0{:?}\0{:?}",
+                self.caller, self.layers, self.declarations, self.library, self.consumer
             );
             Sha256::of(inputs.as_bytes())
         });
@@ -1274,11 +1238,8 @@ impl<'a> Renderer<'a> {
             return Rendered::Body(String::new());
         };
         let canonical = canonical_body(skill);
-        let Some(package) = self.package(id) else {
-            return Rendered::Body(canonical);
-        };
-        let (harness, named) = self.package_harness(package);
-        let served = self.served(package, &harness, named);
+        let (harness, named) = self.harness();
+        let served = self.served(&harness, named);
         let key = self.cache.map(|cache| (cache, self.key(id, head)));
         if let Some(body) = key.as_ref().and_then(|(cache, key)| cache.get(key)) {
             return Rendered::Body(body);
@@ -1309,24 +1270,14 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn package(&self, id: &SkillId) -> Option<&'a Package> {
-        self.library
-            .packages()
-            .iter()
-            .find(|package| package.name() == id.package())
-    }
-
     /// The skills that render as their `henia show` command: every one but
-    /// those of the package that its own harness for the caller builds and
-    /// lets the agent invoke.
-    fn served(&self, package: &Package, harness: &HarnessConfig, named: bool) -> BTreeSet<String> {
+    /// those the project's harness for the caller builds and lets the agent
+    /// invoke.
+    fn served(&self, harness: &HarnessConfig, named: bool) -> BTreeSet<String> {
         self.library
             .ordered()
-            .filter(|(owner, id, skill)| {
-                !named
-                    || owner.name() != package.name()
-                    || !harness.projects_skill(id.name())
-                    || build::manual(skill)
+            .filter(|(_, id, skill)| {
+                !named || !harness.projects_skill(id.name()) || build::manual(skill)
             })
             .map(|(_, id, _)| id.name().to_string())
             .collect()
@@ -1334,13 +1285,13 @@ impl<'a> Renderer<'a> {
 
     fn expansions(&self) -> &BTreeMap<DocId, Expansion> {
         self.expansions.get_or_init(|| {
-            let (config, _) = project_config(self.library);
+            let (config, _) = project_config(self.consumer);
             let target = match self.caller {
                 Caller::Harness(name) => name.clone(),
                 Caller::Neutral => neutral_name(),
             };
             let targets = Targets {
-                harnesses: build::targets(self.library, &config),
+                harnesses: build::targets(&config),
                 target,
             };
             let (units, failed) = self.units(&targets);
@@ -1359,8 +1310,8 @@ impl<'a> Renderer<'a> {
         let mut units = Vec::new();
         let mut failures = Vec::new();
         let mut checked: BTreeMap<&PackageName, (Vec<Source>, Vec<Declaration>)> = BTreeMap::new();
+        let (harness, _) = self.harness();
         for (package, id, skill) in self.library.ordered() {
-            let (harness, _) = self.package_harness(package);
             let declarations = build::components(package, self.declarations);
             let raw: Map<String, Value> = skill.frontmatter().clone().into_iter().collect();
             let scope = build::scope(&known, targets, &harness, package.name(), &raw);
@@ -1423,15 +1374,15 @@ impl<'a> Renderer<'a> {
         (units, failed)
     }
 
-    /// The harness the skills of `package` render with for the caller: the
-    /// package's own `[harness.<caller>]` table over its profile layers, and
-    /// whether it has one, else the neutral harness.
-    fn package_harness(&self, package: &Package) -> (HarnessConfig, bool) {
-        let layers = self.layers.of(package.name());
-        if let (Caller::Harness(name), PackageSettings::Configured(own)) =
-            (self.caller, package.settings())
-            && let Some(table) = own.harnesses().get(name)
-            && let Ok(harness) = build::harness_config(name, table, own.build(), layers)
+    /// The harness the skills render with for the caller: the project's
+    /// `[harness.<caller>]` table over its profile layers, and whether the
+    /// project writes one, else the neutral harness.
+    fn harness(&self) -> (HarnessConfig, bool) {
+        if let Caller::Harness(name) = self.caller
+            && let Some(own) = self.consumer
+            && own.harnesses().contains_key(name)
+            && let Some(table) = own.build().harnesses().tables().get(name)
+            && let Ok(harness) = build::harness_config(name, table, own.build(), self.layers)
         {
             return (harness, true);
         }
@@ -1439,11 +1390,24 @@ impl<'a> Renderer<'a> {
             &neutral_name(),
             &HarnessTable::default(),
             &build::defaults(),
-            layers,
+            self.layers,
         )
         .unwrap_or_else(|_| unreachable!("an empty harness table parses"));
         (harness, false)
     }
+}
+
+/// The project package's config, the consumer's.
+#[must_use]
+pub fn consumer(library: &Library) -> Option<&PackageConfig> {
+    library
+        .packages()
+        .iter()
+        .find(|package| package.tier() == Tier::Project)
+        .and_then(|package| match package.settings() {
+            PackageSettings::Configured(own) => Some(own.as_ref()),
+            _ => None,
+        })
 }
 
 /// The name a neutral caller's components expand for.
@@ -1453,16 +1417,12 @@ fn neutral_name() -> HarnessName {
         .unwrap_or_else(|_| unreachable!("none is a harness name"))
 }
 
-/// The merged config of the project package and its henia.toml, else the
+/// The merged config of the `consumer` and its henia.toml, else the
 /// defaults and `henia.toml`.
-pub(crate) fn project_config(library: &Library) -> (Config, std::path::PathBuf) {
-    let project = library
-        .packages()
-        .iter()
-        .find(|package| package.tier() == Tier::Project);
-    match project.map(Package::settings) {
-        Some(PackageSettings::Configured(own)) => (own.build().clone(), own.path().to_owned()),
-        _ => (build::defaults(), "henia.toml".into()),
+pub(crate) fn project_config(consumer: Option<&PackageConfig>) -> (Config, std::path::PathBuf) {
+    match consumer {
+        Some(own) => (own.build().clone(), own.path().to_owned()),
+        None => (build::defaults(), "henia.toml".into()),
     }
 }
 

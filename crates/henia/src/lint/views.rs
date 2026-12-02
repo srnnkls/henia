@@ -42,7 +42,7 @@ pub(super) struct Tables {
 impl Tables {
     /// The tables of `names` from `config`, or of every preset when it
     /// configures none, and every harness's variables.
-    pub(super) fn new(library: &Library, config: &Config, names: &[HarnessName]) -> Self {
+    pub(super) fn new(config: &Config, names: &[HarnessName]) -> Self {
         let project = if names.is_empty() {
             merge(
                 &[Layer::defaults()],
@@ -60,7 +60,7 @@ impl Tables {
         };
         Self {
             project,
-            targets: build::targets(library, config),
+            targets: build::targets(config),
         }
     }
 }
@@ -86,7 +86,6 @@ pub(super) fn views(
         match build::plan(
             library,
             config,
-            layers,
             declarations,
             &harness,
             &RenderContext::Build,

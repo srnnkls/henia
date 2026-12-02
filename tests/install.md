@@ -17,7 +17,7 @@ $ T=$(cd "$(mktemp -d)" && pwd -P); export HOME="$T/home" HENIA_HARNESS=none
 > for f in "$TESTDIR/fixtures/install/global/state/install/"*; do n=${f##*/}; sed "s|@HOME@|$HOME|g" "$f" > "$S/install/${n/@KEY/@$key}"; done
 > mk() { mkdir -p "$(dirname "$1")"; printf -- "$2" > "$1"; }
 > mk "$D/packages/global/tropos/skills/own/SKILL.md" '---\nname: own\ndescription: The own skill.\n---\n\n# own\n'
-> mk "$D/packages/global/tropos/henia.toml" '[harness.claude]\n[harness.codex]\n'
+> mk "$D/packages/global/tropos/henia.toml" '[package]\n'
 ```
 
 henia-go recorded a hash per unit in a `.units` sibling of each manifest, the

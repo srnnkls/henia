@@ -441,8 +441,8 @@ fn build_without_source_config_reads_working_directory_config() {
 }
 
 #[test]
-fn build_reuses_dependency_harnesses() {
-    let scratch = Scratch::new("build-reuses-dependency-harnesses");
+fn build_renders_dependency_skills_under_the_project_harness() {
+    let scratch = Scratch::new("build-renders-dependency-skills-under-the-project-harness");
     let dep = scratch.store().join("tropos");
     for (relative, content) in [
         (
@@ -486,18 +486,17 @@ fn build_reuses_dependency_harnesses() {
     assert_eq!(
         files(&output),
         [
-            "claude/CLAUDE.md",
-            "claude/agents/helper.md",
             "claude/skills/entry/SKILL.md",
-            "claude/skills/henia/SKILL.md",
+            "claude/skills/library/SKILL.md",
             "claude/skills/own/SKILL.md",
             "claude/skills/pinned/SKILL.md",
-        ]
+        ],
+        "the dependency's artifacts, modes, agent profile and files stay its own"
     );
     let entry = read(&output.join("claude/skills/entry/SKILL.md"));
     assert!(
-        entry.contains("henia show entry --head"),
-        "entry is not a hybrid head:\n{entry}"
+        !entry.contains("henia show entry --head"),
+        "the dependency's hybrid listing reached the project:\n{entry}"
     );
     let pinned = read(&output.join("claude/skills/pinned/SKILL.md"));
     assert!(
@@ -507,8 +506,8 @@ fn build_reuses_dependency_harnesses() {
 }
 
 #[test]
-fn build_adds_project_harnesses_to_dependency_harnesses() {
-    let scratch = Scratch::new("build-adds-project-harnesses-to-dependency-harnesses");
+fn build_takes_project_modes_alone_over_dependency_skills() {
+    let scratch = Scratch::new("build-takes-project-modes-alone-over-dependency-skills");
     let dep = scratch.store().join("tropos");
     put(
         &dep.join("henia.toml"),
@@ -535,7 +534,7 @@ fn build_adds_project_harnesses_to_dependency_harnesses() {
     for (path, want) in [
         ("claude/skills/own/SKILL.md", true),
         ("claude/skills/quiet/SKILL.md", false),
-        ("claude/skills/library/SKILL.md", false),
+        ("claude/skills/library/SKILL.md", true),
         ("codex/skills/library/SKILL.md", true),
         ("codex/skills/quiet/SKILL.md", true),
         ("gemini", false),
@@ -587,45 +586,54 @@ fn dependency_harness_fixture(name: &str, project_config: &str) -> (Scratch, Pat
 type ModeCase = (&'static str, &'static str, &'static [(&'static str, bool)]);
 
 #[test]
-fn build_applies_project_modes_under_dependency_harness() {
+fn build_applies_project_modes_alone_to_every_package() {
     let cases: [ModeCase; 4] = [
         (
-            "listing-a-dependency-skill-keeps-project-skills-static",
+            "a-static-listing-leaves-every-other-skill-dynamic",
             "[harness.claude.skills]\nstatic = ['ext']\n",
             &[
-                ("own", true),
-                ("quiet", true),
+                ("own", false),
+                ("quiet", false),
                 ("ext", true),
-                ("pinned", true),
+                ("entry", false),
+                ("pinned", false),
                 ("library", false),
             ],
         ),
         (
-            "listing-a-project-skill-dynamic-changes-only-it",
+            "a-dynamic-listing-changes-only-it",
             "[harness.claude.skills]\ndynamic = ['quiet']\n",
             &[
                 ("own", true),
                 ("quiet", false),
-                ("ext", false),
-                ("pinned", true),
-                ("library", false),
-            ],
-        ),
-        (
-            "a-project-default-covers-the-projects-unlisted-skills",
-            "[harness.claude.skills]\ndefault = 'dynamic'\nstatic = ['library']\n",
-            &[
-                ("own", false),
-                ("quiet", false),
-                ("ext", false),
+                ("ext", true),
+                ("entry", true),
                 ("pinned", true),
                 ("library", true),
             ],
         ),
         (
-            "a-project-listing-overrides-the-owners",
+            "a-project-default-covers-every-unlisted-skill",
+            "[harness.claude.skills]\ndefault = 'dynamic'\nstatic = ['library']\n",
+            &[
+                ("own", false),
+                ("quiet", false),
+                ("ext", false),
+                ("entry", false),
+                ("pinned", false),
+                ("library", true),
+            ],
+        ),
+        (
+            "a-project-listing-of-a-dependency-skill",
             "[harness.claude.skills]\ndynamic = ['pinned']\n",
-            &[("own", true), ("quiet", true), ("pinned", false)],
+            &[
+                ("own", true),
+                ("quiet", true),
+                ("entry", true),
+                ("pinned", false),
+                ("library", true),
+            ],
         ),
     ];
     for (name, config, want) in cases {
@@ -642,37 +650,35 @@ fn build_applies_project_modes_under_dependency_harness() {
                 "{name}: {skill} built"
             );
         }
-        let entry = read(&output.join("claude/skills/entry/SKILL.md"));
-        assert!(
-            entry.contains("henia show entry --head"),
-            "{name}: entry is not a hybrid head:\n{entry}"
-        );
+        let entry = output.join("claude/skills/entry/SKILL.md");
+        if entry.is_file() {
+            let entry = read(&entry);
+            assert!(
+                !entry.contains("henia show entry --head"),
+                "{name}: the dependency's hybrid listing reached the project:\n{entry}"
+            );
+        }
     }
 }
 
 #[test]
-fn build_keeps_dependency_harness_strictness_to_its_owner() {
+fn build_ignores_a_dependency_harness_strictness() {
     let (scratch, tropos, output) = dependency_harness_fixture(
-        "build-keeps-dependency-harness-strictness-to-its-owner",
-        "[harness.claude.skills]\nstatic = ['ext']\n",
+        "build-ignores-a-dependency-harness-strictness",
+        "[harness.claude.skills]\ndynamic = ['quiet']\n",
     );
     let args = ["build", "--output", utf8(&output)];
     let first = scratch.run(&scratch.project(), &args);
-    assert_eq!(
-        first.status.code(),
-        Some(0),
-        "other packages' unsupported frontmatter failed the owner's strict harness:\n{}",
-        text(&first)
-    );
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first));
     put(
         &tropos.join("skills/pinned/SKILL.md"),
         "---\nname: pinned\ndescription: Pinned skill.\nversion: 1.0.0\n---\n\n# Pinned\n",
     );
     let second = scratch.run(&scratch.project(), &args);
-    assert!(
-        failed(&second) && stderr(&second).contains("version"),
-        "the owner's unsupported frontmatter passed its strict harness: {:?}\n{}",
+    assert_eq!(
         second.status.code(),
+        Some(0),
+        "the dependency's strict table failed the project's build:\n{}",
         text(&second)
     );
 }
@@ -725,8 +731,8 @@ fn hook_commands(settings: &Value, event: &str) -> Vec<String> {
 }
 
 #[test]
-fn build_layers_user_and_project_config_over_a_dependency_harness() {
-    let scratch = Scratch::new("build-layers-user-and-project-config-over-a-dependency-harness");
+fn build_takes_harness_config_from_the_project_alone() {
+    let scratch = Scratch::new("build-takes-harness-config-from-the-project-alone");
     let dep = scratch.store().join("tropos");
     put(
         &dep.join("henia.toml"),
@@ -739,18 +745,53 @@ fn build_layers_user_and_project_config_over_a_dependency_harness() {
     scratch.put("home/config/henia/henia.toml", USER_HOOKS);
     scratch.put(
         "project/henia.toml",
-        "[harness.claude.config]\neffortLevel = \"low\"\n[harness.claude.config.hooks]\nStop = [{ hooks = [{ type = \"command\", command = \"project\" }] }]\n",
+        "[harness.claude]\nartifacts = ['skills', 'config']\n[harness.claude.config]\neffortLevel = \"low\"\n[harness.claude.config.hooks]\nStop = [{ hooks = [{ type = \"command\", command = \"project\" }] }]\n",
     );
     let output = scratch.path("out");
     scratch.ok(&["build", "--output", utf8(&output)]);
     let settings = json(&output.join("claude/settings.json"));
     assert!(
-        settings["model"] == "opus" && settings["effortLevel"] == "low",
-        "scalars: {settings}"
+        settings.get("model").is_none() && settings["effortLevel"] == "low",
+        "neither the dependency's nor the user's model reaches a project build: {settings}"
     );
     for (event, want) in [
-        ("PreToolUse", ["fas", "peer", "limen"].as_slice()),
-        ("Stop", ["limen", "project"].as_slice()),
+        ("SessionStart", [].as_slice()),
+        ("PreToolUse", [].as_slice()),
+        ("Stop", ["project"].as_slice()),
+    ] {
+        assert_eq!(hook_commands(&settings, event), want, "{event} hooks");
+    }
+}
+
+#[test]
+fn install_global_takes_harness_config_from_the_user_alone() {
+    let scratch = Scratch::new("install-global-takes-harness-config-from-the-user-alone");
+    let tropos = scratch.data().join("henia/packages/global/tropos");
+    put(
+        &tropos.join("henia.toml"),
+        &format!("[harness.claude]\nartifacts = ['skills', 'config']\n{PACKAGE_HOOKS}"),
+    );
+    put(&tropos.join("skills/own/SKILL.md"), OWN_SKILL);
+    let claude = scratch.home().join(".claude");
+    fs::create_dir_all(&claude).unwrap_or_else(|err| panic!("claude home: {err}"));
+    scratch.put(
+        "home/config/henia/henia.toml",
+        &format!("artifacts = ['skills', 'config']\n{USER_HOOKS}"),
+    );
+    scratch.put(
+        "project/henia.toml",
+        "[harness.claude.config]\neffortLevel = \"low\"\n",
+    );
+    scratch.ok(&["install", "--global"]);
+    let settings = json(&claude.join("settings.json"));
+    assert!(
+        settings["model"] == "opus" && settings.get("effortLevel").is_none(),
+        "the user's config alone reaches the global install: {settings}"
+    );
+    for (event, want) in [
+        ("SessionStart", ["limen"].as_slice()),
+        ("PreToolUse", ["fas", "limen"].as_slice()),
+        ("Stop", ["limen"].as_slice()),
     ] {
         assert_eq!(hook_commands(&settings, event), want, "{event} hooks");
     }
@@ -1347,8 +1388,8 @@ fn install_global_ignores_the_invoking_project_components() {
 }
 
 #[test]
-fn install_uninstalls_a_disabled_dependency_harness() {
-    let scratch = Scratch::new("install-uninstalls-a-disabled-dependency-harness");
+fn install_uninstalls_a_disabled_project_harness() {
+    let scratch = Scratch::new("install-uninstalls-a-disabled-project-harness");
     let dep = scratch.store().join("tropos");
     put(
         &dep.join("henia.toml"),
@@ -1360,15 +1401,30 @@ fn install_uninstalls_a_disabled_dependency_harness() {
     );
     scratch.put("project/.henia/skills/own/SKILL.md", OWN_SKILL);
     scratch.put("project/henia.toml", "[install.mine]\npath = \".mine\"\n");
+    let borrowed = scratch.run(&scratch.project(), &["install"]);
+    assert!(
+        failed(&borrowed) && stderr(&borrowed).contains("produces no mine harness"),
+        "a dependency's harness table reached the project install: {:?}\n{}",
+        borrowed.status.code(),
+        text(&borrowed)
+    );
+
+    scratch.put(
+        "project/henia.toml",
+        "[harness.mine]\nprofile = \"claude\"\n[install.mine]\npath = \".mine\"\n",
+    );
     scratch.ok(&["install"]);
     let own = scratch.path("project/.mine/skills/own/SKILL.md");
-    assert!(own.is_file(), "the dependency's harness did not install");
+    assert!(own.is_file(), "the project's harness did not install");
 
-    scratch.put("project/henia.toml", "[install.mine]\nenabled = false\n");
+    scratch.put(
+        "project/henia.toml",
+        "[harness.mine]\nprofile = \"claude\"\n[install.mine]\nenabled = false\n",
+    );
     let disabled = scratch.ok(&["install"]);
     assert!(
         !own.exists(),
-        "a disabled dependency harness kept its files:\n{}",
+        "a disabled harness kept its files:\n{}",
         text(&disabled)
     );
 }
@@ -1532,9 +1588,13 @@ fn sync_global_reads_and_locks_in_the_henia_config_dir() {
 fn build_loads_the_user_config_from_the_henia_config_dir() {
     let scratch = Scratch::new("build-loads-the-user-config-from-the-henia-config-dir");
     let user = scratch.path("dotfiles/henia");
+    let target = scratch.path("mine-home");
     put(
         &user.join("henia.toml"),
-        "[harness.mine.variables]\nteam = \"dotfiles\"\n",
+        &format!(
+            "[harness.mine]\nprofile = \"custom\"\n[harness.mine.variables]\nteam = \"dotfiles\"\n[install.mine]\npath = \"{}\"\n",
+            utf8(&target)
+        ),
     );
     put(
         &user.join("henia.local.toml"),
@@ -1556,15 +1616,23 @@ fn build_loads_the_user_config_from_the_henia_config_dir() {
         "project/henia.toml",
         "[harness.mine]\nprofile = \"custom\"\n",
     );
+    let body = "# Own\n\nAsk {% if team is defined %}{{ team }}{% else %}nobody{% endif %} and {% if lead is defined %}{{ lead }}{% else %}nobody{% endif %}.\n\n::include{component=\"note\"}\n";
     scratch.put(
         "project/.henia/skills/own/SKILL.md",
-        "---\nname: own\ndescription: Own.\nlicense: MIT\n---\n\n# Own\n\nAsk {{ team }} and {{ lead }}.\n\n::include{component=\"note\"}\n",
+        &format!("---\nname: own\ndescription: Own.\nlicense: MIT\n---\n\n{body}"),
+    );
+    put(
+        &scratch
+            .data()
+            .join("henia/packages/global/tropos/skills/global/SKILL.md"),
+        &format!("---\nname: global\ndescription: Global.\nlicense: MIT\n---\n\n{body}"),
     );
     let output = scratch.path("out");
+    let vars = [("HENIA_CONFIG_DIR", utf8(&user))];
     let built = scratch.run_with(
         &scratch.project(),
         &["build", "--output", utf8(&output)],
-        &[("HENIA_CONFIG_DIR", utf8(&user))],
+        &vars,
     );
     assert_eq!(
         built.status.code(),
@@ -1574,8 +1642,8 @@ fn build_loads_the_user_config_from_the_henia_config_dir() {
     );
     let skill = read(&output.join("mine/skills/own/SKILL.md"));
     assert!(
-        skill.contains("Ask dotfiles and local."),
-        "the user henia.toml and .local did not load from HENIA_CONFIG_DIR:\n{skill}"
+        skill.contains("Ask nobody and nobody."),
+        "the user harness tables reached a project build:\n{skill}"
     );
     assert!(
         skill.contains("A user note."),
@@ -1584,5 +1652,677 @@ fn build_loads_the_user_config_from_the_henia_config_dir() {
     assert!(
         !skill.contains("license:"),
         "the user profile did not load from HENIA_CONFIG_DIR:\n{skill}"
+    );
+    let installed = scratch.run_with(&scratch.project(), &["install", "--global"], &vars);
+    assert_eq!(installed.status.code(), Some(0), "{}", text(&installed));
+    let global = read(&target.join("skills/global/SKILL.md"));
+    assert!(
+        global.contains("Ask dotfiles and local."),
+        "the user henia.toml and .local did not reach the global install from HENIA_CONFIG_DIR:\n{global}"
+    );
+    assert!(
+        !global.contains("license:"),
+        "the user profile did not reach the global install:\n{global}"
+    );
+}
+
+fn global_pi_omp(scratch: &Scratch, manifest: &str) {
+    let tropos = scratch.data().join("henia/packages/global/tropos");
+    put(
+        &tropos.join("henia.toml"),
+        &format!(
+            "{manifest}[harness.pi]\nprofile = \"pi-omp\"\n[harness.omp]\nprofile = \"pi-omp\"\n"
+        ),
+    );
+    put(
+        &tropos.join(".henia/harnesses/pi-omp/transform.toml"),
+        "[skill]\nfields = [\"name\", \"description\"]\n",
+    );
+    put(
+        &tropos.join("skills/own/SKILL.md"),
+        "---\nname: own\ndescription: Own.\nlicense: MIT\n---\n\n# Own\n",
+    );
+    for home in [".pi/agent", ".omp/agent"] {
+        fs::create_dir_all(scratch.home().join(home)).unwrap_or_else(|err| panic!("{home}: {err}"));
+    }
+}
+
+#[test]
+fn install_global_writes_the_user_pi_config_beside_a_package_pi_profile() {
+    for (name, manifest) in [
+        (
+            "install-global-user-pi-config-offered",
+            "[package]\nprofiles = [\"pi-omp\"]\n",
+        ),
+        ("install-global-user-pi-config-unoffered", ""),
+    ] {
+        let scratch = Scratch::new(name);
+        global_pi_omp(&scratch, manifest);
+        scratch.put(
+            "home/config/henia/henia.toml",
+            "artifacts = [\"skills\", \"config\"]\n[harness.pi.config]\npackages = [\"npm:pi-extra\"]\n",
+        );
+        let installed = scratch.run(&scratch.project(), &["install", "--global"]);
+        assert_eq!(
+            installed.status.code(),
+            Some(0),
+            "{name}:\n{}",
+            text(&installed)
+        );
+        let settings = json(&scratch.home().join(".pi/agent/settings.json"));
+        assert_eq!(
+            settings["packages"],
+            serde_json::json!(["npm:pi-extra"]),
+            "{name}: the user's pi config: {settings}"
+        );
+    }
+}
+
+#[test]
+fn install_global_writes_each_harness_config_file_through_a_shared_offered_profile() {
+    let scratch = Scratch::new("install-global-shared-offered-profile");
+    global_pi_omp(&scratch, "[package]\nprofiles = [\"pi-omp\"]\n");
+    scratch.put(
+        "home/config/henia/henia.toml",
+        "artifacts = [\"skills\", \"config\"]\n[harness.pi]\nprofile = \"tropos:pi-omp\"\n[harness.pi.config]\ntheme = \"dark\"\n[harness.omp]\nprofile = \"tropos:pi-omp\"\n[harness.omp.config]\ntheme = \"light\"\n",
+    );
+    let installed = scratch.run(&scratch.project(), &["install", "--global"]);
+    assert_eq!(installed.status.code(), Some(0), "{}", text(&installed));
+    let settings = json(&scratch.home().join(".pi/agent/settings.json"));
+    assert_eq!(settings["theme"], "dark", "pi's settings.json: {settings}");
+    let config = read(&scratch.home().join(".omp/agent/config.yml"));
+    assert!(
+        config.lines().any(|line| line == "theme: light"),
+        "omp's config.yml:\n{config}"
+    );
+    for home in [".pi/agent", ".omp/agent"] {
+        let skill = read(&scratch.home().join(home).join("skills/own/SKILL.md"));
+        assert!(
+            !skill.contains("license:"),
+            "{home}: the offered profile did not transform the skill:\n{skill}"
+        );
+    }
+}
+
+fn offered_files(name: &str, offer: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    offered_package(&scratch.store().join("tropos"), offer);
+    scratch
+}
+
+fn offered_package(tropos: &Path, offer: &str) {
+    put(
+        &tropos.join("henia.toml"),
+        &format!("[package]\nfiles = [\"{offer}\"]\n"),
+    );
+    put(
+        &tropos.join("instructions/AGENTS.md"),
+        "# Instructions\n\nUse :$lib.\n",
+    );
+    put(&tropos.join("secret.md"), "# Secret\n");
+    put(
+        &tropos.join("skills/lib/SKILL.md"),
+        "---\nname: lib\ndescription: Lib.\n---\n\n# Lib\n",
+    );
+}
+
+#[test]
+fn build_sources_an_offered_package_file() {
+    for (name, offer) in [
+        ("build-sources-an-offered-file", "instructions/AGENTS.md"),
+        (
+            "build-sources-a-file-of-an-offered-directory",
+            "instructions/",
+        ),
+    ] {
+        let scratch = offered_files(name, offer);
+        scratch.put(
+            "project/henia.toml",
+            "[harness.claude.files]\n\"CLAUDE.md\" = { package = \"tropos\", source = \"instructions/AGENTS.md\" }\n",
+        );
+        let output = scratch.path("out");
+        let built = scratch.run(&scratch.project(), &["build", "--output", utf8(&output)]);
+        assert_eq!(built.status.code(), Some(0), "{name}:\n{}", text(&built));
+        assert_eq!(
+            read(&output.join("claude/CLAUDE.md")),
+            "# Instructions\n\nUse `/lib`.\n",
+            "{name}: the package's file renders as the harness file"
+        );
+    }
+}
+
+#[test]
+fn build_refuses_a_package_file_the_package_does_not_offer() {
+    let scratch = offered_files("build-refuses-an-unoffered-file", "instructions/AGENTS.md");
+    scratch.put(
+        "project/henia.toml",
+        "[harness.claude.files]\n\"CLAUDE.md\" = { package = \"tropos\", source = \"secret.md\" }\n",
+    );
+    let output = scratch.path("out");
+    let built = scratch.run(&scratch.project(), &["build", "--output", utf8(&output)]);
+    assert!(
+        failed(&built) && stderr(&built).contains("secret.md"),
+        "an unoffered package file built: {:?}\n{}",
+        built.status.code(),
+        text(&built)
+    );
+    assert!(
+        !output.join("claude/CLAUDE.md").exists(),
+        "the unoffered file was written"
+    );
+}
+
+#[test]
+fn build_names_offered_package_profiles() {
+    let scratch = Scratch::new("build-names-offered-package-profiles");
+    let tropos = scratch.store().join("tropos");
+    put(
+        &tropos.join("henia.toml"),
+        "[package]\nprofiles = [\"terse\"]\n",
+    );
+    for profile in ["terse", "hidden"] {
+        put(
+            &tropos.join(format!(".henia/harnesses/{profile}/transform.toml")),
+            "[skill]\nfields = [\"name\", \"description\"]\n",
+        );
+    }
+    scratch.put(
+        "project/.henia/skills/own/SKILL.md",
+        "---\nname: own\ndescription: Own.\nlicense: MIT\n---\n\n# Own\n",
+    );
+    let output = scratch.path("out");
+    let build = |profile: &str| {
+        scratch.put(
+            "project/henia.toml",
+            &format!("[harness.claude]\nprofile = \"{profile}\"\n"),
+        );
+        scratch.run(&scratch.project(), &["build", "--output", utf8(&output)])
+    };
+
+    let offered = build("tropos:terse");
+    assert_eq!(offered.status.code(), Some(0), "{}", text(&offered));
+    let skill = read(&output.join("claude/skills/own/SKILL.md"));
+    assert!(
+        !skill.contains("license:"),
+        "the offered profile did not transform the skill:\n{skill}"
+    );
+    for (profile, named, why) in [
+        (
+            "tropos:hidden",
+            "hidden",
+            "a profile the package does not offer",
+        ),
+        ("terse", "terse", "an unqualified name of a package profile"),
+    ] {
+        let refused = build(profile);
+        assert!(
+            failed(&refused) && stderr(&refused).contains(named),
+            "{why} resolved: {:?}\n{}",
+            refused.status.code(),
+            text(&refused)
+        );
+    }
+}
+
+#[test]
+fn install_project_reads_no_user_harness_table_and_writes_under_the_project_only() {
+    let scratch = Scratch::new("install-project-reads-no-user-harness-table");
+    scratch.put("project/.henia/skills/own/SKILL.md", OWN_SKILL);
+    scratch.put(
+        "project/henia.toml",
+        "[harness.claude]\nartifacts = [\"skills\", \"config\"]\n[harness.claude.config]\neffortLevel = \"low\"\n",
+    );
+    scratch.put("home/config/henia/AGENTS.md", "# User instructions\n");
+    scratch.put(
+        "home/config/henia/henia.toml",
+        "artifacts = [\"skills\", \"config\"]\n[harness.claude.config]\nmodel = \"opus\"\n[harness.claude.files]\n\"CLAUDE.md\" = { source = \"AGENTS.md\" }\n[harness.codex]\n",
+    );
+    for home in [".claude", ".codex"] {
+        fs::create_dir_all(scratch.home().join(home)).unwrap_or_else(|err| panic!("{home}: {err}"));
+    }
+    scratch.ok(&["install"]);
+    let settings = json(&scratch.path("project/.claude/settings.json"));
+    assert!(
+        settings.get("model").is_none() && settings["effortLevel"] == "low",
+        "the user's harness config reached the project install: {settings}"
+    );
+    assert!(
+        !scratch.path("project/.claude/CLAUDE.md").exists(),
+        "the user's harness file reached the project install"
+    );
+    assert!(
+        !scratch.path("project/.codex").exists(),
+        "the user's harness selection reached the project install"
+    );
+    for home in [".claude", ".codex"] {
+        assert_eq!(
+            entries(&scratch.home().join(home)),
+            Vec::<String>::new(),
+            "a project install wrote under ~/{home}"
+        );
+    }
+}
+
+#[test]
+fn install_global_targets_the_user_harnesses_else_the_presets() {
+    let scratch = Scratch::new("install-global-targets-the-user-harnesses");
+    let tropos = scratch.data().join("henia/packages/global/tropos");
+    put(&tropos.join("henia.toml"), "[harness.claude]\n");
+    put(&tropos.join("skills/own/SKILL.md"), OWN_SKILL);
+    for home in [".claude", ".codex"] {
+        fs::create_dir_all(scratch.home().join(home)).unwrap_or_else(|err| panic!("{home}: {err}"));
+    }
+    let installed = |home: &str| {
+        scratch
+            .home()
+            .join(home)
+            .join("skills/own/SKILL.md")
+            .is_file()
+    };
+
+    scratch.put("home/config/henia/henia.toml", "[harness.codex]\n");
+    scratch.ok(&["install", "--global"]);
+    assert_eq!(
+        (installed(".claude"), installed(".codex")),
+        (false, true),
+        "the user config names codex alone; the package's claude table selects nothing"
+    );
+
+    scratch.put("home/config/henia/henia.toml", "");
+    scratch.ok(&["install", "--global"]);
+    assert_eq!(
+        (installed(".claude"), installed(".codex")),
+        (true, true),
+        "a user config naming no harness installs the presets"
+    );
+}
+
+#[test]
+fn build_expands_a_package_components_without_a_henia_toml() {
+    let scratch = Scratch::new("build-expands-package-components-without-config");
+    let dep = scratch.store().join("dep");
+    put(
+        &dep.join(".henia/components/intro.md"),
+        "---\nform: leaf\nbody:\n  kind: none\n---\nDependency intro.\n",
+    );
+    put(
+        &dep.join("skills/dep/SKILL.md"),
+        "---\nname: dep\ndescription: Dep.\n---\n\n# Dep\n\n::intro\n",
+    );
+    scratch.put("project/henia.toml", "[harness.claude]\n");
+    let output = scratch.path("out");
+    let built = scratch.run(&scratch.project(), &["build", "--output", utf8(&output)]);
+    assert_eq!(built.status.code(), Some(0), "{}", text(&built));
+    let skill = read(&output.join("claude/skills/dep/SKILL.md"));
+    assert!(
+        skill.contains("Dependency intro."),
+        "the package's own component did not expand its skill:\n{skill}"
+    );
+}
+
+#[test]
+fn build_loads_the_artifacts_a_package_offers() {
+    for (name, manifest, agent) in [
+        (
+            "package-offers-skills-only",
+            Some("[package]\nartifacts = [\"skills\"]\n"),
+            false,
+        ),
+        (
+            "package-without-a-package-table",
+            Some("[harness.codex]\n"),
+            true,
+        ),
+        ("package-without-a-henia-toml", None, true),
+    ] {
+        let scratch = Scratch::new(name);
+        let dep = scratch.store().join("dep");
+        if let Some(manifest) = manifest {
+            put(&dep.join("henia.toml"), manifest);
+        }
+        put(
+            &dep.join("skills/lib/SKILL.md"),
+            "---\nname: lib\ndescription: Lib.\n---\n\n# Lib\n",
+        );
+        put(
+            &dep.join("agents/helper.md"),
+            "---\nname: helper\ndescription: Helper agent.\n---\n\nHelp.\n",
+        );
+        scratch.put(
+            "project/henia.toml",
+            "artifacts = [\"skills\", \"agents\"]\n[harness.claude]\nartifacts = [\"skills\", \"agents\"]\n",
+        );
+        let output = scratch.path("out");
+        let built = scratch.run(&scratch.project(), &["build", "--output", utf8(&output)]);
+        assert_eq!(built.status.code(), Some(0), "{name}:\n{}", text(&built));
+        assert!(
+            output.join("claude/skills/lib/SKILL.md").is_file(),
+            "{name}: the package's skill did not build"
+        );
+        assert_eq!(
+            output.join("claude/agents/helper/AGENT.md").is_file(),
+            agent,
+            "{name}: the package's agent built"
+        );
+    }
+}
+
+#[test]
+fn build_sources_a_file_of_a_package_without_documents() {
+    for (name, manifest, skill) in [
+        (
+            "package-offering-only-files",
+            "[package]\nfiles = [\"AGENTS.md\"]\n",
+            false,
+        ),
+        (
+            "package-offering-no-artifacts",
+            "[package]\nartifacts = []\nfiles = [\"AGENTS.md\"]\n",
+            true,
+        ),
+    ] {
+        let scratch = Scratch::new(name);
+        let instr = scratch.store().join("instr");
+        put(&instr.join("henia.toml"), manifest);
+        put(&instr.join("AGENTS.md"), "# Instructions\n");
+        if skill {
+            put(&instr.join("skills/lib/SKILL.md"), OWN_SKILL);
+        }
+        scratch.put(
+            "project/henia.toml",
+            "[harness.claude.files]\n\"CLAUDE.md\" = { package = \"instr\", source = \"AGENTS.md\" }\n",
+        );
+        let output = scratch.path("out");
+        let built = scratch.run(&scratch.project(), &["build", "--output", utf8(&output)]);
+        assert_eq!(built.status.code(), Some(0), "{name}:\n{}", text(&built));
+        assert_eq!(
+            read(&output.join("claude/CLAUDE.md")),
+            "# Instructions\n",
+            "{name}: the package's offered file"
+        );
+    }
+}
+
+#[test]
+fn build_reads_only_the_package_section_of_a_dependency_manifest() {
+    for (name, local) in [
+        (
+            "package-harness-type-error",
+            "[harness.claude]\nstrict = \"yes\"\n",
+        ),
+        ("package-lint-unknown-key", "[lint]\nmystery = 1\n"),
+        ("package-top-level-unknown-key", "mystery = 1\n"),
+    ] {
+        let scratch = Scratch::new(name);
+        let dep = scratch.store().join("dep");
+        put(
+            &dep.join("henia.toml"),
+            &format!("[package]\nartifacts = [\"skills\"]\nfiles = [\"AGENTS.md\"]\n\n{local}"),
+        );
+        put(&dep.join("AGENTS.md"), "# Instructions\n");
+        put(
+            &dep.join("skills/lib/SKILL.md"),
+            "---\nname: lib\ndescription: Lib.\n---\n\n# Lib\n",
+        );
+        put(
+            &dep.join("agents/helper.md"),
+            "---\nname: helper\ndescription: Helper agent.\n---\n\nHelp.\n",
+        );
+        scratch.put(
+            "project/henia.toml",
+            "artifacts = [\"skills\", \"agents\"]\n[harness.claude]\nartifacts = [\"skills\", \"agents\"]\n[harness.claude.files]\n\"CLAUDE.md\" = { package = \"dep\", source = \"AGENTS.md\" }\n",
+        );
+        let output = scratch.path("out");
+        let built = scratch.run(&scratch.project(), &["build", "--output", utf8(&output)]);
+        assert_eq!(built.status.code(), Some(0), "{name}:\n{}", text(&built));
+        assert_eq!(
+            read(&output.join("claude/CLAUDE.md")),
+            "# Instructions\n",
+            "{name}: the package's offered file"
+        );
+        assert!(
+            !output.join("claude/agents/helper/AGENT.md").exists(),
+            "{name}: the package's own config widened what its [package] offers"
+        );
+    }
+}
+
+#[test]
+fn install_global_renders_support_files_under_the_user_config() {
+    let scratch = Scratch::new("install-global-support-files-under-the-user-config");
+    let gp = scratch.data().join("henia/packages/global/gp");
+    put(
+        &gp.join("skills/core/SKILL.md"),
+        "---\nname: core\ndescription: Core.\nhenia:\n  slots:\n    core.style:\n---\n\n# Core\n\n:slot[core.style]\n",
+    );
+    put(
+        &gp.join("skills/a/SKILL.md"),
+        "---\nname: a\ndescription: A.\nhenia:\n  provides:\n    core.style:\n---\n\nUse :$b.\n",
+    );
+    put(
+        &gp.join("skills/b/SKILL.md"),
+        "---\nname: b\ndescription: B.\n---\n\n# B\n",
+    );
+    scratch.put(
+        "home/config/henia/inst.md",
+        "Direct :$b.\n\n:slot[core.style]{.inline}\n",
+    );
+    let files = "[harness.claude.files]\n\"CLAUDE.md\" = { source = \"inst.md\" }\n";
+    fs::create_dir_all(scratch.home().join(".claude"))
+        .unwrap_or_else(|err| panic!(".claude: {err}"));
+    let installed = || {
+        let output = scratch.run(&scratch.project(), &["install", "--global"]);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+        read(&scratch.home().join(".claude/CLAUDE.md"))
+    };
+
+    scratch.put("home/config/henia/henia.toml", files);
+    let rendered = installed();
+    assert!(
+        rendered.contains("Direct `/b`.") && rendered.contains("Use `/b`."),
+        "the inlined provider did not render under the user's claude table:\n{rendered}"
+    );
+
+    scratch.put(
+        "home/config/henia/henia.toml",
+        &format!("{files}[slots.\"core.style\"]\ndisable = [\"gp:a\"]\n"),
+    );
+    let rendered = installed();
+    assert!(
+        !rendered.contains("Use "),
+        "the user's [slots] disable did not reach the support file:\n{rendered}"
+    );
+}
+
+#[test]
+fn build_refuses_an_offered_file_that_links_out_of_its_offer() {
+    for (name, target) in [
+        ("offered-file-links-out-of-the-directory", "../secret.md"),
+        ("offered-file-links-out-of-the-package", "outside"),
+    ] {
+        let scratch = offered_files(name, "instructions/");
+        let outside = scratch.put("outside.md", "# Outside\n");
+        let link = scratch.store().join("tropos/instructions/link.md");
+        let target = if target == "outside" {
+            outside
+        } else {
+            PathBuf::from(target)
+        };
+        std::os::unix::fs::symlink(&target, &link)
+            .unwrap_or_else(|err| panic!("{}: {err}", link.display()));
+        scratch.put(
+            "project/henia.toml",
+            "[harness.claude.files]\n\"CLAUDE.md\" = { package = \"tropos\", source = \"instructions/link.md\" }\n",
+        );
+        let output = scratch.path("out");
+        let built = scratch.run(&scratch.project(), &["build", "--output", utf8(&output)]);
+        assert!(
+            failed(&built) && stderr(&built).contains("instructions/link.md"),
+            "{name}: a linked source built: {:?}\n{}",
+            built.status.code(),
+            text(&built)
+        );
+        assert!(
+            !output.join("claude/CLAUDE.md").exists(),
+            "{name}: the link's target was written"
+        );
+    }
+}
+
+/// [`offered_files`] for a `tropos` linked from its working tree `work/tropos`,
+/// synced, with `CLAUDE.md` sourced from its `source`.
+fn linked_offered_files(name: &str, source: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    let work = scratch.path("work/tropos");
+    offered_package(&work, "instructions/");
+    scratch.put(
+        "project/henia.toml",
+        &format!(
+            "[dependencies.tropos]\npath = \"{}\"\nlink = true\n\n[harness.claude.files]\n\"CLAUDE.md\" = {{ package = \"tropos\", source = \"{source}\" }}\n",
+            utf8(&work)
+        ),
+    );
+    scratch.ok(&["sync", "--no-install"]);
+    let stored = scratch.store().join("tropos/instructions");
+    assert!(
+        fs::symlink_metadata(&stored).is_ok_and(|meta| meta.file_type().is_symlink()),
+        "{name}: {} is not a link into the working tree",
+        stored.display()
+    );
+    scratch
+}
+
+#[test]
+fn build_sources_an_offered_file_of_a_linked_dependency() {
+    let scratch = linked_offered_files(
+        "build-sources-an-offered-file-of-a-linked-dependency",
+        "instructions/AGENTS.md",
+    );
+    let output = scratch.path("out");
+    let built = scratch.run(&scratch.project(), &["build", "--output", utf8(&output)]);
+    assert_eq!(built.status.code(), Some(0), "{}", text(&built));
+    assert_eq!(
+        read(&output.join("claude/CLAUDE.md")),
+        "# Instructions\n\nUse `/lib`.\n",
+        "the linked package's file renders as the harness file"
+    );
+}
+
+#[test]
+fn build_refuses_a_linked_dependency_file_that_links_out_of_its_offer() {
+    for (name, target) in [
+        ("linked-file-links-out-of-the-directory", "../secret.md"),
+        ("linked-file-links-out-of-the-working-tree", "outside"),
+    ] {
+        let scratch = linked_offered_files(name, "instructions/link.md");
+        let outside = scratch.put("outside.md", "# Outside\n");
+        let link = scratch.path("work/tropos/instructions/link.md");
+        let target = if target == "outside" {
+            outside
+        } else {
+            PathBuf::from(target)
+        };
+        std::os::unix::fs::symlink(&target, &link)
+            .unwrap_or_else(|err| panic!("{}: {err}", link.display()));
+        let output = scratch.path("out");
+        let built = scratch.run(&scratch.project(), &["build", "--output", utf8(&output)]);
+        assert!(
+            failed(&built) && stderr(&built).contains("instructions/link.md"),
+            "{name}: a linked source built: {:?}\n{}",
+            built.status.code(),
+            text(&built)
+        );
+        assert!(
+            !output.join("claude/CLAUDE.md").exists(),
+            "{name}: the link's target was written"
+        );
+    }
+}
+
+#[test]
+fn install_project_refuses_a_path_outside_the_project() {
+    for (name, path, outside, needle) in [
+        (
+            "install-path-home",
+            "~/agents-home",
+            "home/agents-home",
+            "agents-home",
+        ),
+        ("install-path-absolute", "", "outside-abs", "outside-abs"),
+        (
+            "install-path-dots",
+            "../outside-dots",
+            "outside-dots",
+            "outside-dots",
+        ),
+        ("install-path-link", "escape", "escape-target", "escape"),
+    ] {
+        let scratch = Scratch::new(name);
+        scratch.put("project/.henia/skills/own/SKILL.md", OWN_SKILL);
+        let outside = scratch.path(outside);
+        let path = if path.is_empty() {
+            utf8(&outside).to_owned()
+        } else {
+            path.to_owned()
+        };
+        if name == "install-path-link" {
+            fs::create_dir_all(&outside).unwrap_or_else(|err| panic!("{name}: {err}"));
+            std::os::unix::fs::symlink(&outside, scratch.project().join(&path))
+                .unwrap_or_else(|err| panic!("{name}: {err}"));
+        }
+        scratch.put(
+            "project/henia.toml",
+            &format!("[harness.claude]\n[install.claude]\npath = \"{path}\"\n"),
+        );
+        let installed = scratch.run(&scratch.project(), &["install"]);
+        assert!(
+            failed(&installed) && names(&stderr(&installed), &["claude", needle]),
+            "{name}: a project install to {path:?} ran: {:?}\n{}",
+            installed.status.code(),
+            text(&installed)
+        );
+        assert!(
+            !outside.exists() || entries(&outside).is_empty(),
+            "{name}: a project install wrote under {}",
+            outside.display()
+        );
+    }
+}
+
+#[test]
+fn only_install_global_sources_a_global_package_file() {
+    let scratch = Scratch::new("only-install-global-sources-a-global-package-file");
+    let tropos = scratch.data().join("henia/packages/global/tropos");
+    put(
+        &tropos.join("henia.toml"),
+        "[package]\nfiles = [\"AGENTS.md\"]\n",
+    );
+    put(&tropos.join("AGENTS.md"), "# Instructions\n");
+    put(&tropos.join("skills/own/SKILL.md"), OWN_SKILL);
+    let files = "[harness.claude.files]\n\"CLAUDE.md\" = { package = \"tropos\", source = \"AGENTS.md\" }\n";
+    fs::create_dir_all(scratch.home().join(".claude"))
+        .unwrap_or_else(|err| panic!(".claude: {err}"));
+
+    scratch.put("home/config/henia/henia.toml", files);
+    scratch.ok(&["install", "--global"]);
+    assert_eq!(
+        read(&scratch.home().join(".claude/CLAUDE.md")),
+        "# Instructions\n",
+        "install --global sources the global package's file"
+    );
+
+    scratch.put("project/henia.toml", files);
+    scratch.put("project/.henia/skills/own/SKILL.md", OWN_SKILL);
+    let output = scratch.path("out");
+    let built = scratch.run(&scratch.project(), &["build", "--output", utf8(&output)]);
+    assert!(
+        failed(&built) && stderr(&built).contains("tropos"),
+        "a project build sourced a global package's file: {:?}\n{}",
+        built.status.code(),
+        text(&built)
+    );
+    assert!(
+        !output.join("claude/CLAUDE.md").exists(),
+        "the global package's file reached the project build"
     );
 }

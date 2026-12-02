@@ -1274,34 +1274,210 @@ fn show_templates_skill_bodies() {
 }
 
 #[test]
-fn lint_loads_profiles_a_dependency_defines() {
-    let scratch = Scratch::new("lint-loads-profiles-a-dependency-defines");
+fn lint_loads_profiles_a_dependency_offers() {
+    let scratch = Scratch::new("lint-loads-profiles-a-dependency-offers");
     let project = scratch.project();
-    let key = henia::library::project_key(&project).to_string();
-    let store = scratch.data().join("henia/packages").join(key);
-    let profile = store.join("dep/.henia/harnesses/terse/transform.toml");
-    fs::create_dir_all(profile.parent().unwrap_or(&store))
-        .unwrap_or_else(|err| panic!("{}: {err}", profile.display()));
-    fs::write(&profile, "fields = ['name', 'description']\n")
-        .unwrap_or_else(|err| panic!("{}: {err}", profile.display()));
+    let dep = format!(
+        "home/data/henia/packages/{}/dep",
+        henia::library::project_key(&project)
+    );
+    scratch.put(
+        &format!("{dep}/henia.toml"),
+        "[package]\nprofiles = ['terse']\n",
+    );
+    scratch.put(
+        &format!("{dep}/.henia/harnesses/terse/transform.toml"),
+        "fields = ['name', 'description']\n",
+    );
     scratch.put(
         "project/skills/own/SKILL.md",
         "---\nname: own\ndescription: Own skill for tests.\n---\n\n# Own\n",
     );
+    let run = |profile: &str| {
+        scratch.put(
+            "project/henia.toml",
+            &format!("[harness.claude]\nprofile = \"{profile}\"\n"),
+        );
+        let built = scratch.run(&project, &["build", "--output", "out"]);
+        let linted = scratch.run(&project, &["lint", "skills"]);
+        (built, linted)
+    };
+
+    let (built, linted) = run("dep:terse");
+    assert_eq!(built.status.code(), Some(0), "build: {}", stderr(&built));
+    assert_eq!(
+        linted.status.code(),
+        Some(0),
+        "lint misses the dependency's offered profile: {}{}",
+        stdout(&linted),
+        stderr(&linted)
+    );
+
+    let (built, linted) = run("terse");
+    for (command, output) in [("build", built), ("lint", linted)] {
+        assert!(
+            matches!(output.status.code(), Some(1 | 2)),
+            "{command} resolved an unqualified profile to the dependency's: {}{}",
+            stdout(&output),
+            stderr(&output)
+        );
+    }
+}
+
+fn package_tables_fixture(name: &str, dependency: bool) -> Scratch {
+    let scratch = Scratch::new(name);
+    let tropos = if dependency {
+        format!(
+            "home/data/henia/packages/{}/tropos",
+            henia::library::project_key(&scratch.project())
+        )
+    } else {
+        "home/data/henia/packages/global/tropos".to_owned()
+    };
+    scratch.put(
+        &format!("{tropos}/henia.toml"),
+        "[harness.pi.tools]\nread = \"tropos_read\"\n[harness.pi.variables]\nteam = \"tropos\"\n[shared]\nteam = \"shared\"\n",
+    );
+    scratch.put(
+        &format!("{tropos}/skills/guide/SKILL.md"),
+        "---\nname: guide\ndescription: Guide.\n---\n\n# Guide\n\nUse `!read`. Team: {% if team is defined %}{{ team }}{% else %}none{% endif %}.\n",
+    );
     scratch.put(
         "project/henia.toml",
-        "[harness.claude]\nprofile = \"terse\"\n",
+        "[harness.pi.tools]\nread = \"project_read\"\n",
     );
-    let built = scratch.run(&project, &["build", "--output", "out"]);
-    assert_eq!(built.status.code(), Some(0), "build: {}", stderr(&built));
-    let output = scratch.run(&project, &["lint", "skills"]);
+    scratch
+}
+
+#[test]
+fn show_renders_package_skills_under_the_project_harness() {
+    for (name, dependency) in [
+        ("show-global-package-under-the-project-harness", false),
+        ("show-dependency-under-the-project-harness", true),
+    ] {
+        let scratch = package_tables_fixture(name, dependency);
+        let output = scratch.run_as("pi", &scratch.project(), &["show", "guide"]);
+        assert_eq!(output.status.code(), Some(0), "{name}: {}", stderr(&output));
+        assert_eq!(
+            stdout(&output),
+            "# Guide\n\nUse `project_read`. Team: none.\n",
+            "{name}: the package's own pi table or [shared] reached show"
+        );
+    }
+}
+
+#[test]
+fn preload_declares_package_preloads_under_the_project_harness() {
+    let scratch = package_tables_fixture("preload-package-under-the-project-harness", false);
+    let tropos = "home/data/henia/packages/global/tropos";
+    scratch.put(
+        &format!("{tropos}/skills/team/SKILL.md"),
+        "---\nname: team\ndescription: Team.\n---\n\nTeam: :team-preload[]\n",
+    );
+    scratch.put(
+        &format!("{tropos}/.henia/components/team-preload.md"),
+        "---\nform: text\nbody:\n  kind: none\n---\n!`echo {% if team is defined %}{{ team }}{% else %}none{% endif %}`\n",
+    );
+    scratch.put(
+        "project/henia.toml",
+        "[harness.pi.tools]\nread = \"project_read\"\n[harness.pi.variables]\nteam = \"project\"\n",
+    );
+    let preload = |command: &str| {
+        let output = scratch.run(
+            &scratch.project(),
+            &["preload", "--skill", "team", "--", command],
+        );
+        stdout(&output)
+    };
     assert_eq!(
-        output.status.code(),
-        Some(0),
-        "lint misses the dependency's profile: {}{}",
-        stdout(&output),
-        stderr(&output)
+        (preload("echo project"), preload("echo tropos")),
+        (
+            "```text\n$ echo project\nproject\n```\n".to_owned(),
+            "```text\n$ echo tropos\nhenia: blocked by henia/not-a-preload: team declares no such preload\n```\n"
+                .to_owned()
+        ),
+        "the package's own variables declared its preload"
     );
+}
+
+#[test]
+fn slots_join_package_slot_provides_only() {
+    let scratch = Scratch::new("slots-join-package-slot-provides-only");
+    scratch.put(
+        "home/data/henia/packages/global/acme/skills/lazy/SKILL.md",
+        "---\nname: lazy\ndescription: Lazy.\n---\n\n# Lazy\n",
+    );
+    scratch.put(
+        "project/.henia/skills/review/SKILL.md",
+        "---\nname: review\ndescription: Review.\nhenia:\n  slots:\n    review.lenses:\n---\n\n# Review\n\n:slot[review.lenses]\n",
+    );
+    for (table, want) in [
+        (
+            "[package.slots.\"review.lenses\"]",
+            "review.lenses\tglobal\thenia show acme:lazy\n",
+        ),
+        ("[slots.\"review.lenses\"]", "review.lenses\tnone\t-\n"),
+    ] {
+        scratch.put(
+            "home/data/henia/packages/global/acme/henia.toml",
+            &format!("{table}\nprovide = [\"acme:lazy\"]\n"),
+        );
+        let output = scratch.run(&scratch.project(), &["slots", "review.lenses"]);
+        assert_eq!(
+            (stdout(&output).as_str(), output.status.code()),
+            (want, Some(0)),
+            "{table}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn lint_checks_the_package_manifest() {
+    let scratch = Scratch::new("lint-checks-the-package-manifest");
+    let project = scratch.project();
+    scratch.put(
+        "project/skills/own/SKILL.md",
+        "---\nname: own\ndescription: Own skill for tests.\n---\n\n# Own\n",
+    );
+    scratch.put("project/instructions/AGENTS.md", "# Agents\n");
+    scratch.put(
+        "project/.henia/harnesses/terse/transform.toml",
+        "[skill]\nfields = [\"name\", \"description\"]\n",
+    );
+    scratch.put(
+        "project/.henia/harnesses/configured/transform.toml",
+        "[skill]\nfields = [\"name\", \"description\"]\n\n[config.files.main]\npath = \"settings.json\"\nformat = \"json\"\n",
+    );
+    let lint = |manifest: &str| {
+        scratch.put("project/henia.toml", manifest);
+        let output = scratch.run(&project, &["lint"]);
+        (
+            format!("{}{}", stdout(&output), stderr(&output)),
+            output.status.code(),
+        )
+    };
+
+    let (report, code) = lint(
+        "[package]\nartifacts = [\"skills\"]\nprofiles = [\"terse\"]\nfiles = [\"instructions/AGENTS.md\", \"instructions/\"]\nlint = true\nrequires = []\n\n[package.slots.\"review.lenses\"]\nprovide = []\n",
+    );
+    assert_eq!(code, Some(0), "a valid manifest: {report}");
+
+    for (manifest, named) in [
+        (
+            "[package]\nfiles = [\"instructions/missing.md\"]\n",
+            "instructions/missing.md",
+        ),
+        ("[package]\nprofiles = [\"ghost\"]\n", "ghost"),
+        ("[package]\nrequires = [\"absent\"]\n", "absent"),
+        ("[package]\nprofiles = [\"configured\"]\n", "configured"),
+    ] {
+        let (report, code) = lint(manifest);
+        assert!(
+            matches!(code, Some(1 | 2)) && report.contains(named),
+            "lint passed {manifest:?}: {code:?}\n{report}"
+        );
+    }
 }
 
 #[test]

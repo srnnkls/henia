@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::{BuildError, HarnessBuild, OutputContent, OutputFile, OutputOrigin, Published};
+use crate::artifact::Confinement;
 use crate::config::{Clean, Config};
 use crate::host::{Host, HostError};
 use crate::library::{Library, Tier};
@@ -26,15 +27,13 @@ pub(super) fn publish(
         .iter()
         .find(|package| package.tier() == Tier::Project)
         .map(|package| package.root().to_owned());
-    let tables = super::harness::tables(library, config, &super::RenderContext::Build);
+    let tables = config.harnesses().tables();
     let harnesses = builds
         .iter()
         .map(|build| {
             let harness = tables
                 .get(build.harness())
-                .map(|(table, owner)| {
-                    super::harness::harness_config(build.harness(), table, owner, layers)
-                })
+                .map(|table| super::harness::harness_config(build.harness(), table, config, layers))
                 .transpose()?;
             Ok((build.harness().clone(), harness))
         })
@@ -358,6 +357,35 @@ impl<H: Host> Writer<'_, H> {
     }
 }
 
+/// Refuses `source` when its real path leaves `confined`.
+fn confine(
+    host: &impl Host,
+    source: &Path,
+    confined: Option<&Confinement>,
+) -> Result<(), HostError> {
+    let Some(confined) = confined else {
+        return Ok(());
+    };
+    let real = host.canonicalize(source)?;
+    let mut tree = host.canonicalize(&confined.manifest)?;
+    for _ in 0..confined.depth {
+        tree.pop();
+    }
+    let offer = host.canonicalize(&tree.join(&confined.offer))?;
+    for bound in [tree, offer] {
+        if !real.starts_with(&bound) {
+            return Err(HostError::Io {
+                path: source.to_owned(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("links out of {}", bound.display()),
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// The bytes and mode of `file`: its bytes, a copy of its source, or its
 /// support source below `root` expanded for `config` with the `served`
 /// skills, else with its replacements alone.
@@ -384,6 +412,7 @@ pub(crate) fn materialize(
                 Some(root) if source.is_relative() => root.join(source),
                 _ => source.clone(),
             };
+            confine(host, &source, file.confined.as_ref())?;
             let bytes = host.read(&source)?;
             let bytes = match config {
                 Some(config) => {

@@ -8,17 +8,20 @@ use std::process::Command;
 use henia::artifact::Source;
 use henia::component::{self, DeclOrigin, Declaration};
 use henia::config::{
-    self, Config, Environment, Layer, LayerOrigin, LocalOf, RuntimeSettings, RuntimeSources,
+    self, ArtifactKind, Config, Environment, Layer, LayerOrigin, LocalOf, RuntimeSettings,
+    RuntimeSources,
 };
 use henia::deps::StoreKey;
 use henia::host::{Host, HostError, System, wire::Directories};
 use henia::install::{InstallRecord, Location, RecordSet};
-use henia::library::{self, Library, Package, PackageConfig, PackageSettings, Tier};
+use henia::library::{
+    self, Library, Package, PackageConfig, PackageManifest, PackageSettings, Tier,
+};
 use henia::lint::LayerSource;
 use henia::name::{HarnessName, NonEmpty, PackageName, ProfileName};
 use henia::problem::Problem;
 use henia::profile::{Extensions, ProfileLayers, wire::HarnessTable};
-use henia::runtime::{self, Caller, CallerEnv, InstalledRevisions, PackageLayers};
+use henia::runtime::{self, Caller, CallerEnv, InstalledRevisions};
 
 use crate::failure::Failure;
 
@@ -76,29 +79,15 @@ impl Context {
     }
 
     /// The merged config with `path` as the project layer: the defaults,
-    /// the user henia.toml and its `.local`, the project's and its
-    /// `.local`, then `extra`; and the read layers, highest precedence
-    /// first. A missing `path` is an error when `required`.
+    /// the project's henia.toml and its `.local`, then `extra`; and the read
+    /// layers, highest precedence first. The user henia.toml reaches only a
+    /// global install. A missing `path` is an error when `required`.
     pub(crate) fn config(
         &self,
         path: &Path,
         required: bool,
         extra: &[Layer],
     ) -> Result<Loaded, Failure> {
-        let mut files = self.user_layers().to_vec();
-        files.extend([
-            (path.to_owned(), LayerOrigin::Project(path.to_owned())),
-            (
-                henia::deps::local(path),
-                LayerOrigin::Local(LocalOf::Project(path.to_owned())),
-            ),
-        ]);
-        self.config_of(&files, required.then_some(path), extra)
-    }
-
-    /// The merged config of the project henia.toml at `path` and its
-    /// `.local` alone.
-    pub(crate) fn project_only(&self, path: &Path) -> Result<Config, Failure> {
         let files = [
             (path.to_owned(), LayerOrigin::Project(path.to_owned())),
             (
@@ -106,7 +95,7 @@ impl Context {
                 LayerOrigin::Local(LocalOf::Project(path.to_owned())),
             ),
         ];
-        Ok(self.config_of(&files, Some(path), &[])?.config)
+        self.config_of(&files, required.then_some(path), extra)
     }
 
     /// The merged config of the user henia.toml and its `.local` alone.
@@ -213,7 +202,7 @@ impl Context {
         let project_root = self.project.join(".henia");
         let path = self.package_config_path();
         let mut packages = vec![self.project_package(project_root, &path)];
-        packages.extend(self.packages(self.config_path().ok().as_deref(), extra));
+        packages.extend(self.packages(extra));
         library::open(packages)
     }
 
@@ -235,21 +224,15 @@ impl Context {
         .unwrap_or_else(|| self.project.join("henia.toml"))
     }
 
-    /// The packages besides the project's: its dependencies, under the
-    /// project config at `config`, the `extra` package roots and the global
-    /// packages.
-    pub(crate) fn packages(
-        &self,
-        config: Option<&Path>,
-        extra: &[PathBuf],
-    ) -> Vec<(Package, Vec<Source>)> {
+    /// The packages besides the project's: its dependencies, the `extra`
+    /// package roots and the global packages.
+    pub(crate) fn packages(&self, extra: &[PathBuf]) -> Vec<(Package, Vec<Source>)> {
         let mut packages = Vec::new();
         for root in self.dependency_roots(&self.package_config_path()) {
-            packages.extend(self.read_package(root, Tier::Dependency, config));
+            packages.extend(self.read_package(root, Tier::Dependency));
         }
         for root in extra {
-            let root = std::path::absolute(root).unwrap_or_else(|_| root.clone());
-            packages.extend(self.read_package(root, Tier::Global, None));
+            packages.extend(self.read_package(absolute(root), Tier::Global));
         }
         packages.extend(self.global_packages());
         packages
@@ -259,7 +242,7 @@ impl Context {
     pub(crate) fn global_packages(&self) -> Vec<(Package, Vec<Source>)> {
         self.global_roots()
             .into_iter()
-            .filter_map(|root| self.read_package(root, Tier::Global, None))
+            .filter_map(|root| self.read_package(root, Tier::Global))
             .collect()
     }
 
@@ -308,33 +291,22 @@ impl Context {
         library::store_key(key, &files)
     }
 
-    /// The package at `root` named by its directory, with its own config;
-    /// a dependency's under the project config at `project`.
-    fn read_package(
-        &self,
-        root: PathBuf,
-        tier: Tier,
-        project: Option<&Path>,
-    ) -> Option<(Package, Vec<Source>)> {
+    /// The package at `root` named by its directory, with its manifest and
+    /// its own components.
+    fn read_package(&self, root: PathBuf, tier: Tier) -> Option<(Package, Vec<Source>)> {
         let name = package_name(root.file_name()?.to_str()?)?;
-        let config = [
-            root.join("henia.toml"),
-            root.join(".henia").join("henia.toml"),
-        ]
-        .into_iter()
-        .find(|candidate| candidate.is_file());
-        let settings = match config {
-            Some(path) => self.package_settings(
-                &name,
-                &path,
-                &root,
-                project.filter(|_| tier == Tier::Dependency),
-            ),
-            None => PackageSettings::Unconfigured,
-        };
-        Some(self.package(name, tier, root, settings))
+        let settings = self.package_settings(&name, &root);
+        let (declarations, _) =
+            component::load(&self.host, Some(library::project_root(&root)), None);
+        let (package, sources) = self.package(name, tier, root, settings);
+        Some((
+            package.with_components(own_components(&declarations)),
+            sources,
+        ))
     }
 
+    /// The package `name` of `tier` at `root` with `settings`, and the
+    /// sources of the artifacts it offers.
     pub(crate) fn package(
         &self,
         name: PackageName,
@@ -342,8 +314,45 @@ impl Context {
         root: PathBuf,
         settings: PackageSettings,
     ) -> (Package, Vec<Source>) {
-        let sources = self.sources(&root);
+        let sources = self
+            .sources(&root)
+            .into_iter()
+            .filter(|source| {
+                [
+                    ArtifactKind::Skills,
+                    ArtifactKind::Commands,
+                    ArtifactKind::Agents,
+                ]
+                .into_iter()
+                .find(|kind| source.path().starts_with(root.join(kind.to_string())))
+                .is_none_or(|kind| settings.offers_artifacts(kind))
+            })
+            .collect();
         (Package::new(name, tier, root, settings), sources)
+    }
+
+    /// The settings of the package `name` at `root`: its henia.toml's
+    /// manifest, else unconfigured.
+    pub(crate) fn package_settings(&self, name: &PackageName, root: &Path) -> PackageSettings {
+        match manifest_path(root) {
+            Some(path) => self.manifest(name, &path),
+            None => PackageSettings::Unconfigured,
+        }
+    }
+
+    /// The `[package]` manifest of the package `name`'s henia.toml at
+    /// `path`.
+    fn manifest(&self, name: &PackageName, path: &Path) -> PackageSettings {
+        let text = match self.text(path) {
+            Ok(text) => text.unwrap_or_default(),
+            Err(failure) => return broken(path, &failure),
+        };
+        Layer::package(LayerOrigin::Package(name.clone(), path.to_owned()), &text)
+            .and_then(|layer| PackageManifest::parse(path.to_owned(), &layer))
+            .map_or_else(
+                |problems| broken_with(path, problems),
+                |manifest| PackageSettings::Manifest(Box::new(manifest)),
+            )
     }
 
     /// The files of the package at `root`: its skills, commands and
@@ -381,119 +390,26 @@ impl Context {
             .collect()
     }
 
-    /// The project package's settings: the project config, its harness
-    /// tables as written and its components.
+    /// The project package's settings: the project config and its harness
+    /// tables as written.
     pub(crate) fn project_settings(&self, path: &Path) -> PackageSettings {
         let loaded = match self.config(path, false, &[]) {
             Ok(loaded) => loaded,
             Err(failure) => return broken(path, &failure),
         };
-        let harnesses = self.harness_tables(path);
-        let components = own_components(&self.declarations());
         PackageSettings::Configured(Box::new(PackageConfig::new(
             path.to_owned(),
-            loaded.config.clone(),
-            harnesses,
-            loaded.config.slots().clone(),
-            components,
-        )))
-    }
-
-    /// A package's settings: its henia.toml and `.local` under the user's,
-    /// then, for a dependency, the tables of the harnesses it configures in
-    /// the project config at `project`.
-    fn package_settings(
-        &self,
-        name: &PackageName,
-        path: &Path,
-        root: &Path,
-        project: Option<&Path>,
-    ) -> PackageSettings {
-        let user = self.user_config();
-        let files = [
-            (
-                path.to_owned(),
-                LayerOrigin::Package(name.clone(), path.to_owned()),
-            ),
-            (
-                henia::deps::local(path),
-                LayerOrigin::Local(LocalOf::Package(name.clone(), path.to_owned())),
-            ),
-            (user.clone(), LayerOrigin::User(user.clone())),
-            (
-                henia::deps::local(&user),
-                LayerOrigin::Local(LocalOf::User(user.clone())),
-            ),
-        ];
-        let mut layers = vec![Layer::defaults()];
-        for (file, origin) in files {
-            match self.text(&file) {
-                Ok(Some(text)) => match Layer::parse(origin, &text) {
-                    Ok(layer) => layers.push(layer),
-                    Err(problems) => return broken_with(path, problems),
-                },
-                Ok(None) => {}
-                Err(failure) => return broken(path, &failure),
-            }
-        }
-        if let Some(project) = project {
-            layers.extend(self.project_override(path, project));
-        }
-        let config = match self.merge(layers) {
-            Ok(config) => config,
-            Err(problems) => return broken_with(path, problems),
-        };
-        let project_root = library::project_root(root);
-        let (declarations, _) = component::load(&self.host, Some(project_root), None);
-        PackageSettings::Configured(Box::new(PackageConfig::new(
-            path.to_owned(),
-            config.clone(),
+            loaded.config,
             self.harness_tables(path),
-            config.slots().clone(),
-            own_components(&declarations),
         )))
     }
 
-    /// The tables of the project config at `project` and its `.local` of
-    /// the harnesses the package config at `package` or its `.local`
-    /// declares, without the keys that assign modes and the support files,
-    /// which the build roots in the project.
-    fn project_override(&self, package: &Path, project: &Path) -> Vec<Layer> {
-        let tables = |path: &Path| {
-            self.text(path)
-                .ok()
-                .flatten()
-                .and_then(|text| toml::from_str::<config::wire::HeniaToml>(&text).ok())
-                .and_then(|table| table.harness)
-                .unwrap_or_default()
-        };
-        let own: Vec<String> = [package.to_owned(), henia::deps::local(package)]
-            .iter()
-            .flat_map(|path| tables(path).into_keys())
-            .collect();
-        [project.to_owned(), henia::deps::local(project)]
-            .into_iter()
-            .filter_map(|path| {
-                let harness: BTreeMap<String, HarnessTable> = tables(&path)
-                    .into_iter()
-                    .filter(|(name, _)| own.contains(name))
-                    .map(|(name, table)| {
-                        let table = HarnessTable {
-                            files: None,
-                            ..without_modes(table)
-                        };
-                        (name, table)
-                    })
-                    .collect();
-                (!harness.is_empty()).then(|| {
-                    let table = config::wire::HeniaToml {
-                        harness: Some(harness),
-                        ..config::wire::HeniaToml::default()
-                    };
-                    Layer::new(LayerOrigin::ProjectOverride(path), table)
-                })
-            })
-            .collect()
+    /// The user's consumer config: `config` and the user henia.toml's
+    /// harness tables as written.
+    pub(crate) fn user_consumer(&self, config: Config) -> PackageConfig {
+        let user = self.user_config();
+        let harnesses = self.harness_tables(&user);
+        PackageConfig::new(user, config, harnesses)
     }
 
     /// The `[harness.X]` tables of the henia.toml at `path`, as written.
@@ -521,50 +437,53 @@ impl Context {
         component::load(&self.host, Some(&self.project), Some(&self.dirs.config)).0
     }
 
-    /// Each package's profile layers: the user's, and those below the
-    /// package's project root.
-    pub(crate) fn package_layers(&self, library: &Library) -> PackageLayers {
-        PackageLayers::new(library, |project| self.profile_layers_at(project))
-    }
-
-    /// The user's `transform.toml` profile layers and those of the project
-    /// at `project`.
-    fn profile_layers_at(&self, project: &Path) -> ProfileLayers {
+    /// The profile layers the project reads: the user's and the project's,
+    /// with the profiles its dependencies, the `extra` package roots and
+    /// the global packages offer.
+    pub(crate) fn profile_layers(&self, extra: &[PathBuf]) -> ProfileLayers {
+        let mut roots = self.dependencies();
+        roots.extend(extra.iter().map(|root| absolute(root)));
+        roots.extend(self.global_roots());
         ProfileLayers::new(
             self.profiles_in(&self.dirs.config.join("harnesses")),
-            self.profiles_in(&project.join(".henia").join("harnesses")),
+            self.profiles_in(&self.project.join(".henia").join("harnesses")),
         )
+        .with_packages(self.offered_profiles(&roots))
     }
 
-    /// The profile layers a build reads: the user's, and the project's with
-    /// each profile only a package root in `roots` defines.
-    pub(crate) fn build_profile_layers(&self, roots: &[PathBuf]) -> ProfileLayers {
-        let project = self.profiles_in(&self.project.join(".henia").join("harnesses"));
-        self.profile_layers_over(project, roots)
-    }
-
-    /// The profile layers a global install reads: the user's, and those of
-    /// the global packages.
+    /// The profile layers a global install reads: the user's, with the
+    /// profiles the global packages offer.
     pub(crate) fn global_profile_layers(&self) -> ProfileLayers {
-        self.profile_layers_over(BTreeMap::new(), &self.global_roots())
-    }
-
-    /// The user's profile layer, and `project` with each profile only a
-    /// package root in `roots` defines.
-    fn profile_layers_over(
-        &self,
-        mut project: BTreeMap<ProfileName, String>,
-        roots: &[PathBuf],
-    ) -> ProfileLayers {
-        for root in roots {
-            for (name, text) in self.profiles_in(&root.join(".henia").join("harnesses")) {
-                project.entry(name).or_insert(text);
-            }
-        }
         ProfileLayers::new(
             self.profiles_in(&self.dirs.config.join("harnesses")),
-            project,
+            BTreeMap::new(),
         )
+        .with_packages(self.offered_profiles(&self.global_roots()))
+    }
+
+    /// The `transform.toml` of each profile the package at each of `roots`
+    /// offers, the first package of a name winning.
+    fn offered_profiles(
+        &self,
+        roots: &[PathBuf],
+    ) -> BTreeMap<PackageName, BTreeMap<ProfileName, String>> {
+        let mut offered = BTreeMap::new();
+        for root in roots {
+            let Some(name) = root.file_name().and_then(|dir| package_name(dir.to_str()?)) else {
+                continue;
+            };
+            let PackageSettings::Manifest(manifest) = self.package_settings(&name, root) else {
+                continue;
+            };
+            let profiles = self.profiles_in(&root.join(".henia").join("harnesses"));
+            offered.entry(name).or_insert_with(|| {
+                profiles
+                    .into_iter()
+                    .filter(|(profile, _)| manifest.profiles().contains(profile))
+                    .collect()
+            });
+        }
+        offered
     }
 
     /// The `transform.toml` of each profile directory in `dir`.
@@ -680,7 +599,7 @@ fn project_root() -> PathBuf {
 
 /// The package a directory holds, named after it; characters a package
 /// name cannot hold become `-`.
-fn package_name(dir: &str) -> Option<PackageName> {
+pub(crate) fn package_name(dir: &str) -> Option<PackageName> {
     dir.parse().ok().or_else(|| {
         let kept: String = dir
             .to_lowercase()
@@ -726,18 +645,19 @@ fn frontmatter_of(text: &str) -> &str {
         .unwrap_or("")
 }
 
-/// `table` without the keys of its artifact tables that assign modes.
-pub(crate) fn without_modes(mut table: HarnessTable) -> HarnessTable {
-    for modes in [&mut table.skills, &mut table.agents, &mut table.commands]
-        .into_iter()
-        .flatten()
-    {
-        modes.default = None;
-        modes.static_names = None;
-        modes.dynamic = None;
-        modes.hybrid = None;
-    }
-    table
+/// The henia.toml of the package at `root`: `henia.toml`, else
+/// `.henia/henia.toml`.
+fn manifest_path(root: &Path) -> Option<PathBuf> {
+    [
+        root.join("henia.toml"),
+        root.join(".henia").join("henia.toml"),
+    ]
+    .into_iter()
+    .find(|candidate| candidate.is_file())
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
 }
 
 /// The declarations a package adds to the built-ins.
@@ -749,7 +669,8 @@ fn own_components(declarations: &[Declaration]) -> Vec<Declaration> {
         .collect()
 }
 
-/// The sources of `config`'s harness files, below `project`.
+/// The sources of `config`'s harness files, below `project`; a file a
+/// package offers is the package's.
 pub(crate) fn support_sources<'a>(
     project: &'a Path,
     config: &'a Config,
@@ -759,6 +680,7 @@ pub(crate) fn support_sources<'a>(
         .tables()
         .values()
         .flat_map(|table| table.files.iter().flatten())
+        .filter(|(_, file)| file.package.is_none())
         .filter_map(|(_, file)| file.source.as_ref())
         .map(|source| project.join(source))
 }

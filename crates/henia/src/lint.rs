@@ -386,10 +386,7 @@ impl LayerSource {
             LayerOrigin::User(path)
             | LayerOrigin::Project(path)
             | LayerOrigin::Package(_, path)
-            | LayerOrigin::ProjectOverride(path)
-            | LayerOrigin::Local(
-                LocalOf::User(path) | LocalOf::Project(path) | LocalOf::Package(_, path),
-            ) => Some(path),
+            | LayerOrigin::Local(LocalOf::User(path) | LocalOf::Project(path)) => Some(path),
         }
     }
 }
@@ -668,7 +665,7 @@ pub fn lint(
     env: &LintEnv,
 ) -> Result<LintOutcome, LintError> {
     let names: Vec<HarnessName> = builds.iter().map(|build| build.harness().clone()).collect();
-    let tables = views::Tables::new(library, config, &names);
+    let tables = views::Tables::new(config, &names);
     let (views, failed) = views::views(library, config, declarations, &tables, &env.profiles);
     let project_config = texts
         .iter()

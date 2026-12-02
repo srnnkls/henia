@@ -213,9 +213,7 @@ as the long form where sugar would read back differently; see
 Without a `[harness]` table, a build writes all eleven bundled profiles.
 Declaring harnesses selects only those, and `--harness claude,codex` narrows
 the selection further. A harness named after a bundled profile inherits its
-bundled settings, `profile` among them. When a skill package dependency
-configures harnesses, the build writes only the harnesses the project or a
-dependency configures; see [dependencies](#dependencies).
+bundled settings, `profile` among them.
 
 | Profile | Writes |
 | --- | --- |
@@ -256,19 +254,35 @@ The `claude-agent` profile lives at `.henia/harnesses/claude-agent/transform.tom
 `config` renders the harness's configuration files, such as Codex's
 `config.toml` or Claude Code's `settings.json` and `.mcp.json`, from `[shared]`
 and `[harness.<name>.config]`, with defaults the harness may change from
-`[harness.<name>.default_config]`. Unrelated to `[lint.config]`, which
+`[harness.<name>.default_config]`. The harness decides its config files and
+built-in commands and agents: they come from its preset's profile, with the
+user and project profile layers of that name, while `profile` picks only the
+transform of its documents and the default `directives`. So `pi` and `omp`
+sharing one profile still write `~/.pi/agent/settings.json` and
+`~/.omp/agent/config.yml`. Unrelated to `[lint.config]`, which
 configures lint rules. [Harness configuration](vendor-profiles.md#harness-configuration)
 covers both tables.
 
 ## Extra files
 
 `[harness.<name>.files]` copies support documents into a harness tree, as
-with `AGENTS.md` above. The source resolves inside the input directory, or
-inside the skill package whose harness lists the file, and the destination
-inside the harness root. A file only the user henia.toml lists belongs to the
-user's harness homes: `henia install --global` resolves it in
-the user config directory, `$HENIA_CONFIG_DIR` or else `~/.config/henia/`,
-and project builds leave it out. Markdown sources render their references
+with `AGENTS.md` above. The source resolves inside the input directory and the
+destination inside the harness root. A source a package offers in its
+`[package] files` is named with the package:
+
+```toml
+[harness.claude.files]
+"CLAUDE.md" = { package = "tropos", source = "instructions/AGENTS.md" }
+```
+
+A project build sources a package's file only from the project's dependencies,
+`henia install --global` only from the global packages. A file the package
+does not offer fails the build, and so does an offered file whose real path,
+through a symlink, leaves the offered file or directory or the package. The
+files the user
+henia.toml lists belong to the user's harness homes: `henia install --global`
+resolves a plain source in the user config directory, `$HENIA_CONFIG_DIR` or
+else `~/.config/henia/`, and project builds never read them. Markdown sources render their references
 in the harness's syntax and resolve their directives first; `replace` then
 applies literal replacements, all at once. Other sources copy verbatim apart
 from `replace`.
@@ -328,47 +342,77 @@ an error.
 
 ## Dependencies
 
-A project with skill package dependencies builds them with its own skills.
-When no dependency configures a harness, the project's harnesses render every
-package, and each dependency's skills take its own harness `variables`,
-`tools` and `references` as defaults, which the project's harness of the same
-name overrides key by key.
+A project with skill package dependencies builds them with its own skills,
+every package under the project's harness tables: their skill modes,
+`variables`, `tools`, `references`, `strict`, profiles and files. A
+dependency's `[harness.*]`, `[slots]`, `[dependencies]`, `[shared]` and
+`henia.local.toml` stay its own, read only when the package is itself the
+project. Each package's documents expand with its own `.henia/components/`,
+whether or not it has a `henia.toml`.
 
-A harness that a dependency configures renders as `henia install --global`
-renders it: with that dependency's harness configuration, skill modes, agents
-and `files`, its profiles resolved from its `.henia/harnesses/` and its file
-sources from its own tree. The other packages, the project's included, render as its
-dependencies. The user henia.toml merges over the dependency's configuration,
-then the project's `[harness.<name>]` table over both key by key, so a project with Tropos as a dependency and only
-`[harness.claude.variables]` builds Tropos's Claude harness with those
-variables. When several dependencies configure one harness, their outputs
-merge, and a file two of them write differently fails the build.
-
-The project's harness table assigns modes only to what it lists. A skill,
-command or agent it names in `static`, `hybrid` or `dynamic` takes that mode,
-whichever package it comes from. The project's own unlisted artifacts take the
-table's `default`, and are static without one; its lists never make them
-dynamic. The configuring package's `default` and lists keep governing its own
-and the other dependencies' unlisted artifacts, so this project table builds
-the dependency `impeccable` static and changes nothing else:
+A skill, command or agent the project's harness table lists in `static`,
+`hybrid` or `dynamic` takes that mode, whichever package it comes from; the
+rest take the table's `default`. This table builds the dependency `impeccable`
+static and every other skill dynamic:
 
 ```toml
 [harness.claude.skills]
 static = ["impeccable"]
 ```
 
-A configuring package's `strict` covers its own artifacts only. The other
-packages, the project's included, render strictly only when the project's table
-sets `strict`; otherwise their unsupported frontmatter stays a warning.
+### Package manifest
+
+A package offers its consumers only what its `[package]` section declares:
+
+```toml
+[package]
+artifacts = ["skills", "agents"]
+profiles = ["pi-omp"]
+files = ["instructions/AGENTS.md", "templates/"]
+lint = true
+requires = ["loqui"]
+
+[package.slots."implement.approach"]
+provide = ["ponytail:ponytail"]
+```
+
+| Key | Offers |
+|---|---|
+| `artifacts` | the artifact directories consumers load; default `skills`, `commands` and `agents` |
+| `profiles` | the `.henia/harnesses/` profiles consumers name `<package>:<profile>`; default none; a preset's name is not offerable |
+| `files` | package-relative files consumers source as `{ package, source }`; a trailing `/` offers a directory; default none |
+| `lint` | whether the `.henia/lint/` modules join consumers' lint, named after the package; default true |
+| `requires` | the `[dependencies]` entries consumers sync with the package; a consumer's own declaration of a name wins |
+| `[package.slots."<slot>"]` | `provide` entries, as `[slots]` gives them for the project |
+
+A missing `[package]` equals an empty one, so a package without a `henia.toml`
+keeps offering its skills, commands, agents and lint modules.
+
+A consumer names an offered profile `<package>:<profile>` in
+`[harness.<name>]` and in its `skills`, `agents` and `commands` tables. An
+unqualified name resolves through the bundled, user and project profiles
+only, never a package's:
+
+```toml
+[harness.pi]
+profile = "tropos:pi-omp"
+```
+
+In the package's own repository, `henia lint` checks the manifest: each
+offered file and profile exists, each `requires` entry is a `[dependencies]`
+entry, and no offered profile declares `[config]` or takes a preset's name.
 
 ## Configuration
 
-Henia merges the bundled defaults, `~/.config/henia/henia.toml`, then the
-project's `henia.toml`. `HENIA_CONFIG_DIR` replaces `~/.config/henia/` as the
-directory of the user henia.toml, its `.local`, components and profiles. A package that configures a harness merges between the
-defaults and the user henia.toml, so the user's personal settings override the
-package's in `henia install --global`, and a project's harness table overrides
-both. Tables merge recursively, scalars override (`false` included), and arrays
+Henia merges the bundled defaults with one config. A project workflow, such as
+`build`, `install`, `lint` or `show`, reads the project's `henia.toml` and its
+`henia.local.toml`; `henia install --global` reads the user
+`~/.config/henia/henia.toml` and its `.local`. The two never layer: user
+harness tables, files and `config` reach only the user's harness homes, and
+the project's only the project's directories. `HENIA_CONFIG_DIR` replaces
+`~/.config/henia/` as the directory of the user henia.toml, its `.local`,
+components and profiles; user components and profiles serve project builds as
+well. A dependency's `henia.toml` contributes only its `[package]`. Tables merge recursively, scalars override (`false` included), and arrays
 concatenate, except under `artifacts`, `[shared]` and
 `[harness.<name>.config]`, where a later array replaces an earlier one. The
 native arrays a profile's config file lists in `extend`, such as each event

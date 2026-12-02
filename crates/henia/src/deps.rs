@@ -376,9 +376,13 @@ pub struct StoreLayout {
     pub home: PathBuf,
 }
 
-/// The package resources each dependency's skills declare.
+/// The package resources each dependency's skills declare, and the files
+/// a dependency taken by skills offers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CarriedResources(BTreeMap<PackageName, Vec<Carried>>);
+pub struct CarriedResources {
+    resources: BTreeMap<PackageName, Vec<Carried>>,
+    offered: BTreeMap<PackageName, Vec<String>>,
+}
 
 /// A package resource placed inside a skill.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -734,9 +738,19 @@ pub fn read(
 ) -> Result<Vec<Dependency>, Vec<DepsError>> {
     let manifest: wire::Manifest =
         toml::from_str(text).map_err(|error| vec![DepsError::Syntax(error.to_string())])?;
+    declare(manifest.dependencies, manifest_dir, home)
+}
+
+/// The dependencies of the `[dependencies]` `entries`, as [`read`] expands
+/// them.
+fn declare(
+    entries: impl IntoIterator<Item = (String, wire::Dependency)>,
+    manifest_dir: &Path,
+    home: &Path,
+) -> Result<Vec<Dependency>, Vec<DepsError>> {
     let mut problems = Vec::new();
     let mut declared = Vec::new();
-    for (key, mut wire) in manifest.dependencies {
+    for (key, mut wire) in entries {
         let name = match key.parse::<PackageName>() {
             Ok(name) => name,
             Err(source) => {
@@ -935,8 +949,12 @@ fn phora_manifest(
         if dependency.contents == Contents::Transitive {
             out.push_str("transitive = true\n");
         }
+        let offered = carried
+            .offered
+            .get(&dependency.name)
+            .map_or(&[][..], Vec::as_slice);
         let carried = carried
-            .0
+            .resources
             .get(&dependency.name)
             .map_or(&[][..], Vec::as_slice);
         if let skills @ [_, ..] = dependency.skills() {
@@ -944,6 +962,7 @@ fn phora_manifest(
                 .into_iter()
                 .chain(skills.iter().map(|skill| format!("skills/{skill}/")))
                 .chain(carried.iter().map(|resource| resource.source.clone()))
+                .chain(offered.iter().cloned())
                 .map(|path| quote(&path))
                 .collect();
             let _ = writeln!(out, "include = [{}]", include.join(", "));
@@ -1173,6 +1192,81 @@ fn declared_in(host: &impl Host, path: &Path, home: &Path) -> Result<Declared, S
         .collect())
 }
 
+/// The manifest package loading selects in the package at `root`, its
+/// `henia.toml`, else `.henia/henia.toml`, with its text.
+fn package_manifest(host: &impl Host, root: &Path) -> Result<Option<(PathBuf, String)>, HostError> {
+    for candidate in [root.join("henia.toml"), root.join(".henia/henia.toml")] {
+        if let Some(bytes) = read_optional(host, &candidate)? {
+            return Ok(Some((
+                candidate,
+                String::from_utf8_lossy(&bytes).into_owned(),
+            )));
+        }
+    }
+    Ok(None)
+}
+
+/// The `[package]` of the package manifest `text` read from `path`, and the
+/// `[dependencies]` entries it requires, unparsed.
+fn package_section(
+    path: &Path,
+    text: &str,
+) -> Result<(wire::Requires, Vec<(String, toml::Value)>), SyncError> {
+    let failed = |message: String| SyncError::Manifest {
+        path: path.to_owned(),
+        problems: vec![DepsError::Syntax(message)],
+    };
+    let mut table: toml::Table = toml::from_str(text).map_err(|error| failed(error.to_string()))?;
+    let package: wire::Requires = match table.remove("package") {
+        Some(package) => package
+            .try_into()
+            .map_err(|error| failed(format!("[package]: {error}")))?,
+        None => wire::Requires::default(),
+    };
+    let required = match table.remove("dependencies") {
+        Some(toml::Value::Table(entries)) => entries
+            .into_iter()
+            .filter(|(name, _)| package.requires.contains(name))
+            .collect(),
+        _ => Vec::new(),
+    };
+    Ok((package, required))
+}
+
+/// The dependencies the manifest package loading selects in the stored
+/// package at `root` declares and names in its `[package] requires`, with
+/// that manifest; none without a manifest.
+fn required_in(
+    host: &impl Host,
+    root: &Path,
+    home: &Path,
+) -> Result<Option<(PathBuf, Vec<Dependency>)>, SyncError> {
+    let Some((path, text)) = package_manifest(host, root)? else {
+        return Ok(None);
+    };
+    let failed = |problems| SyncError::Manifest {
+        path: path.clone(),
+        problems,
+    };
+    let (_, required) = package_section(&path, &text)?;
+    let entries = required
+        .into_iter()
+        .map(|(name, entry)| {
+            entry
+                .try_into()
+                .map(|wire| (name.clone(), wire))
+                .map_err(|error| {
+                    failed(vec![DepsError::Syntax(format!(
+                        "dependencies.{name}: {error}"
+                    ))])
+                })
+        })
+        .collect::<Result<Vec<(String, wire::Dependency)>, SyncError>>()?;
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let dependencies = declare(entries, dir, home).map_err(failed)?;
+    Ok(Some((path, dependencies)))
+}
+
 /// The lock at `path`; an empty one when it is missing.
 fn lock_in(host: &impl Host, path: &Path) -> Result<wire::Lock, SyncError> {
     let Some(bytes) = read_optional(host, path)? else {
@@ -1184,18 +1278,20 @@ fn lock_in(host: &impl Host, path: &Path) -> Result<wire::Lock, SyncError> {
     })
 }
 
-/// The dependencies a stored package's manifests, its `henia.toml` and
-/// `.henia/henia.toml`, declare, by manifest.
+/// The dependencies the stored package's manifest, its `henia.toml`, else
+/// `.henia/henia.toml`, requires, by manifest.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StoredManifest(Vec<(PathBuf, Vec<Dependency>)>);
 
 /// `top`, which `manifest` declares, with the packages its stored packages
-/// declare, transitively, and with `overrides` passing through; a package
-/// without a stored manifest declares none.
+/// require, transitively, and with `overrides` passing through; a package
+/// without a stored manifest requires none, and `manifest`'s own declaration
+/// of a package wins.
 ///
 /// # Errors
 ///
-/// When two manifests declare a package that is not overridden differently.
+/// When two stored manifests declare a package that is not overridden
+/// differently.
 pub fn closure(
     manifest: &Path,
     top: &[Dependency],
@@ -1227,7 +1323,8 @@ pub fn closure(
                 for dependency in dependencies {
                     let child = &dependency.name;
                     if let Some(existing) = declared.get(child) {
-                        if !overrides.contains_key(child) && !existing.same(dependency) {
+                        let own = origin.get(child).is_some_and(|first| first == manifest);
+                        if !own && !overrides.contains_key(child) && !existing.same(dependency) {
                             return Err(SyncError::Conflict {
                                 first: origin.get(child).cloned().unwrap_or_default(),
                                 name: child.clone(),
@@ -1270,15 +1367,8 @@ fn stored_closure(
         }
         for key in unread {
             let package = layout.store.join(key.as_str());
-            let mut files = Vec::new();
-            for candidate in [
-                package.join("henia.toml"),
-                package.join(".henia/henia.toml"),
-            ] {
-                let dependencies = declared_in(host, &candidate, &layout.home)?;
-                files.push((candidate, dependencies.into_values().collect()));
-            }
-            stored.insert(key, StoredManifest(files));
+            let files = required_in(host, &package, &layout.home)?;
+            stored.insert(key, StoredManifest(files.into_iter().collect()));
         }
     }
 }
@@ -1305,14 +1395,15 @@ fn manifests(
     Ok((run(&shared), (!local.is_empty()).then(|| run(&local))))
 }
 
-/// The resources each dependency's skills carry: a path dependency
-/// declares them in its working tree, any other in its stored copy.
+/// The resources each dependency's skills carry, and the files a
+/// dependency taken by skills offers: a path dependency declares them in
+/// its working tree, any other in its stored copy.
 fn carried(
     host: &impl Host,
     dependencies: &Declared,
     layout: &StoreLayout,
 ) -> Result<CarriedResources, SyncError> {
-    let mut carried = BTreeMap::new();
+    let mut carried = CarriedResources::default();
     for (name, dependency) in dependencies {
         let root = match &dependency.source {
             Source::Path { dir, .. } => dependency
@@ -1322,10 +1413,19 @@ fn carried(
         };
         let resources = package_resources(host, name, &root, dependency.skills())?;
         if !resources.is_empty() {
-            carried.insert(name.clone(), resources);
+            carried.resources.insert(name.clone(), resources);
+        }
+        if dependency.skills().is_empty() {
+            continue;
+        }
+        if let Some((path, text)) = package_manifest(host, &root)? {
+            let (package, _) = package_section(&path, &text)?;
+            if !package.files.is_empty() {
+                carried.offered.insert(name.clone(), package.files);
+            }
         }
     }
-    Ok(CarriedResources(carried))
+    Ok(carried)
 }
 
 /// The package resources the skills at `root` declare, only `skills` when
@@ -1412,7 +1512,7 @@ fn uncollapse_linked(
         .into_iter()
         .filter(|(_, dependency)| dependency.linked())
         .collect();
-    for (name, resources) in carried(host, &linked, layout)?.0 {
+    for (name, resources) in carried(host, &linked, layout)?.resources {
         let root = layout.store.join(name.as_str());
         for resource in resources {
             let mut segments: Vec<&str> = resource.path.trim_end_matches('/').split('/').collect();

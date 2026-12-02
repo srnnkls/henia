@@ -6,7 +6,7 @@ use henia::build::{self, DocumentOutcome, HarnessBuild, RenderContext};
 use henia::component::{Declaration, Diagnostic};
 use henia::config::{Config, Layer, LayerOrigin, wire};
 use henia::host::{Host as _, HostError};
-use henia::library::{self, Library};
+use henia::library::{self, Library, PackageConfig};
 use henia::name::HarnessName;
 use henia::profile::{HarnessConfig, ProfileLayers};
 use henia::runtime::{Answers, Caller, Reading};
@@ -119,7 +119,7 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     }
     failed(&builds)?;
     let built: usize = published.written.values().sum();
-    if built == 0 {
+    if built == 0 && builds.iter().all(|build| build.files().is_empty()) {
         return Err(Failure::new("no artifacts found for selected harnesses"));
     }
     println!("Built {built} artifact(s) in {}", destination.display());
@@ -134,6 +134,7 @@ pub(crate) struct Prepared {
     pub(crate) layers: ProfileLayers,
     declarations: Vec<Declaration>,
     removed: Vec<Diagnostic>,
+    consumer: Option<PackageConfig>,
 }
 
 impl Prepared {
@@ -149,13 +150,14 @@ impl Prepared {
         crate::packages::ensure(context)?;
         let loaded = context.config(path, required, extra)?;
         let mut packages = vec![context.project_package(source.to_owned(), path)];
-        packages.extend(context.packages(Some(path), &[]));
+        packages.extend(context.packages(&[]));
         Ok(Self {
             library: library::open(packages),
             config: loaded.config,
-            layers: context.build_profile_layers(&context.dependencies()),
+            layers: context.profile_layers(&[]),
             declarations: context.declarations(),
             removed: context.component_diagnostics(),
+            consumer: None,
         })
     }
 
@@ -163,9 +165,10 @@ impl Prepared {
     pub(crate) fn global(context: &Context, config: Config) -> Self {
         Self {
             library: library::open(context.global_packages()),
+            consumer: Some(context.user_consumer(config.clone())),
             config,
             layers: context.global_profile_layers(),
-            declarations: henia::component::load(&context.host, None, None).0,
+            declarations: henia::component::load(&context.host, None, Some(&context.dirs.config)).0,
             removed: Vec::new(),
         }
     }
@@ -199,7 +202,7 @@ impl Prepared {
         if !self.removed.is_empty() {
             return Err(Failure::joined(&self.removed));
         }
-        let configs = self.configs(render)?;
+        let configs = self.configs()?;
         let builds = build::build(
             &self.library,
             &self.config,
@@ -227,10 +230,9 @@ impl Prepared {
             .collect())
     }
 
-    /// The config of each harness `render` renders.
-    pub(crate) fn configs(&self, render: &RenderContext) -> Result<Vec<HarnessConfig>, Failure> {
-        build::harnesses(&self.library, &self.config, &self.layers, render)
-            .map_err(|error| Failure::chain(&error))
+    /// The config of each harness the config names.
+    pub(crate) fn configs(&self) -> Result<Vec<HarnessConfig>, Failure> {
+        build::harnesses(&self.config, &self.layers).map_err(|error| Failure::chain(&error))
     }
 }
 
@@ -299,12 +301,15 @@ pub(crate) fn resolved(
         None => &prepared.library,
     };
     let caller = Caller::Harness(build.harness().clone());
-    let layers = context.package_layers(library);
     let answers = Answers::new(Reading {
         library,
         caller: &caller,
-        layers: &layers,
+        layers: &prepared.layers,
         declarations: &prepared.declarations,
+        consumer: prepared
+            .consumer
+            .as_ref()
+            .or_else(|| henia::runtime::consumer(library)),
     });
     build.resolve_support(&context.host, root, config, &prepared.library, |text| {
         crate::runtime::expand_own(&answers, text)

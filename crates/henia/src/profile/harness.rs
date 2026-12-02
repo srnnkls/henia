@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 use serde_json::Value;
 
@@ -15,9 +16,24 @@ use super::{
 };
 use crate::artifact::{SupportFile, SupportOrigin};
 use crate::config::ArtifactKinds;
-use crate::name::{FileName, HarnessName, NameError, NonEmptySet, ProfileName};
+use crate::name::{FileName, HarnessName, NameError, NonEmptySet, ProfileRef};
 use crate::reference::RefKindTag;
 use crate::template::{self, TemplateName};
+
+/// The profile of each harness preset, which decides the harness's config
+/// files and builtins.
+static PRESETS: LazyLock<BTreeMap<String, String>> = LazyLock::new(crate::config::preset_profiles);
+
+/// The profile that decides `harness`'s config files and builtins: its
+/// preset's, else the one its table names.
+pub(crate) fn deciding_profile(harness: &str, named: Option<&str>) -> Option<ProfileRef> {
+    PRESETS
+        .get(harness)
+        .map(String::as_str)
+        .or(named.filter(|named| !named.is_empty()))?
+        .parse()
+        .ok()
+}
 
 /// A merged `[harness.X]` table, the profile layers it resolves profiles in,
 /// the `[harness.X.files]` keys only the user layer declares and the
@@ -69,8 +85,8 @@ impl Parse<'_> {
     }
 
     fn load(&mut self, profile: &str) -> Option<HarnessProfile> {
-        let name: ProfileName = self.ok(profile.parse())?;
-        self.ok(self.layers.load(&name))
+        let profile: ProfileRef = self.ok(profile.parse())?;
+        self.ok(self.layers.load_ref(&profile))
     }
 
     fn config(
@@ -116,8 +132,9 @@ impl Parse<'_> {
             profile.as_ref(),
             layout,
         );
+        let decides = self.deciding(table.profile.as_deref(), profile);
         let profiling = self.profiling(
-            profile,
+            decides,
             table.config.unwrap_or_default(),
             table.default_config.unwrap_or_default(),
             table.statusline,
@@ -143,10 +160,10 @@ impl Parse<'_> {
             .unwrap_or_default()
             .into_iter()
             .filter_map(|(output, file)| {
-                let origin = if user_files.contains(&output) {
-                    SupportOrigin::User
-                } else {
-                    SupportOrigin::Project
+                let origin = match &file.package {
+                    Some(package) => SupportOrigin::Package(self.ok(package.parse())?),
+                    None if user_files.contains(&output) => SupportOrigin::User,
+                    None => SupportOrigin::Project,
                 };
                 let path: crate::name::RelPath = self.ok(output.parse())?;
                 let replacements = file.replace.unwrap_or_default().into_iter().collect();
@@ -176,6 +193,21 @@ impl Parse<'_> {
             references,
             files,
         })
+    }
+
+    /// The [`deciding_profile`] of a table that names a profile, `loaded`
+    /// when it names that one; none for an unprofiled table.
+    fn deciding(
+        &mut self,
+        named: Option<&str>,
+        loaded: Option<HarnessProfile>,
+    ) -> Option<HarnessProfile> {
+        match named.and_then(|_| deciding_profile(self.harness.as_str(), named)) {
+            Some(profile) if named != Some(profile.to_string().as_str()) => {
+                self.ok(self.layers.load_ref(&profile))
+            }
+            _ => loaded,
+        }
     }
 
     /// The layout `layout` names; none when unset or invalid, the problem
