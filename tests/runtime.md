@@ -323,12 +323,12 @@ henia: res/reference/missing.md: lstat data/henia/packages/global/tropos/skills/
 wins.
 
 ```scrut
-$ mkdir -p "$T/config/henia"; printf '[resources]\ndisclosure = false\n' > "$T/config/henia/henia.toml"
+$ mkdir -p "$T/config/henia"; printf '[resources]\ndisclosure = false\n' > "$T/config/henia/config.toml"
 > env XDG_CONFIG_HOME="$T/config" HENIA_HARNESS=none XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/state" henia show res | grep -c '## Resources'
 > printf -- '---\nname: res\ndescription: Resources.\nhenia:\n  resources:\n    disclosure: true\n---\n\n# Res\n' > "$R/SKILL.md"
 > env XDG_CONFIG_HOME="$T/config" HENIA_HARNESS=none XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/state" henia show res | grep -c '## Resources'
 > printf -- '---\nname: res\ndescription: Resources.\nhenia:\n  resources:\n    disclosure: false\n---\n\n# Res\n' > "$R/SKILL.md"
-> henia show res | grep -c '## Resources'; rm "$T/config/henia/henia.toml"
+> henia show res | grep -c '## Resources'; rm "$T/config/henia/config.toml"
 0
 1
 0
@@ -400,7 +400,7 @@ henia.toml
 ````
 
 ````scrut
-$ printf '[preload]\ntimeout = "1s"\noutput = 12\n' > "$T/config/henia/henia.toml"
+$ printf '[preload]\ntimeout = "1s"\noutput = 12\n' > "$T/config/henia/config.toml"
 > pre "echo start; sleep 5"; pre "printf 0123456789abcdefgh"; pre "echo out; exit 3"
 ```text
 $ echo start; sleep 5
@@ -425,7 +425,7 @@ Henia refuses commands that change state the sandbox cannot see, or that it
 cannot inspect, before anything runs.
 
 ```scrut
-$ : > "$T/config/henia/henia.toml"
+$ : > "$T/config/henia/config.toml"
 > pre "rm -rf build" | sed -n 3p
 > pre "echo hi > notes.txt" | sed -n 3p
 > pre "git status && git push origin main" | sed -n 3p
@@ -479,8 +479,9 @@ curl -s -X POST https://search.example.com/logs/_search -d {"query":{"match_all"
 
 ### Configured refusals and policy
 
-`[preload] refuse` in a user or project `henia.toml` adds refusals; nothing
-removes a built-in, and a project cannot allow unsandboxed runs.
+`[preload] refuse` in the user `config.toml` or a project `henia.toml` adds
+refusals; nothing removes a built-in, and a project cannot allow unsandboxed
+runs.
 
 ```scrut
 $ cp "$P/henia.toml" "$T/project.toml"
@@ -490,17 +491,17 @@ $ cp "$P/henia.toml" "$T/project.toml"
 > cp "$T/project.toml" "$P/henia.toml"
 henia: blocked by henia.toml: cluster reads stay out of skills
 henia: blocked by henia.toml: admin endpoints change state
-henia: preloads not run: preload.unsandboxed = "run" is honoured only in the user henia.toml
+henia: preloads not run: preload.unsandboxed = "run" is honoured only in the user config.toml
 ```
 
-`[preload] policy` in the user `henia.toml` names a command Henia asks after
+`[preload] policy` in the user `config.toml` names a command Henia asks after
 its own check; a deny names the command and the rule. Without it, Henia asks
 no one, whatever is on PATH.
 
 ```scrut
 $ printf '#!/bin/sh\ncat > /dev/null\necho "{\\"decision\\":\\"deny\\",\\"rule\\":\\"no-uname\\",\\"reason\\":\\"uname stays private\\"}"\n' > "$B/gate"; chmod +x "$B/gate"
 > pre "uname -s" | sed -n 3p
-> printf '[preload]\npolicy = "gate check --caller henia"\n' > "$T/config/henia/henia.toml"
+> printf '[preload]\npolicy = "gate check --caller henia"\n' > "$T/config/henia/config.toml"
 > pre "uname -s" | sed -n 3p
 Darwin|Linux (regex)
 henia: blocked by gate/no-uname: uname stays private
@@ -510,11 +511,11 @@ henia: blocked by gate/no-uname: uname stays private
 in time blocks the preload. A project `henia.toml` cannot set a policy.
 
 ```scrut
-$ printf '#!/bin/sh\nsleep 5; echo late\n' > "$B/gate"; printf '[preload]\npolicy = "gate check --caller henia"\npolicy_timeout = "1s"\n' > "$T/config/henia/henia.toml"
-> pre "uname -s" | sed -n 3p; : > "$T/config/henia/henia.toml"
+$ printf '#!/bin/sh\nsleep 5; echo late\n' > "$B/gate"; printf '[preload]\npolicy = "gate check --caller henia"\npolicy_timeout = "1s"\n' > "$T/config/henia/config.toml"
+> pre "uname -s" | sed -n 3p; : > "$T/config/henia/config.toml"
 > printf '[preload]\npolicy = "gate check"\n' > "$P/henia.toml"; pre "echo hi" | head -n 1; cp "$T/project.toml" "$P/henia.toml"
 henia: blocked: gate failed: timed out after 1s
-henia: preloads not run: preload.policy is honoured only in the user henia.toml
+henia: preloads not run: preload.policy is honoured only in the user config.toml
 ```
 
 ### Projection

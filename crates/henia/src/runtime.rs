@@ -867,7 +867,7 @@ fn delivered(outcome: &Outcome) -> String {
             format!("henia: blocked: {policy} failed: {cause}")
         }
         Outcome::NoBash => "henia: not run: bash not found".to_owned(),
-        Outcome::Unsandboxable => "henia: not run: no write sandbox is available here; set [preload] unsandboxed = \"run\" in the user henia.toml to run preloads without one".to_owned(),
+        Outcome::Unsandboxable => "henia: not run: no write sandbox is available here; set [preload] unsandboxed = \"run\" in the user config.toml to run preloads without one".to_owned(),
         Outcome::Undeclared { skill } => format!(
             "henia: {}",
             Refusal::not_a_preload(format!("{skill} declares no such preload"))

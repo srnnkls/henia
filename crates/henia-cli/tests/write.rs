@@ -742,7 +742,7 @@ fn build_takes_harness_config_from_the_project_alone() {
         &dep.join("skills/pinned/SKILL.md"),
         "---\nname: pinned\ndescription: Pinned skill.\n---\n\n# Pinned\n",
     );
-    scratch.put("home/config/henia/henia.toml", USER_HOOKS);
+    scratch.put("home/config/henia/config.toml", USER_HOOKS);
     scratch.put(
         "project/henia.toml",
         "[harness.claude]\nartifacts = ['skills', 'config']\n[harness.claude.config]\neffortLevel = \"low\"\n[harness.claude.config.hooks]\nStop = [{ hooks = [{ type = \"command\", command = \"project\" }] }]\n",
@@ -775,7 +775,7 @@ fn install_global_takes_harness_config_from_the_user_alone() {
     let claude = scratch.home().join(".claude");
     fs::create_dir_all(&claude).unwrap_or_else(|err| panic!("claude home: {err}"));
     scratch.put(
-        "home/config/henia/henia.toml",
+        "home/config/henia/config.toml",
         &format!("artifacts = ['skills', 'config']\n{USER_HOOKS}"),
     );
     scratch.put(
@@ -1279,7 +1279,7 @@ fn install_project_reads_install_tables_of_the_project_only() {
     scratch.put("project/henia.toml", "[harness.claude]\n");
     let elsewhere = scratch.path("elsewhere");
     scratch.put(
-        "home/config/henia/henia.toml",
+        "home/config/henia/config.toml",
         &format!("[install.claude]\npath = \"{}\"\n", utf8(&elsewhere)),
     );
     scratch.ok(&["install", "--harness", "claude"]);
@@ -1295,7 +1295,7 @@ fn install_project_reads_install_tables_of_the_project_only() {
     );
 
     scratch.put(
-        "home/config/henia/henia.toml",
+        "home/config/henia/config.toml",
         "[install.claude]\nenabled = false\n",
     );
     scratch.ok(&["install"]);
@@ -1344,7 +1344,7 @@ fn install_global_ignores_the_invoking_project() {
     put(&tropos.join("skills/own/SKILL.md"), OWN_SKILL);
     let target = scratch.path("claude");
     scratch.put(
-        "home/config/henia/henia.toml",
+        "home/config/henia/config.toml",
         &format!("[install.claude]\npath = \"{}\"\n", utf8(&target)),
     );
     scratch.put("project/henia.toml", "[harness.claude]\n");
@@ -1370,7 +1370,7 @@ fn install_global_ignores_the_invoking_project_components() {
     );
     let target = scratch.path("claude");
     scratch.put(
-        "home/config/henia/henia.toml",
+        "home/config/henia/config.toml",
         &format!("[install.claude]\npath = \"{}\"\n", utf8(&target)),
     );
     scratch.put("project/henia.toml", "[harness.claude]\n");
@@ -1563,20 +1563,47 @@ fn sync_global_reads_and_locks_in_the_henia_config_dir() {
     let repo = forge(&scratch);
     let commit = scratch.git(&repo, &["rev-parse", "HEAD"]);
     let user = scratch.path("dotfiles/henia");
-    put(
-        &user.join("henia.toml"),
-        "[dependencies.loqui]\nrepo = \"srnnkls/loqui\"\n",
+    let stale = "[dependencies.stale]\nrepo = \"srnnkls/stale\"\n";
+    put(&user.join("henia.toml"), stale);
+    let vars = [("HENIA_CONFIG_DIR", utf8(&user))];
+    let added = scratch.run_with(
+        &scratch.project(),
+        &[
+            "add",
+            "loqui",
+            "--repo",
+            "srnnkls/loqui",
+            "--global",
+            "--no-sync",
+        ],
+        &vars,
+    );
+    assert_eq!(added.status.code(), Some(0), "{}", text(&added));
+    assert!(
+        fs::read_to_string(user.join("config.toml"))
+            .is_ok_and(|manifest| manifest.contains("[dependencies.loqui]")),
+        "add --global did not declare loqui in the user config.toml:\n{}",
+        text(&added)
+    );
+    assert_eq!(
+        read(&user.join("henia.toml")),
+        stale,
+        "add --global edited the user henia.toml"
     );
     let synced = scratch.run_with(
         &scratch.project(),
         &["sync", "--global", "--no-install"],
-        &[("HENIA_CONFIG_DIR", utf8(&user))],
+        &vars,
     );
     assert_eq!(
         locked_commit_in(&user.join("henia.lock")),
         Some(commit),
-        "sync --global did not lock the HENIA_CONFIG_DIR manifest there:\n{}",
+        "sync --global did not lock the user config.toml in henia.lock:\n{}",
         text(&synced)
+    );
+    assert!(
+        !user.join("config.lock").exists(),
+        "sync --global wrote a config.lock"
     );
     assert!(
         !scratch.path("home/config/henia/henia.lock").exists(),
@@ -1590,15 +1617,19 @@ fn build_loads_the_user_config_from_the_henia_config_dir() {
     let user = scratch.path("dotfiles/henia");
     let target = scratch.path("mine-home");
     put(
-        &user.join("henia.toml"),
+        &user.join("config.toml"),
         &format!(
             "[harness.mine]\nprofile = \"custom\"\n[harness.mine.variables]\nteam = \"dotfiles\"\n[install.mine]\npath = \"{}\"\n",
             utf8(&target)
         ),
     );
     put(
-        &user.join("henia.local.toml"),
+        &user.join("config.local.toml"),
         "[harness.mine.variables]\nlead = \"local\"\n",
+    );
+    put(
+        &user.join("henia.local.toml"),
+        "[harness.mine.variables]\nlead = \"stale\"\n",
     );
     put(
         &user.join("components/note.md"),
@@ -1609,7 +1640,7 @@ fn build_loads_the_user_config_from_the_henia_config_dir() {
         "[skill]\nfields = [\"name\", \"description\"]\n",
     );
     scratch.put(
-        "home/config/henia/henia.toml",
+        "home/config/henia/config.toml",
         "[harness.mine.variables]\nteam = \"xdg\"\n",
     );
     scratch.put(
@@ -1655,10 +1686,16 @@ fn build_loads_the_user_config_from_the_henia_config_dir() {
     );
     let installed = scratch.run_with(&scratch.project(), &["install", "--global"], &vars);
     assert_eq!(installed.status.code(), Some(0), "{}", text(&installed));
-    let global = read(&target.join("skills/global/SKILL.md"));
+    let global = target.join("skills/global/SKILL.md");
+    assert!(
+        global.is_file(),
+        "the [install.mine] path of the user config.toml did not reach the global install:\n{}",
+        text(&installed)
+    );
+    let global = read(&global);
     assert!(
         global.contains("Ask dotfiles and local."),
-        "the user henia.toml and .local did not reach the global install from HENIA_CONFIG_DIR:\n{global}"
+        "the user config.toml and config.local.toml did not reach the global install from HENIA_CONFIG_DIR:\n{global}"
     );
     assert!(
         !global.contains("license:"),
@@ -1699,7 +1736,7 @@ fn install_global_writes_the_user_pi_config_beside_a_package_pi_profile() {
         let scratch = Scratch::new(name);
         global_pi_omp(&scratch, manifest);
         scratch.put(
-            "home/config/henia/henia.toml",
+            "home/config/henia/config.toml",
             "artifacts = [\"skills\", \"config\"]\n[harness.pi.config]\npackages = [\"npm:pi-extra\"]\n",
         );
         let installed = scratch.run(&scratch.project(), &["install", "--global"]);
@@ -1723,7 +1760,7 @@ fn install_global_writes_each_harness_config_file_through_a_shared_offered_profi
     let scratch = Scratch::new("install-global-shared-offered-profile");
     global_pi_omp(&scratch, "[package]\nprofiles = [\"pi-omp\"]\n");
     scratch.put(
-        "home/config/henia/henia.toml",
+        "home/config/henia/config.toml",
         "artifacts = [\"skills\", \"config\"]\n[harness.pi]\nprofile = \"tropos:pi-omp\"\n[harness.pi.config]\ntheme = \"dark\"\n[harness.omp]\nprofile = \"tropos:pi-omp\"\n[harness.omp.config]\ntheme = \"light\"\n",
     );
     let installed = scratch.run(&scratch.project(), &["install", "--global"]);
@@ -1874,7 +1911,7 @@ fn install_project_reads_no_user_harness_table_and_writes_under_the_project_only
     );
     scratch.put("home/config/henia/AGENTS.md", "# User instructions\n");
     scratch.put(
-        "home/config/henia/henia.toml",
+        "home/config/henia/config.toml",
         "artifacts = [\"skills\", \"config\"]\n[harness.claude.config]\nmodel = \"opus\"\n[harness.claude.files]\n\"CLAUDE.md\" = { source = \"AGENTS.md\" }\n[harness.codex]\n",
     );
     for home in [".claude", ".codex"] {
@@ -1920,7 +1957,7 @@ fn install_global_targets_the_user_harnesses_else_the_presets() {
             .is_file()
     };
 
-    scratch.put("home/config/henia/henia.toml", "[harness.codex]\n");
+    scratch.put("home/config/henia/config.toml", "[harness.codex]\n");
     scratch.ok(&["install", "--global"]);
     assert_eq!(
         (installed(".claude"), installed(".codex")),
@@ -1928,7 +1965,7 @@ fn install_global_targets_the_user_harnesses_else_the_presets() {
         "the user config names codex alone; the package's claude table selects nothing"
     );
 
-    scratch.put("home/config/henia/henia.toml", "");
+    scratch.put("home/config/henia/config.toml", "");
     scratch.ok(&["install", "--global"]);
     assert_eq!(
         (installed(".claude"), installed(".codex")),
@@ -2116,7 +2153,7 @@ fn install_global_renders_support_files_under_the_user_config() {
         read(&scratch.home().join(".claude/CLAUDE.md"))
     };
 
-    scratch.put("home/config/henia/henia.toml", files);
+    scratch.put("home/config/henia/config.toml", files);
     let rendered = installed();
     assert!(
         rendered.contains("Direct `/b`.") && rendered.contains("Use `/b`."),
@@ -2124,7 +2161,7 @@ fn install_global_renders_support_files_under_the_user_config() {
     );
 
     scratch.put(
-        "home/config/henia/henia.toml",
+        "home/config/henia/config.toml",
         &format!("{files}[slots.\"core.style\"]\ndisable = [\"gp:a\"]\n"),
     );
     let rendered = installed();
@@ -2303,7 +2340,7 @@ fn only_install_global_sources_a_global_package_file() {
     fs::create_dir_all(scratch.home().join(".claude"))
         .unwrap_or_else(|err| panic!(".claude: {err}"));
 
-    scratch.put("home/config/henia/henia.toml", files);
+    scratch.put("home/config/henia/config.toml", files);
     scratch.ok(&["install", "--global"]);
     assert_eq!(
         read(&scratch.home().join(".claude/CLAUDE.md")),

@@ -879,12 +879,12 @@ fn runtime_preload_errors_leave_the_other_settings() {
         (
             Value::Null,
             json!({"preload": {"policy": "my-policy"}}),
-            "preload.policy is honoured only in the user henia.toml",
+            "preload.policy is honoured only in the user config.toml",
         ),
         (
             Value::Null,
             json!({"preload": {"unsandboxed": "run"}}),
-            r#"preload.unsandboxed = "run" is honoured only in the user henia.toml"#,
+            r#"preload.unsandboxed = "run" is honoured only in the user config.toml"#,
         ),
         (
             json!({"preload": {"refuse": [{"pattern": "("}]}}),

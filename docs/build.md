@@ -280,7 +280,7 @@ A project build sources a package's file only from the project's dependencies,
 does not offer fails the build, and so does an offered file whose real path,
 through a symlink, leaves the offered file or directory or the package. The
 files the user
-henia.toml lists belong to the user's harness homes: `henia install --global`
+config.toml lists belong to the user's harness homes: `henia install --global`
 resolves a plain source in the user config directory, `$HENIA_CONFIG_DIR` or
 else `~/.config/henia/`, and project builds never read them. Markdown sources render their references
 in the harness's syntax and resolve their directives first; `replace` then
@@ -292,7 +292,7 @@ is built. A `:slot[…]` renders as in `henia show`: the list of providers, or
 with `{.inline}` their content. `:contents[<skill>]` and `:related[<skill>]`
 render the named skill's sections and its related skills. Providers resolve
 over the library of whoever builds, as `henia slots` does, with the `[slots]`
-of the project's `henia.toml`, or of the user `henia.toml` for
+of the project's `henia.toml`, or of the user `config.toml` for
 `henia install --global`.
 A slot without a provider renders nothing:
 
@@ -407,10 +407,10 @@ entry, and no offered profile declares `[config]` or takes a preset's name.
 Henia merges the bundled defaults with one config. A project workflow, such as
 `build`, `install`, `lint` or `show`, reads the project's `henia.toml` and its
 `henia.local.toml`; `henia install --global` reads the user
-`~/.config/henia/henia.toml` and its `.local`. The two never layer: user
+`~/.config/henia/config.toml` and its `.local`. The two never layer: user
 harness tables, files and `config` reach only the user's harness homes, and
 the project's only the project's directories. `HENIA_CONFIG_DIR` replaces
-`~/.config/henia/` as the directory of the user henia.toml, its `.local`,
+`~/.config/henia/` as the directory of the user config.toml, its `.local`,
 components and profiles; user components and profiles serve project builds as
 well. A dependency's `henia.toml` contributes only its `[package]`. Tables merge recursively, scalars override (`false` included), and arrays
 concatenate, except under `artifacts`, `[shared]` and

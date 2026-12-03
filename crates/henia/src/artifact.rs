@@ -294,7 +294,7 @@ impl Confinement {
 /// Where a support file's source comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupportOrigin {
-    /// The user henia.toml; renders only for a global install.
+    /// The user config.toml; renders only for a global install.
     User,
     /// The project henia.toml.
     Project,

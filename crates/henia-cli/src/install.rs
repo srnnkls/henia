@@ -139,7 +139,7 @@ fn inside(context: &Context, root: &Path, target: &HarnessTarget) -> Result<(), 
     Ok(())
 }
 
-/// Installs the global packages into the harness homes the user henia.toml
+/// Installs the global packages into the harness homes the user config.toml
 /// names or that exist. Unless `explicit`, a failed harness the user does
 /// not list is reported without failing.
 pub(crate) fn global(

@@ -48,7 +48,7 @@ pub(crate) struct AddArgs {
     /// Fetch the package with the dependencies its phora.toml declares
     #[arg(long)]
     transitive: bool,
-    /// Use the user henia.toml and the shared package store
+    /// Use the user config.toml and the shared package store
     #[arg(long)]
     global: bool,
     /// Only record the dependency
@@ -67,7 +67,7 @@ pub(crate) struct RmArgs {
 /// Which manifest a package command changes and whether it installs after.
 #[derive(Debug, clap::Args)]
 pub(crate) struct Scope {
-    /// Use the user henia.toml and the shared package store
+    /// Use the user config.toml and the shared package store
     #[arg(long)]
     global: bool,
     /// Do not install afterwards
@@ -254,7 +254,7 @@ fn project_layout(context: &Context) -> Result<StoreLayout, Failure> {
 /// Where the user declares, locks, stages and stores the global packages.
 fn global_layout(context: &Context) -> StoreLayout {
     StoreLayout {
-        manifest: context.dirs.config.join("henia.toml"),
+        manifest: context.user_config(),
         lock: context.dirs.config.join("henia.lock"),
         state: context.dirs.state.join("packages").join("global"),
         store: context.dirs.data.join("packages").join("global"),
@@ -264,7 +264,7 @@ fn global_layout(context: &Context) -> StoreLayout {
 
 fn manifest(context: &Context, global: bool) -> Result<PathBuf, Failure> {
     if global {
-        Ok(context.dirs.config.join("henia.toml"))
+        Ok(context.user_config())
     } else {
         context.config_path()
     }

@@ -190,7 +190,7 @@ An `update` resolves the new lock in a store of its own, discarded afterwards.
 A project without dependencies, or with a `path` dependency, keeps a store of
 its own named after the project directory plus a hash of its path. Henia
 removes the stores nothing has read or synced for 30 days. `--global` uses the user
-`henia.toml` and writes its `henia.lock` in the user config directory, and
+`config.toml` and writes its `henia.lock` in the user config directory, and
 installs into `$XDG_DATA_HOME/henia/packages/global/`, which every project
 reads. The user config directory is `$HENIA_CONFIG_DIR`, else
 `$XDG_CONFIG_HOME/henia/`. Unset `XDG_*` variables fall back to the platform's
@@ -243,11 +243,11 @@ Installed 96 file(s) for claude into ~/.claude
 ```
 
 There each harness gets its static skills, hybrid heads, agents and harness
-files, every global package rendered under the user `henia.toml`'s harness
+files, every global package rendered under the user `config.toml`'s harness
 table; a package's own `[harness.*]` never reaches it. Harness files source
 `{ package, source }` from the global packages, and their directives render
 under the same table, variables and `[slots]`. Henia installs the
-harnesses the user `henia.toml` names, else the presets, whose home exists on
+harnesses the user `config.toml` names, else the presets, whose home exists on
 this machine:
 
 | Harness | Home |
@@ -257,7 +257,7 @@ this machine:
 | `pi` | `~/.pi/agent` |
 | `omp` | `~/.omp/agent` |
 
-The user `henia.toml` moves a home, adds a harness Henia knows no home for, or
+The user `config.toml` moves a home, adds a harness Henia knows no home for, or
 turns one off, with the same `[install.<harness>]` keys:
 
 ```toml
@@ -378,7 +378,7 @@ scripts or names with dots, are read by path, which reads any file:
 `henia show loqui/languages/rust/README.md`.
 
 To turn the list off, set `resources.disclosure = false` under `[resources]` in
-a user or project `henia.toml`, or under `henia:` in one skill's frontmatter.
+the user `config.toml`, a project `henia.toml`, or under `henia:` in one skill's frontmatter.
 
 ### Package resources
 
@@ -408,7 +408,7 @@ there; `lint` checks them against the package path they deploy from.
 
 To work on the package with the deployed layout in place, set this in its
 committed `henia.toml`, or in that checkout's `henia.local.toml` to flip it on
-one machine; the user `henia.toml` does not set it:
+one machine; the user `config.toml` does not set it:
 
 ```toml
 [resources]
@@ -455,7 +455,7 @@ Preloads have no side effects, and Henia enforces that itself:
 
 - A sandbox denies file writes: `sandbox-exec` on macOS, Landlock or else
   `bwrap` on Linux. Reads and network stay open. Without a working sandbox,
-  preloads do not run, unless the user's own `henia.toml` sets
+  preloads do not run, unless the user's own `config.toml` sets
   `unsandboxed = "run"`.
 - Every preload has a timeout.
 - Commands that change state the sandbox cannot see are refused before they
@@ -500,7 +500,7 @@ henia: blocked by henia/redirect: redirects output into notes.txt
 Use read-only forms of commands that write as a side effect, such as
 `git --no-optional-locks status`.
 
-A user or project `henia.toml` tunes the limits and adds refusals. Nothing
+The user `config.toml` or a project `henia.toml` tunes the limits and adds refusals. Nothing
 removes a built-in one:
 
 ```toml
@@ -556,7 +556,7 @@ prefix_rule(pattern=["henia", "context"], decision="allow")
 prefix_rule(pattern=["henia", "preload"], decision="allow")
 ```
 
-The user `henia.toml` can name a policy command that Henia asks after its own
+The user `config.toml` can name a policy command that Henia asks after its own
 check, so your own rules refuse more:
 
 ```toml

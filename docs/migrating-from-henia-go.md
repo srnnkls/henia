@@ -237,8 +237,9 @@ Parsing is stricter at the edges. Each of these was accepted by henia-go:
 | `henia lint` and `henia query` without `--config` | read `./henia.toml`, else no project config | find the project config as every other command does |
 
 `HENIA_CONFIG_DIR` sets the user config directory, which holds the user
-`henia.toml`, its `.local`, `henia.lock`, `components/`, `harnesses/` and
-`lint/`. henia-go always read `$XDG_CONFIG_HOME/henia`.
+`config.toml`, its `.local`, `henia.lock`, `components/`, `harnesses/` and
+`lint/`. henia-go always read `$XDG_CONFIG_HOME/henia` and named the user
+file `henia.toml`; Henia does not read it.
 
 Output differs where the engines differ:
 

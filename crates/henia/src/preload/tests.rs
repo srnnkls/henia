@@ -1024,7 +1024,7 @@ fn policy_settings() {
         (
             None,
             Some(policy("gate check")),
-            "preload.policy is honoured only in the user henia.toml",
+            "preload.policy is honoured only in the user config.toml",
         ),
         (
             Some(policy("  ")),

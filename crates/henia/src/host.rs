@@ -132,6 +132,18 @@ pub trait Host {
     /// When the root cannot be walked or a symlink cycles.
     fn walk(&self, root: &Path) -> Result<Vec<PathBuf>, HostError>;
 
+    /// The files of a package at `root` as [`Host::walk`] lists them, except
+    /// that an entry below the root that cannot be read is skipped, and a
+    /// symlink from outside a git working tree into one is walked as its
+    /// target there, under that tree's ignore rules.
+    ///
+    /// # Errors
+    ///
+    /// When the root cannot be walked or a symlink cycles.
+    fn walk_package(&self, root: &Path) -> Result<Vec<PathBuf>, HostError> {
+        self.walk(root)
+    }
+
     /// Every regular file at or below `root`, following symlinks, unfiltered.
     ///
     /// # Errors
@@ -285,26 +297,24 @@ pub struct System;
 
 impl Host for System {
     fn walk(&self, root: &Path) -> Result<Vec<PathBuf>, HostError> {
-        let absolute = std::path::absolute(root).map_err(|source| io_error(root, source))?;
-        let walk = Walk {
-            root,
-            ignored: git_ignored(&absolute),
-            skipped: &SKIPPED_DIRS,
-        };
-        let mut files = Vec::new();
-        walk.visit(root, &absolute, &mut Vec::new(), &mut files)?;
-        Ok(files)
+        filtered_walk(root, false)
+    }
+
+    fn walk_package(&self, root: &Path) -> Result<Vec<PathBuf>, HostError> {
+        filtered_walk(root, true)
     }
 
     fn tree(&self, root: &Path) -> Result<Vec<PathBuf>, HostError> {
         let absolute = std::path::absolute(root).map_err(|source| io_error(root, source))?;
-        let walk = Walk {
+        let mut walk = Walk {
             root,
             ignored: BTreeSet::new(),
+            trees: BTreeSet::new(),
             skipped: &[],
+            package: false,
         };
         let mut files = Vec::new();
-        walk.visit(root, &absolute, &mut Vec::new(), &mut files)?;
+        walk.visit(root, &absolute, true, &mut Vec::new(), &mut files)?;
         Ok(files)
     }
 
@@ -476,24 +486,65 @@ pub const SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "vendor"];
 struct Walk<'a> {
     root: &'a Path,
     ignored: BTreeSet<PathBuf>,
+    /// The git working trees whose ignored paths `ignored` holds.
+    trees: BTreeSet<PathBuf>,
     skipped: &'a [&'a str],
+    /// Whether this is a [`Host::walk_package`] walk.
+    package: bool,
+}
+
+/// The [`Host::walk`] of `root`, or its [`Host::walk_package`] when `package`.
+fn filtered_walk(root: &Path, package: bool) -> Result<Vec<PathBuf>, HostError> {
+    let absolute = std::path::absolute(root).map_err(|source| io_error(root, source))?;
+    let ignored = git_ignored(&absolute);
+    let governed = ignored.is_some();
+    let mut walk = Walk {
+        root,
+        ignored: ignored.unwrap_or_default(),
+        trees: BTreeSet::new(),
+        skipped: &SKIPPED_DIRS,
+        package,
+    };
+    let mut files = Vec::new();
+    walk.visit(root, &absolute, governed, &mut Vec::new(), &mut files)?;
+    Ok(files)
 }
 
 impl Walk<'_> {
     /// Collects the files at `path`, whose absolute form is `absolute`, into
-    /// `files`; `ancestors` are the canonical directories above it.
+    /// `files`; `ancestors` are the canonical directories above it. In a
+    /// package walk, outside a `governed` git working tree, a symlink into
+    /// one is walked as its target in that tree, under the tree's ignore
+    /// rules, and an entry below the root that cannot be read is skipped.
     fn visit(
-        &self,
+        &mut self,
         path: &Path,
         absolute: &Path,
+        governed: bool,
         ancestors: &mut Vec<PathBuf>,
         files: &mut Vec<PathBuf>,
     ) -> Result<(), HostError> {
         let below = path != self.root;
+        let lenient = self.package && below;
+        let linked = if lenient && !governed {
+            self.linked(path, absolute)
+        } else {
+            None
+        };
+        if let Some(target) = &linked
+            && target.ancestors().any(|dir| self.ignored.contains(dir))
+        {
+            return Ok(());
+        }
+        let governed = governed || linked.is_some();
+        let absolute = linked.as_deref().unwrap_or(absolute);
         if below && self.ignored.contains(absolute) {
             return Ok(());
         }
-        let metadata = fs::metadata(path).map_err(|source| io_error(path, source))?;
+        let metadata = match fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(source) => return unreadable(lenient, path, source),
+        };
         if metadata.is_file() {
             files.push(path.to_owned());
             return Ok(());
@@ -506,32 +557,90 @@ impl Walk<'_> {
         {
             return Ok(());
         }
-        let canonical = fs::canonicalize(path).map_err(|source| io_error(path, source))?;
+        let canonical = match fs::canonicalize(path) {
+            Ok(canonical) => canonical,
+            Err(source) => return unreadable(lenient, path, source),
+        };
         if ancestors.contains(&canonical) {
             return Err(HostError::Cycle {
                 path: path.to_owned(),
             });
         }
-        let mut names = fs::read_dir(path)
-            .and_then(|entries| {
-                entries
-                    .map(|entry| entry.map(|entry| entry.file_name()))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| io_error(path, source))?;
+        let names = fs::read_dir(path).and_then(|entries| {
+            entries
+                .map(|entry| entry.map(|entry| entry.file_name()))
+                .collect::<Result<Vec<_>, _>>()
+        });
+        let mut names = match names {
+            Ok(names) => names,
+            Err(source) => return unreadable(lenient, path, source),
+        };
         names.sort();
         ancestors.push(canonical);
         for name in names {
-            self.visit(&path.join(&name), &absolute.join(&name), ancestors, files)?;
+            self.visit(
+                &path.join(&name),
+                &absolute.join(&name),
+                governed,
+                ancestors,
+                files,
+            )?;
         }
         ancestors.pop();
         Ok(())
     }
+
+    /// The path in its git working tree that the symlink at `path`, whose
+    /// absolute form is `absolute`, links to, with that tree's ignored paths
+    /// added to the walk's; `None` when `path` is no symlink into a working
+    /// tree.
+    fn linked(&mut self, path: &Path, absolute: &Path) -> Option<PathBuf> {
+        let target = absolute.parent()?.join(fs::read_link(path).ok()?);
+        let dir = fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.is_dir());
+        let (tree, prefix) = work_tree(if dir { &target } else { target.parent()? })?;
+        if self.trees.insert(tree.clone()) {
+            self.ignored.extend(git_ignored(&tree).unwrap_or_default());
+        }
+        let linked = tree.join(prefix);
+        if dir {
+            Some(linked)
+        } else {
+            Some(linked.join(target.file_name()?))
+        }
+    }
+}
+
+/// Skips an entry that cannot be read when `lenient`, else fails.
+fn unreadable(lenient: bool, path: &Path, source: io::Error) -> Result<(), HostError> {
+    if lenient {
+        Ok(())
+    } else {
+        Err(io_error(path, source))
+    }
+}
+
+/// The top of the git working tree holding the directory `dir`, and `dir`
+/// relative to it; none outside a working tree or without git.
+fn work_tree(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel", "--show-prefix"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let mut lines = text.lines();
+    let tree = PathBuf::from(lines.next()?);
+    let prefix = PathBuf::from(lines.next().unwrap_or_default());
+    Some((tree, prefix))
 }
 
 /// The absolute paths git ignores below `root`, an ignored directory once
-/// for its contents; none outside a repository or without git.
-fn git_ignored(root: &Path) -> BTreeSet<PathBuf> {
+/// for its contents; `None` outside a repository or without git.
+fn git_ignored(root: &Path) -> Option<BTreeSet<PathBuf>> {
     let dir = if root.is_dir() {
         root
     } else {
@@ -550,12 +659,14 @@ fn git_ignored(root: &Path) -> BTreeSet<PathBuf> {
         ])
         .output();
     match output {
-        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
-            .split('\0')
-            .filter(|entry| !entry.is_empty())
-            .map(|entry| dir.join(entry.trim_end_matches('/')))
-            .collect(),
-        _ => BTreeSet::new(),
+        Ok(output) if output.status.success() => Some(
+            String::from_utf8_lossy(&output.stdout)
+                .split('\0')
+                .filter(|entry| !entry.is_empty())
+                .map(|entry| dir.join(entry.trim_end_matches('/')))
+                .collect(),
+        ),
+        _ => None,
     }
 }
 
