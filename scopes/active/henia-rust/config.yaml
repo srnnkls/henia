@@ -1,0 +1,9 @@
+version: 1
+epoch:
+  id: 20261126T165055Z-fdba6a
+  started_at: 2026-11-26T16:51:17Z
+  updated_at: 2026-11-26T16:51:17Z
+routing:
+  tester: {agent: inherit, effort: inherit}
+  implementer: {agent: inherit, effort: inherit}
+  reviewer: {agents: [peer-gpt5.6-terra, claude-opus, peer-gpt5.6-luna], effort: inherit}

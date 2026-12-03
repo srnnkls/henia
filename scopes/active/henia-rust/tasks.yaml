@@ -1,0 +1,298 @@
+scope: henia-rust
+code: HRS
+next_id: 36
+tasks:
+  - id: HRS-001
+    content: "Scaffold the Rust henia as a new local repository with a development GitHub repository srnnkls/henia-rs (renamed to srnnkls/henia at cutover, AD-2): Cargo workspace with crates/henia (lib) and crates/henia-cli (bin henia), edition 2024, resolver 3, pinned rust-toolchain.toml, satz at tag v0.1.0 with features [\"semantic\"] and meros at tag v0.1.0 as git dependencies (AD-1; satz moves to the release carrying HRS-032 in HRS-010, meros to v0.2.0 in HRS-017); `mise run loqui init rust rust-release` as the bootstrap provider for strict lint and releases (AD-8, foundation task 3); hk.pkl adds cargo deny; crate roots deny unsafe_code (INV-7); CI runs the loqui gate on ubuntu and macos; scrut pinned as a mise tool; LICENSE, README stub (INV-1, INV-6, AC-15)"
+    status: done
+    active_form: "Scaffolding the Rust henia"
+    domain: rust
+    depends_on: []
+    files: ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/henia/", "crates/henia-cli/", "mise.toml", "hk.pkl", "phora.toml", "phora.lock", "deny.toml", "release-plz.toml", "dist-workspace.toml", ".github/", ".loqui/", ".config/", "LICENSE", "README.md", .gitignore, rustfmt.toml, clippy.toml]
+  - id: HRS-002
+    content: "Domain model per domain.md (AD-22, foundation task 1): the module per context with thiserror error enums (#[non_exhaustive], sources kept) and the Problem type; wire types per external format in <context>/wire.rs mirroring the shapes the research inventories record; every domain newtype and sum type with private fields; the boundary parsers that need no other task's port: the shared kernel grammars, Address and DocAddress, config merge and runtime settings, deps Source/Pin/Contents, slot types and offers, preload settings and refuse rules, lint semantic settings, install record and TargetKey; the host trait with one method per AD-14 effect returning wire values; every workflow signature in domain.md with its body todo!() under a narrow #[expect(clippy::todo, reason = …)], no scaffolding error variants; context parsers needing ported behaviour (artifact compile and profile values HRS-011, templates HRS-031, components HRS-009, references HRS-010) land with those tasks; tests cover the parsers this task owns and the invalid states their types exclude (FR-1..FR-11)"
+    status: done
+    active_form: "Modelling henia's domain in types"
+    domain: rust
+    depends_on: [HRS-001]
+    files: [crates/henia/src/, crates/henia/tests/, crates/henia/Cargo.toml, Cargo.toml, Cargo.lock]
+  - id: HRS-003
+    content: "Apply loqui's Rust guide to henia-cli and the crate surface (foundation task 2): henia-cli's clap wire types parsed into domain values, the exit table of domain.md mapped through fn main() -> ExitCode, the public API surface and re-exports per loqui rust modules with satz's API conventions as the exemplar; the conventions table axes not settled by HRS-002 resolved in code"
+    status: done
+    active_form: "Applying the loqui Rust guide"
+    domain: rust
+    depends_on: [HRS-002]
+    files: ["crates/henia/src/", "crates/henia-cli/src/"]
+  - id: HRS-004
+    content: "Parity harness: port henia-go v0.1.0-alpha.37's tests/*.md (170 blocks: build, components, filtering, fmt, runtime, slot-values, slots) and tests/acceptance/ (15 blocks) with their fixtures into tests/ (AD-17); migrate the Go template sites (28 inline occurrences in tests/components.md and tests/runtime.md, 14 in tests/fixtures) to minijinja, template-composed bodies to components and backticked references to directives, keeping each block's expected rendered output; blocks asserting Go template engine output (components.md:292, :273, :159 and any found alike) change expected output as named AD-4 migrations; every block whose exit changes under AD-12 or A011 (runtime.md:735 and any other implicit-0 error case found) is listed with its new code; input migrations, engine migrations and exit changes are listed apart from AD-9 divergences (AD-4, AD-12, AD-13); mise tasks test:integration (builds henia-cli, puts target/debug first on PATH, runs scrut) and test:acceptance; henia-go pinned as a mise tool under another binary name for re-recording expected output (repointed to github:srnnkls/henia-go in HRS-026); red until the CLI lands (TR-2, INV-2, AD-9)"
+    status: done
+    active_form: "Porting henia-go's scrut suites"
+    domain: rust
+    depends_on: [HRS-001]
+    files: ["tests/", "mise.toml"]
+  - id: HRS-028
+    content: "Command matrix from henia-go v0.1.0-alpha.37 (114a348, AD-17), which carries slots --skill/--key: every command, alias, positional argument, flag (type, repetition, default, validation), output stream and per-command exit row under AD-12, plus JSON snapshots of lint, query, slots and ls and the complete henia.toml table schema, checked in as tests/contract/*.md scrut blocks generated from henia-go's help output and fixtures; the decided additions fmt --references and preload --exit-code and the stated addition from fix/document-references (missing-reference skips plain documents) recorded as such; red until the CLI lands (FR-1, INV-3, AC-1, AC-23, AC-26)"
+    status: done
+    active_form: "Recording the command matrix"
+    domain: rust
+    depends_on: [HRS-001]
+    files: ["tests/contract/"]
+  - id: HRS-029
+    content: "Go test disposition table: inventory henia-go's 465 Go tests by package and give each one a disposition, ported to a named Rust test in the module that ports it, or retired with its reason (AD-4, AD-5, AD-9, AD-12); port tasks update their rows; HRS-023 checks that no row is open (TR-1)"
+    status: done
+    active_form: "Inventorying henia-go's Go tests"
+    domain: rust
+    depends_on: [HRS-001]
+    files: ["docs/port/go-tests.md"]
+  - id: HRS-030
+    content: "Lint rule inventory: every rule id and Go check in henia-go internal/lint and internal/lint/std with its module, stage and target layer per design.md Lint layers (AD-15), verified against henia-go, the stage table for satz std rule ids (outdated-reference and duplicate-heading rendered, the rest source) verified against henia-go's std frontmatter, and one parity fixture per rule family including semantic rules and custom modules; HRS-014 and AC-5 consume it (FR-11)"
+    status: done
+    active_form: "Inventorying henia's lint rules"
+    domain: rust
+    depends_on: [HRS-001]
+    files: ["docs/port/lint-rules.md", "tests/fixtures/lint/"]
+  - id: HRS-005
+    content: "artifact module: skill, command, agent and harness support-file artifacts, frontmatter through satz markdown::Frontmatter with problem nodes, canonical authoring fields with round-tripped extras, package resources; the directory walk's `git ls-files` runs in host (AD-14) (ports internal/artifact, internal/canonical)"
+    status: done
+    active_form: "Porting artifacts"
+    domain: rust
+    depends_on: [HRS-003]
+    files: ["crates/henia/src/artifact.rs", "crates/henia/src/artifact/", "crates/henia/src/host.rs", "crates/henia/src/host/"]
+  - id: HRS-006
+    content: "config module: layered henia.toml (user, project, package) with every table of the API Contract, harness tables, install tables, array extension, embedded defaults and the henia SKILL.md rewritten from Go template to minijinja; TOML spans kept for diagnostics (ports internal/config, internal/defaults, root config.go)"
+    status: done
+    active_form: "Porting henia.toml config"
+    domain: rust
+    depends_on: [HRS-003]
+    files: ["crates/henia/src/config.rs", "crates/henia/src/config/", "crates/henia/defaults/", crates/henia/profiles/]
+  - id: HRS-007
+    content: "library module: catalog of installed packages, skill addresses `[package:]skill[.module…][#section]`, the corpus grafting files into one satz tree with frontmatter entry nodes, git info/exclude links, resources; host resolves henia's data, state, cache and config directories as adrg/xdg does per platform, store keys and manifest names included (A010) (ports internal/library on satz tree and frontend::Frontends) (FR-2, AC-22)"
+    status: done
+    active_form: "Porting the library"
+    domain: rust
+    depends_on: [HRS-005, HRS-006]
+    files: ["crates/henia/src/library.rs", "crates/henia/src/library/", "crates/henia/src/host/", crates/henia/src/host/packages.rs]
+  - id: HRS-008
+    content: "slots module: henia.slots and henia.provides, :slot[…] directives, list/unique/keyed types, force/normal/fallback priorities, resolve and explain (ports internal/slots) (FR-2, AC-3)"
+    status: done
+    active_form: "Porting slots"
+    domain: rust
+    depends_on: [HRS-007]
+    files: ["crates/henia/src/slots.rs", "crates/henia/src/slots/", crates/henia/src/library.rs, docs/port/go-tests.md, crates/henia/src/config.rs]
+  - id: HRS-031
+    content: "template module: one minijinja environment with strict undefined (Go missingkey=error), the helper set the template sites need (absent and the profile helpers such as toolNames), template-field checks for source-stage lint, used by components, frontmatter values, transform format strings and profile layer expressions (ports internal/templating, internal/expression) (AD-4, FR-10, AC-20)"
+    status: done
+    active_form: "Building the template module"
+    domain: rust
+    depends_on: [HRS-003]
+    files: ["crates/henia/src/template.rs", "crates/henia/src/template/"]
+  - id: HRS-009
+    content: "component module per scopes/active/components/design.md: components declared in .henia/components/<name>.md, expanded as satz Document trees to a fixpoint, include, typed params, minijinja bodies under strict undefined, checks per stage (AD-4, AD-5, FR-9, FR-10)"
+    status: done
+    active_form: "Building typed components"
+    domain: rust
+    depends_on: [HRS-007, HRS-031]
+    files: ["crates/henia/src/component.rs", "crates/henia/src/component/", crates/henia/src/template.rs, crates/henia/src/library.rs]
+  - id: HRS-010
+    content: "reference module per design.md References (AD-13): move the satz pin to the release carrying HRS-032; builtin reference directives and colon-sigil sugar through a sigil-sugar inline rule registered on satz's Markdown extension point, yielding the same directive node as the long form (AC-25), deprecated backticked sigils recognized in authored text, the recognizer emitting reference nodes for henia's SchemaSpec at the expanded stage, harness support files as their own artifact kind, unresolved references rendered as their label, and the resolution record (output span → source reference) that transform produces and lint and show read (AD-5, FR-9)"
+    status: done
+    active_form: "Building reference directives"
+    domain: rust
+    depends_on: [HRS-007, HRS-009, HRS-032]
+    files: ["Cargo.toml", "Cargo.lock", "crates/henia/src/reference.rs", "crates/henia/src/reference/"]
+  - id: HRS-011
+    content: "profile module: profile::HarnessConfig::try_from over the merged [harness.X] wire tables Config keeps (domain.md), embedded vendor profiles with computed fields as typed Rust, user and project layers (<ConfigDir>/harnesses/<p>/transform.toml per A010, .henia/harnesses/<p>/transform.toml) whose computed and config value entries are minijinja expressions, an identity field declared for every list-of-maps config path in the embedded profiles (A012), extend merged across layers, config compiler for harness config files, JSON-schema validation against embedded and fetched schemas (fetch and cache through host) (ports internal/profile) (AD-4, FR-10)"
+    status: done
+    active_form: "Porting vendor profiles"
+    domain: rust
+    depends_on: [HRS-006, HRS-031]
+    files: ["crates/henia/src/profile.rs", "crates/henia/src/profile/", "crates/henia/profiles/", "crates/henia/schemas/", crates/henia/src/host/schema.rs]
+  - id: HRS-012
+    content: "transform, pipeline and target modules: canonical to harness rendering (metadata, frontmatter values through template, references with the resolution record, related sections, slots), per-harness layering of dependencies and settings, output paths per harness and artifact (ports internal/transform, internal/pipeline, internal/target) (FR-3, FR-10)"
+    status: done
+    active_form: "Porting the render pipeline"
+    domain: rust
+    depends_on: [HRS-008, HRS-009, HRS-010, HRS-011, HRS-031]
+    files: [crates/henia/src/build.rs, crates/henia/src/build/, crates/henia/src/profile/project.rs, crates/henia/src/library.rs, crates/henia/src/library/, docs/port/go-tests.md, crates/henia/src/profile.rs, crates/henia/src/artifact.rs, crates/henia/src/config.rs]
+  - id: HRS-013
+    content: "build module: compile canonical artifacts into .henia/build/<harness>, catalog rendering through template, staged publish (ports internal/build) (FR-3, AC-4)"
+    status: done
+    active_form: "Porting build"
+    domain: rust
+    depends_on: [HRS-012]
+    files: ["crates/henia/src/build.rs", "crates/henia/src/build/", crates/henia/src/host.rs, crates/henia/src/profile/project.rs, docs/port/go-tests.md, crates/henia/src/library.rs, crates/henia/src/preload.rs, crates/henia/src/profile.rs, crates/henia/src/profile/harness.rs]
+  - id: HRS-014
+    content: "lint module on satz: henia's schema and rules as satz data with the stage meta key through satz lint::Spec, the satz std stage table applied when a rule's meta lacks stage, the henia layer per design.md Lint layers and the HRS-030 inventory (AD-15), deprecated-reference, component and rendered-stage checks reading the resolution record, MCP config checks, tomlpos diagnostics, JSON findings in henia-go's shape (AD-16) (ports internal/lint minus the satz core) (FR-5, FR-11, AC-5, AC-6, AC-19)"
+    status: done
+    active_form: "Porting henia's lint on satz"
+    domain: rust
+    depends_on: [HRS-008, HRS-009, HRS-010, HRS-012, HRS-030]
+    files: ["crates/henia/src/lint.rs", "crates/henia/src/lint/", "crates/henia/std/", crates/henia/src/library.rs, crates/henia/src/library/, docs/port/go-tests.md, crates/henia/src/component.rs, crates/henia/src/profile.rs, crates/henia/src/config.rs]
+  - id: HRS-015
+    content: "query over the library on satz: henia's SchemaSpec (unit, qualifier key, link targets, typed attributes, reference nodes) and Environment, Hugging Face repo id resolution to the hub cache directory satz loads, tq fence with hq accepted (AD-10); a test loads a local model through --model for a cosine query and semantic-content (FR-5, AC-21)"
+    status: done
+    active_form: "Wiring tq over the library"
+    domain: rust
+    depends_on: [HRS-007, HRS-010]
+    files: ["crates/henia/src/query.rs", "crates/henia/src/similarity.rs", crates/henia/src/lib.rs, crates/henia/src/lint.rs, crates/henia/tests/similarity.rs, docs/port/go-tests.md]
+  - id: HRS-027
+    content: "Upstream in meros: an explicit adoption entry point that records a unit's current value as Owned or Seeded under a schema without writing the file, with tests and README; released together with HRS-033 as meros v0.2.0 through its release PR (AD-1, AD-6, AD-11)"
+    status: done
+    active_form: "Adding meros's adoption API"
+    domain: rust
+    depends_on: [HRS-033]
+    files: ["meros:src/", "meros:tests/", "meros:README.md", "meros:CHANGELOG.md"]
+  - id: HRS-032
+    content: "Upstream in satz: a generic extension point on the Markdown frontend that accepts extra inline rules, so a caller's rule emits satz directive nodes with satz positions (fmt, lint origins and the expanded-stage recognizer see one node kind); tests and docs; released through satz's release PR as the tag the scope pins (AD-1, AD-11, AD-13)"
+    status: done
+    active_form: "Adding satz's inline-rule extension point"
+    domain: rust
+    depends_on: []
+    files: ["satz:crates/satz/src/markdown/", "satz:crates/satz/src/markdown.rs", "satz:docs/", "satz:CHANGELOG.md"]
+  - id: HRS-033
+    content: "Upstream in meros: comment-preserving YAML reads and edits, so a YAML target with comments is planned and applied with its comments kept; anchors, aliases, tags, duplicate keys and several documents stay refused; tests and README; ships in meros v0.2.0 with HRS-027 (AD-18, AC-24)"
+    status: done
+    active_form: "Adding comment-preserving YAML to meros"
+    domain: rust
+    depends_on: []
+    files: ["meros:src/", "meros:tests/", "meros:README.md"]
+  - id: HRS-034
+    content: "Preload parser spike (AD-19, A001): run henia-go's preload policy tests, including its uses of mvdan syntax.Quote and shell.Fields, against brush-parser, then yash-syntax and conch-parser; adopt the first that passes every case and record the crate, version and results in docs/port/preload-spike.md; if none passes, stop for the owner's decision"
+    status: done
+    active_form: "Spiking the preload shell parser"
+    domain: rust
+    depends_on: [HRS-003]
+    files: ["docs/port/preload-spike.md", "spikes/preload-parser/"]
+  - id: HRS-035
+    content: "Preload sandbox spike (AD-19, A002): run henia-go's sandbox tests on macOS (sandbox-exec) and on Linux with and without landlock (bwrap fallback) against the landlock crate; adopt it only when every case passes and record crate, version, kernel and platform matrix in docs/port/preload-spike.md; otherwise stop for the owner's decision"
+    status: done
+    active_form: "Spiking the preload sandbox"
+    domain: rust
+    depends_on: [HRS-003]
+    files: ["docs/port/preload-spike.md", "spikes/preload-sandbox/"]
+  - id: HRS-016
+    content: "install module on meros, opening with a check that every list-of-maps config path in the embedded profiles declares an identity field (A012; stop for a decision otherwise): profile config targets as meros declarations and schemas per design.md Install mapping; each YAML target read in its own meros call, a refused file reported as a per-file conflict (AD-18); jsonschema over Plan::documents() after plan, before apply, per Strict; meros Records in <harness>.meros.json and henia-go's whole-file record set (manifest, .project/.home siblings, parked @<hash> sets; .henia/state/install and <StateHome>/henia/install) read and written in henia-go's schema with the write order of design.md Install state, stale-file removal and edited-file reports; --force as meros Force::On, reports of released, conflicting, forced and user-owned units (ports internal/units, cli/install.go, cli/config_install.go) (FR-4, INV-5, AC-8, AC-17, AC-18)"
+    status: done
+    active_form: "Porting install on meros"
+    domain: rust
+    depends_on: [HRS-011, HRS-013]
+    files: ["crates/henia/src/install.rs", "crates/henia/src/install/", "tests/install.md"]
+  - id: HRS-017
+    content: "One-time install migration (AD-6, design.md Install migration): move the meros pin to v0.2.0; for every units file in every record set (parked and global sets included), re-hash each unit's current value exactly as henia-go's hash() did (Go json.Marshal with HTML escaping, sorted keys, json.Number text, go-toml int64/float64/time encodings; A004, exempt from A007) and adopt equal ones as meros Owned entries through the adoption API into <harness>.meros.json, report the rest user-owned, then rename the units file; reruns skip renamed files and repeat the rest; scrut blocks with henia-go-written fixtures for ~/.claude/settings.json and ~/.codex/config.toml holding &, <, floats and TOML datetimes, a parked set, a global set, one run with XDG_* unset (AC-7, AC-18, AC-22)"
+    status: done
+    active_form: "Migrating henia-go install records"
+    domain: rust
+    depends_on: [HRS-016, HRS-027]
+    files: ["Cargo.toml", "Cargo.lock", "crates/henia/src/install/migrate.rs", "tests/install.md", "tests/fixtures/install/"]
+  - id: HRS-018
+    content: "deps module: dependency manifest add, rm, sync and update through the phora binary via host, fetching the pinned phora release (tar.xz, sha256) when missing or too old (ports internal/deps) (FR-6, AC-12)"
+    status: done
+    active_form: "Porting dependencies"
+    domain: rust
+    depends_on: [HRS-006]
+    files: ["crates/henia/src/deps.rs", "crates/henia/src/deps/", crates/henia/src/host/phora.rs]
+  - id: HRS-019
+    content: "preload discovery and refusal policy on the parser HRS-034 chose: find `!`cmd`` preloads and apply the refusal policy (GraphQL mutations, wrapper families, external policy command over JSON) before any process starts; a missing skill, an undeclared preload and a preload config error are printed outcomes (A011) (ports internal/preload policy, find, graphql, builtin) (FR-7, AC-10, AC-26)"
+    status: done
+    active_form: "Porting preload policy"
+    domain: rust
+    depends_on: [HRS-007, HRS-034]
+    files: ["crates/henia/src/preload.rs", "crates/henia/src/preload/", crates/henia/src/host/policy.rs, crates/henia/src/host.rs, tests/MIGRATIONS.md, docs/port/go-tests.md]
+  - id: HRS-020
+    content: "preload sandboxes on the crates HRS-035 chose: seatbelt, landlock with bwrap fallback, process-group handling and the sandbox helper re-exec; `unsafe` only here, with #[expect(unsafe_code)] added with the first unsafe block (INV-7) (FR-7, AC-9)"
+    status: done
+    active_form: "Porting preload sandboxes"
+    domain: rust
+    depends_on: [HRS-019, HRS-035]
+    files: ["crates/henia/src/preload/sandbox.rs", "crates/henia/src/preload/sandbox/", crates/henia/src/preload.rs]
+  - id: HRS-021
+    content: "henia lint builds its view without the config artifact kind and passes LayerSource texts, declarations and LintEnv (today, model resolved through Host/similarity) to lint::lint (HRS-014 contract); show renders through HarnessConfig::render with the caller's Library and served set, not profile::project (which resolves against an empty library, HRS-012 residual), and decide whether reference::resolve keeps its unused rendered field or owns the formatting; query's View::Rendered renders library bodies for the caller harness through the show renderer (HRS-015 shortcut); CLI read commands with clap: show (rendered for the caller, --head, --toc), context, ls, slots, query/q, lint and lint test per the command matrix; caller detection through host; `fn main() -> ExitCode` with one error type mapping to AD-12's codes (FR-1, FR-2, FR-5, AC-1..AC-3, AC-5, AC-6, AC-23)"
+    status: done
+    active_form: "Building the read commands"
+    domain: rust
+    depends_on: [HRS-008, HRS-012, HRS-014, HRS-015, HRS-028]
+    files: ["crates/henia-cli/src/"]
+  - id: HRS-022
+    content: "load each dependency's harness config with the project override as the last layer before build and lint (pipeline.Layered; build::plan reads it per package); read a [harness.X.statusline] file through Host before build so publish writes statusline.sh (HRS-013 decision); map ComponentError::RemovedTemplates from component::load to the removed-composition diagnostic for build, lint and show (HRS-012 decision); publish reads OutputContent::Support sources through Host and applies build::expand_support; main calls preload::sandbox::helper(&std::env::args_os()) before clap parsing, so the Landlock probe's re-exec self-test (`__henia-preload-sandbox`) works (HRS-020); CLI write commands per the command matrix: build, install (migration on first use, --force), add/rm/sync/update, fmt (fences, --check, --references), preload (exit 0 for every delivered outcome, 1 only with --exit-code, 2 for clap usage errors; A011) and the hidden sandbox helper entry (FR-1, FR-3, FR-4, FR-6..FR-8, AC-4, AC-7..AC-12, AC-16..AC-19, AC-24, AC-26)"
+    status: done
+    active_form: "Building the write commands"
+    domain: rust
+    depends_on: [HRS-013, HRS-016, HRS-017, HRS-018, HRS-019, HRS-020, HRS-021, HRS-028]
+    files: ["crates/henia-cli/src/"]
+  - id: HRS-023
+    content: "the 31 scrut blocks failing after HRS-022 (build.md:16,51,72 clap help text as AD-9 with MIGRATIONS rows; build.md:137,239,308; components.md:115,136,277,287,298,322,362,479,488,517 diagnostic positions, the transform prefix, source-stage component checks in build, henia.layout, caching, missing-include wording; contract/additions.md:99, exits.md:93,126 lint text; flags.md:71 deps::add host; fmt.md:89; runtime.md:147,291,298 show, :643-701 rendered query, :758; slots.md:290 query reaches/inbound and show links) and the project-root rule duplicated in runtime::PackageLayers::new and henia-cli load.rs; Parity green: every ported scrut block, tests/contract and tests/install pass; each changed expected block names its AD-9 cause, AD-4/AD-13 migration or AD-12/A011 exit change; acceptance blocks pass against claude and codex; no open row in the Go test table or the lint rule inventory (TR-1, TR-2, INV-2, AC-13)"
+    status: done
+    active_form: "Closing parity"
+    domain: rust
+    depends_on: [HRS-004, HRS-022, HRS-029, HRS-030]
+    files: ["tests/", "docs/port/"]
+  - id: HRS-024
+    content: "Docs: README, docs/ ported from henia-go with minijinja templates, typed components and reference directives; query docs follow satz docs/query.md (AD-10); a migration guide from henia-go (templates and profile expressions, references and `fmt --references`, exit codes, install migration, Windows dropped)"
+    status: done
+    active_form: "Writing henia's docs"
+    domain: rust
+    depends_on: [HRS-022]
+    files: ["README.md", "docs/"]
+  - id: HRS-036
+    content: "HENIA_CONFIG_DIR (owner-approved 2026-12-01, requested by the dotfiles bootstrap): the user config dir (henia.toml, henia.local.toml, henia.lock, harnesses/) resolves from HENIA_CONFIG_DIR, default $XDG_CONFIG_HOME/henia, read through the Environment value; henia sync --global and every user-layer read (henia-cli load.rs user_config, packages.rs global_layout and manifest, component and harnesses/ profile loading) use it; --config keeps addressing the project file; AD-9 divergence row (henia-go hard-codes the dir, internal/cli/packages.go:22); docs mention it"
+    status: done
+    active_form: "Adding HENIA_CONFIG_DIR"
+    domain: rust
+    depends_on: [HRS-023]
+    files: ["crates/henia/src/config.rs", "crates/henia-cli/src/", "docs/"]
+  - id: HRS-025
+    content: "Consumer migration: tropos henia.toml format strings, the 23 Go template actions in .henia/components and the computed Expr of the pi-omp profile layer (toolNames, auto_invoke) to minijinja; the ~37 backticked references in tropos and loqui to directives with `henia fmt --references`; tropos and loqui scrut suites and henia lint pass against the Rust henia (AD-4, AD-13, AC-11, AC-14)"
+    status: done
+    active_form: "Migrating tropos and loqui"
+    domain: rust
+    depends_on: [HRS-022]
+    files: ["tropos:henia.toml", "tropos:.henia/", "tropos:skills/", "tropos:tests/", "loqui:skills/"]
+  - id: HRS-037
+    content: "Package manifest (owner decision 2026-12-02, domain.md Package manifest): a package offers consumers only its [package] section (artifacts, profiles, files, lint, requires, slots); its [harness.*], [slots], [dependencies], [shared] and .local stay local; the first-owner rule, owner_table and ProjectOverride go; consumers source offered files as { package, source } and name offered profiles <package>:<profile>; a harness's config files come from its preset profile, so pi and omp sharing tropos:pi-omp write their own files; user and project configs never layer, so user tables reach only install --global and project tables only project destinations; install --global targets the harnesses the user config names, else the presets; components load without a henia.toml; henia lint checks the manifest; flipped scrut blocks and tests recorded in tests/MIGRATIONS.md; docs; then the tropos migration branch gets [package] and the dotfiles harness tables are drafted for the cutover"
+    status: done
+    active_form: "Replacing package harness ownership with the package manifest"
+    domain: rust
+    depends_on: [HRS-023]
+    files: ["crates/henia/src/build/harness.rs", "crates/henia-cli/src/load.rs", "crates/henia/src/library.rs", "crates/henia/src/profile/", "crates/henia/src/runtime.rs", "crates/henia/src/slots.rs", "crates/henia/src/deps.rs", "crates/henia/src/config/", "crates/henia/src/name.rs", "crates/henia-cli/src/lint.rs", "tests/", "docs/", "tropos:henia.toml"]
+  - id: HRS-026
+    content: "Cutover, on the owner's go: rename srnnkls/henia to srnnkls/henia-go and srnnkls/henia-rs to srnnkls/henia; satz (the release carrying HRS-032) and meros (v0.2.0) resolve to released tags in Cargo.lock (AD-11, TR-5); release via release-plz as v0.1.0, the crates' current version and the first Rust release (owner 2026-12-02; semver-above henia-go's v0.1.0-alpha.37); repoint the henia-go oracle pins (this repository's re-recording tool and tela's parity suite) to github:srnnkls/henia-go; close feat/reference-* and feat/template-composition unmerged and freeze henia-go to bug fixes (AD-5); move this scope into the new repository; tropos and loqui pin the release (AD-2, AD-3, AD-8, AC-14); the tropos [package] manifest (uncommitted on feat/henia-rust-migration) lands with the v0.1.0 pin; repin tests/acceptance/slots/phora.toml from d2c542b (pre-minijinja, fails under the Rust henia) to the merged tropos commit and rerun mise run test:acceptance; hand the dotfiles harness-table draft (cutover/dotfiles-harness-tables.toml) to wRE and reply on its thread with v0.1.0"
+    status: pending
+    active_form: "Cutting over to the Rust henia"
+    domain: rust
+    depends_on: [HRS-023, HRS-024, HRS-025, HRS-037]
+    files: ["CHANGELOG.md", "mise.toml", "tropos:mise.toml", "tela:mise.toml", "henia-go:"]
+meta:
+  created: 2026-11-26
+  last_updated: 2026-11-26
+  progress: 0/35
+phases:
+  - id: foundation
+    name: Scaffold, domain types, guide, parity harness, inventories
+    tasks: [HRS-001, HRS-002, HRS-003, HRS-004, HRS-028, HRS-029, HRS-030]
+  - id: library
+    name: Artifacts, config, library, slots
+    tasks: [HRS-005, HRS-006, HRS-007, HRS-008]
+  - id: composition
+    name: Templates, components, references, profiles, render pipeline, build
+    tasks: [HRS-032, HRS-031, HRS-009, HRS-010, HRS-011, HRS-012, HRS-013]
+  - id: engine
+    name: Lint and query on satz
+    tasks: [HRS-014, HRS-015]
+  - id: install
+    name: meros adoption API and YAML comments, install on meros and migration
+    tasks: [HRS-033, HRS-027, HRS-016, HRS-017]
+  - id: deps
+    name: Dependencies through phora
+    tasks: [HRS-018]
+  - id: preload
+    name: Preload spikes, policy and sandboxes
+    tasks: [HRS-034, HRS-035, HRS-019, HRS-020]
+  - id: cli
+    name: Read and write commands
+    tasks: [HRS-021, HRS-022]
+  - id: parity
+    name: Parity, docs, consumers
+    tasks: [HRS-023, HRS-024, HRS-025, HRS-037]
+  - id: cutover
+    name: Cutover
+    tasks: [HRS-026]

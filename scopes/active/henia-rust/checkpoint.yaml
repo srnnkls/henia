@@ -1,0 +1,139 @@
+checkpoint:
+  scope_name: henia-rust
+  scope_path: scopes/active/henia-rust
+  branch: feat/henia-rust
+  worktrees:
+    henia-rs: /Users/srnnkls/projects/henia/.worktrees/feat--henia-rust (feat/henia-rust)
+    satz: /Users/srnnkls/projects/satz (main 3691691); worktrees satz-inline-rules and satz-sq-fixes merged
+    meros: /Users/srnnkls/projects/meros (feat/comment-preserving-yaml)
+    henia-go: /Users/srnnkls/projects/henia/.worktrees/henia-go-alpha37 (detached 114a348, read only)
+    markdown-it-rs: /Users/srnnkls/projects/markdown-it-rs (fork srnnkls/markdown-it-rs, feat/inline-before at fffca16)
+    satz-sq-fixes: /Users/srnnkls/projects/satz/.worktrees/satz-sq-fixes (fix/sq-language-review off origin/main 57a75d5)
+  last_commit: '90f6270 (henia-rs, pushed, PR #1; Rust 1.100.1; acceptance 15/15 (claude 7, codex 8) with TROPOS=migration worktree); satz v0.2.0 201c8d8; meros v0.2.0 5c873c2; markdown-it-rs fork 9cd7576'
+  updated_at: "2026-12-02T12:00:00Z"
+  batch:
+    number: 17
+    tasks:
+      - HRS-037
+    phase: consumers
+    status: in_progress
+  routing_snapshot:
+    epoch_id: 20261126T165055Z-fdba6a
+    tester:
+      agent: inherit
+      effort: inherit
+      class: native
+    implementer:
+      agent: inherit
+      effort: inherit
+      class: native
+    reviewer:
+      agents:
+        - agent: peer-gpt5.6-terra
+          effort: inherit
+          class: peer
+        - agent: claude-opus
+          effort: inherit
+          class: native
+        - agent: peer-gpt5.6-luna
+          effort: inherit
+          class: peer
+  reports:
+    implementer:
+      HRS-025: .tropos/peer/henia-rust/20261126T165055Z-fdba6a/b14-implementer-HRS-025
+      HRS-036: .tropos/peer/henia-rust/20261126T165055Z-fdba6a/b14-implementer-HRS-036
+    tester:
+      HRS-036: .tropos/peer/henia-rust/20261126T165055Z-fdba6a/b14-tester-HRS-036
+  notes:
+    - 'HRS-010 pins satz by rev f8b9d9f during the port (A013); moves to the release tag once PR #4 merges'
+    - 'HRS-010 tester gap: AD-4 trigger rule needs the preceding char; decided: amend satz InlineRule::claim(before, src) on PR #4 (scope AD-20 amended); HRS-010 RED otherwise verified by report (15 compile errors)'
+    - HRS-020 RED verified by tester report (stub 6/6 fail; throwaway impl 6/6 pass)
+    - 'HRS-032a RED verified: 3x E0050'
+    - 'HRS-032a blocked: markdown-it-rs gives inline rules no preceding text; owner chose to patch markdown-it-rs; forked to srnnkls/markdown-it-rs'
+    - 'HRS-020 GREEN by report: sandbox 6/6 macOS and Linux nix (bwrap and none rows too); added HRS-010 signature stubs in reference.rs'
+    - 'mdit before() RED verified: E0599'
+    - 'mdit before() committed and pushed: srnnkls/markdown-it-rs feat/inline-before 9cd7576 (reviewed by peer-terra, pass)'
+    - 'HRS-010 implementer blocked: (1) sugar text test → decided: drop text from the compared tuple; (2) satz f8b9d9f label-text regression → fix in the satz amendment'
+    - HRS-032a label regression RED (assertion on f8b9d9f copy); HRS-010 test fixes done (33/33, clippy clean)
+    - 'satz amendment committed bbd7656 and pushed to PR #4 (owner: keep the before() change)'
+    - 'HRS-010 AD-4 case RED verified: E0050 Sugar::claim on satz bbd7656'
+    - 'Batch 7 GREEN verified: lib 241, clippy 0, loqui 0; deny.toml allows srnnkls/markdown-it-rs'
+    - 'Batch-7 review: opus 4/4, terra 3/4 ok, luna stalled; admitted B7-1..B7-7 (1 high); main→sandbox helper wiring assigned to HRS-022'
+    - 'Owner: fix satz main''s 7 sq-language defects (wRD review) before release PR #3; then rebase PR #4 onto fixed main'
+    - satz sq-fixes RED verified (4 lib assertion failures, 3 scrut)
+    - 'Batch-7 fix GREEN verified: lib 250, clippy 0, loqui 0; RED proven post-fix by revert (process deviation noted)'
+    - Batch 7 committed 0c174bc after targeted re-review pass
+    - 'satz sq-fixes review: opus + terra; admitted SQ-1 list markers (high), SQ-2 heading spans (ATX # and inside containers)'
+    - 'satz sq fixes committed bf40b4e on fix/sq-language-review, pushed, PR opened; PR #4 to rebase after it merges; PR #3 release waits'
+    - HRS-015 RED verified by tester report (compile errors on contract)
+    - 'HRS-012 tester gap (4 seams) decided: OutputContent::Support + expand_support, library keeps package resources and carries commands/agents, RemovedTemplates mapping to HRS-022'
+    - HRS-015 implementer GREEN 8/8 by report; ModelFailed accepted; query takes &[Declaration] (fix wave); test lints to tester
+    - HRS-012 RED verified by tester reports (43 tests)
+    - HRS-015 test lints fixed; 5/5 similarity, clippy clean
+    - HRS-012 42/43; config.rs widened for user support-file roots
+    - 'Batch 8 GREEN verified: lib 296, clippy 0, loqui 0'
+    - 'Batch-8 review: opus 4/4, peer 8/8; admitted B8-1..B8-14 (5 high); residual: U+E000 marker collision'
+    - 'Batch-8 fix GREEN verified: lib 303, clippy 0, loqui 0'
+    - 'satz PR #5 and #4 merged by orchestrator on owner go (main 3691691); PR #3 release awaits owner'
+    - Batch 8 committed 0651706 after targeted re-review pass; satz pinned to main 3691691
+    - 'HRS-013 tester gap decided: option A (Host rename/mode/set_mode; host.rs in boundary), publish seam accepted'
+    - 'HRS-014 tester gap decided: option A (lint takes LayerSource, Declaration, LintEnv)'
+    - 'HRS-014 RED (pass 2) verified by tester report: 51 tests; decided: library keeps unparsable skills with problems, lint build view excludes config'
+    - HRS-013 RED (pass 2) verified by tester report (30+ tests; naive publish fails 11)
+    - HRS-013 76/78; two transform tests conflict with preload projection; decided profile=claude on them; accessor extensions accepted
+    - 'Batch 9 GREEN verified: lib 384, clippy 0, loqui 0'
+    - 'Batch-9 review: opus 4/4, peer 7/8 ok; admitted B9-1..B9-13 (5 high); rejected: RelPath traversal (no reachable input)'
+    - 'Batch-9 fix GREEN verified with satz tag v0.2.0: lib 395, clippy 0, loqui 0; targeted re-review dispatched'
+    - 'Batch-9 fix round 2 GREEN verified: lib 397, clippy 0, loqui 0; B9-14/B9-15 re-review dispatched'
+    - 'Batch 9 committed 2bb0c03 (re-review round 2 pass; satz v0.2.0 pin)'
+    - 'HRS-016 tester gap: meros has no Host seam; decided direct meros + temp-dir tests, lib install driver; domain.md install row amended; A012 passes (no list-of-maps entries), user-layer identity field residual'
+    - 'HRS-021 RED verified: 20 cli integration tests (1 already passing port), runtime::expand compile RED; contract runtime::expand/Delivered accepted'
+    - 'HRS-016 RED verified: 35 tests, 14 compile errors on the contract; accepted divergences: released edited units, --force keeps seeded defaults'
+    - 'HRS-016 pass 1: 34/35; decided Install(Global) renders only global packages (henia-go installGlobal); plan/report removed, config_targets Result (domain.md amended)'
+    - 'HRS-016 GREEN: install::tests 35/35 (fixture tiers corrected to global per Go source)'
+    - 'HRS-021 pass 1: 17/20 read; decided LintEnv.documents seam (domain.md amended); reference::resolve rendered field kept unused'
+    - 'HRS-021 pass 2 implementer stopped at session end without a report; orchestrator verified read 20/20, lib 433, clippy 0; go-tests lint rows marked done'
+    - 'satz repin split into its own commit 6c236cc (AD-10/AD-11); batch 9 is c15f887 (same tree as 2bb0c03)'
+    - 'meros PR #2 opened (owner approved push, PR, release v0.2.0)'
+    - 'Batch 10 GREEN verified: lib 433, cli unit 21, read 20, clippy 0, loqui 0 (sandbox flake fixed)'
+    - 'Batch-10 review: opus 4/4, peer 8/8 ok; admitted B10-1..B10-9 (3 high: show profile layers, query/lint read-error exits); divergence: lint/query config lookup; residuals: JSON HTML escaping, both config files, small helper copies'
+    - 'Batch-10 fix GREEN verified: lib 435, read 23, clippy 0, loqui 0; targeted re-review dispatched'
+    - 'Batch 10 committed a1c6423 (re-review pass); meros v0.2.0 released (5c873c2)'
+    - 'HRS-017 RED verified: go_hash parity + migration driver tests; scrut install blocks red until HRS-022 (CLI install); interrupted-migration case untested (residual)'
+    - 'HRS-017 implementer: install::tests 39/39; blocked on a clippy lint in the tester file; YAML via serde_norway (shortcut), leap-second datetimes report user-owned'
+    - 'Batch 11 GREEN verified: lib 439, clippy 0, loqui 0 (tester pass 2: lint fix, list-element and interrupted-migration tests)'
+    - 'Batch-11 review: opus 4/4, peer 8/8 ok; admitted B11-1..B11-5 (1 high: uninstall skips migration); go_hash parity confirmed by opus general'
+    - 'Batch-11 fix GREEN verified: lib 443, clippy 0, loqui 0; targeted re-review dispatched'
+    - 'Batch 11 committed 1d4052c (re-review pass)'
+    - 'HRS-022 split into two parallel lanes: A build/install/packages, B fmt/preload/sandbox helper/show preloads'
+    - 'HRS-022 RED verified: lane A write 0/20 + cli 3/4; lane B fmt 0/4 + preload 0/5'
+    - 'HRS-022 lane B GREEN by report: fmt 4/4, preload 5/5; accepted out-of-boundary preload.rs Display/constructors, runtime.rs preload driver, main.rs dispatch; scrut show/lint blocks failing outside lane B -> HRS-023'
+    - 'Batch 12 GREEN verified: lib 443, write 20, cli 4, fmt 4, preload 5, read 23, clippy 0, loqui 0; known gaps K1..K5 pre-admitted; parity blocks routed to HRS-023'
+    - 'Batch-12 review: opus 4/4, peer 8/8 ok; admitted 18 (K1..K5, A1..A4, B1..B5, C1..C3, D1); divergence: unrepresentable declared value refuses its target; residual: PATH lookalike sandbox'
+    - 'Batch-12 fix GREEN verified: lib 443, write 29, read 25, fmt 6, preload 5, clippy 0, loqui 0; scrut 233/264 (rest HRS-023); K1 split contradicts henia-go per fixer -> re-review judges'
+    - 'Batch-12 re-review: all 18 resolved; K1 split contradicts henia-go (no parse preflight; Go oracle held by accident) -> decided follow henia-go, fix round 2'
+    - 'K1 oracle RED verified: build_preflight_and_selection fails (a not written) against the preflight'
+    - 'Batch 12 committed 71d5ea4 (round 2: K1 follows henia-go, R1-R3)'
+    - 'Batch 13: HRS-023 tester classifies 31 scrut failures + 199 open Go rows; HRS-024 docs implementer validates with henia lint/fmt'
+    - 'HRS-023 pass 1: scrut 239/264 after 6 decided edits; Go rows 197/199 closed, 2 RED tests; lint rows 24/44; ND-1..ND-4 accepted (domain rows added); acceptance needs live credentials'
+    - 'HRS-023 tester pass 2: ND-1..ND-4 applied; scrut 244/277 with parity.md (ported 241/264, parity 3/13); ND-5 decided A (whole-number float divergence); 8 parity.md defects queued for lane round 2 (A: :74 :492 :710 :782 :445; B: :27 :160 :353)'
+    - 'HRS-024 docs GREEN by report: henia lint README.md docs/*.md clean, fmt --check clean, examples run (docrun.py); suspected defects 1-8 queued for HRS-023 round 2 (broken-link non-members, show --harness projected refs, sugar verbatim in builds, rendered missing-reference column, install conflict text); docs examples re-run after HRS-023'
+    - 'ND-5 applied: parity.md 5/13'
+    - 'HRS-023 lanes round 1: A 11/11, B 14/15; scrut 270/277 verified; gate green'
+    - 'HRS-023 round 2 RED: 6 new blocks (docs 1,3,4,5, item 8) + forge_dependencies; docs 2 and 4 not defects per alpha.37 (4 keeps per-harness columns)'
+    - 'HRS-023 round 2: lane B 6/6, lane A 4/6; :535 is ND-2 message (tester), :488 corpus_tree file origin (implementer); paragraph_files fixture follows Go (tester)'
+    - 'Batch 13 GREEN verified: scrut 282/282 (parity.md included), lib 447, clippy 0, loqui 0; MIGRATIONS parity rows renumbered'
+    - 'Batch-13 review: opus 4/4, peer terra 3/4 ok (architecture retried), luna 0/4 stalled; admitted B13-1..B13-10 (4 high: render cache torn writes, lint included via components, show untransformed includes, 19 open rows); dotted names follow henia-go ArtifactName'
+    - 'Batch-13 fix round 1 GREEN verified: lib 449, read 30, clippy 0, loqui 0, scrut 282/282; 18/19 rows closed'
+    - 'Batch-13 re-review pass (B13-1..10 resolved); round 2 RED verified: component output message, broken-link column after unresolved refs'
+    - 'Batch 13 committed 2e10df4 (scrut 282/282, all inventory rows closed, sha2 0.11.3); gates run with MISE_RUST_VERSION=1.98.1 because global mise pins rust latest (1.100.1) over rust-toolchain.toml'
+    - 'HRS-036 HENIA_CONFIG_DIR added (owner approved 2026-12-01)'
+    - 'HRS-036 committed (review: one medium, scrut task now unsets HENIA_CONFIG_DIR; residual: no unit row for relative value)'
+    - 'HRS-025 consumer run: tropos committed 51c1b59/953e444 on feat/henia-rust-migration; loqui needs no change; D1-D6 + blank lines -> batch 15 RED'
+    - 'Batch 15 D1-D6 + blank lines GREEN verified: lib 451, clippy 0, loqui 0, scrut 290/290; tropos scrut 15/15, lint 0, build 0; lint corpus now excludes global tier (review judges)'
+    - 'Batch 15 committed 8c95d7f (re-review pass); HRS-025 done: tropos migration on local branch feat/henia-rust-migration, loqui unchanged'
+    - 'HRS-026 cutover awaits the owner go (repo renames, release, consumer branch merges)'
+    - 'PR srnnkls/henia-rs#1 open (feat/henia-rust @7ad4f9a); CI green on ubuntu and macOS after the GIT_CEILING_DIRECTORIES test isolation fix'
+  green_passed:
+    - HRS-036
+  in_flight_mutations: []

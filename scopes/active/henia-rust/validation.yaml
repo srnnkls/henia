@@ -1,0 +1,280 @@
+metadata:
+  issue_type: Feature
+  created: 2026-11-26
+  questions_used: 7
+  questions_limit: 5
+  approach: "Big bang: port everything onto satz and meros, cut over once at scrut parity"
+  questions_round_1: 6
+  source: scope
+  depth: guided
+  sections: [design, data_model, api_contract]
+  design_alternatives: skip
+ambiguity_scan:
+  scope:
+    status: clear
+    gaps: []
+  behavior:
+    status: partial
+    gaps:
+      - "Exact output changes from satz divergences are known only once the ported scrut blocks run (AD-9)"
+  data_model:
+    status: clear
+    gaps: []
+  constraints:
+    status: clear
+    gaps: []
+  edge_cases:
+    status: partial
+    gaps:
+      - "Sandbox behaviour parity on Linux without landlock is measured by the HRS-035 spike (AD-19)"
+  integration:
+    status: clear
+    gaps: []
+  terminology:
+    status: clear
+    gaps: []
+  conventions:
+    status: clear
+    gaps: []
+clarification_sessions:
+  - id: S001
+    timestamp: 2026-11-26T12:00:00Z
+    questions:
+      - id: Q001
+        question: "Where should the Rust henia live?"
+        answer: "New repository"
+        area: integration
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-2"}
+      - id: Q002
+        question: "What replaces Go text/template and expr-lang?"
+        answer: "minijinja for format strings, typed components for composition, typed Rust fields for profile Expr"
+        area: behavior
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-4"}
+      - id: Q003
+        question: "What happens to Go work in flight?"
+        answer: "Freeze Go, port the reference-directives and components designs; close feat/reference-* and feat/template-composition unmerged"
+        area: scope
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-5"}
+      - id: Q004
+        question: "How is existing install state handled?"
+        answer: "One-time migration of unchanged units into meros records; the rest becomes user-owned, reported"
+        area: edge_cases
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-6"}
+          - {file: design.md, section: Install migration, action: "added"}
+      - id: Q005
+        question: "What is the new repository called?"
+        answer: "henia; the Go repository is renamed henia-go"
+        area: integration
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-2"}
+      - id: Q006
+        question: "Which platforms?"
+        answer: "macOS and Linux; Windows dropped"
+        area: constraints
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-7"}
+      - id: Q007
+        question: "Which delivery order?"
+        answer: "Big bang"
+        area: scope
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-3"}
+  - id: S002
+    timestamp: 2026-11-26T15:00:00Z
+    source: scope-review round 1
+    questions:
+      - id: Q008
+        question: "How does the migration write meros entries when meros keeps its hash and unit keys private?"
+        answer: "Add an adoption API to meros upstream, released as v0.2.0, and pin it"
+        area: integration
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-1, AD-6, AD-11"}
+          - {file: tasks.yaml, section: HRS-027, action: "added"}
+      - id: Q009
+        question: "What replaces Go templates in component bodies, frontmatter values and the default SKILL.md?"
+        answer: "minijinja everywhere, strict undefined, with the template-field lint check"
+        area: behavior
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-4"}
+          - {file: tasks.yaml, section: HRS-031, action: "added"}
+      - id: Q010
+        question: "What happens to Expr in user and project profile layers?"
+        answer: "minijinja expressions with a small helper set; tropos's four layers migrate"
+        area: behavior
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-4"}
+          - {file: tasks.yaml, section: "HRS-011, HRS-025", action: "updated"}
+      - id: Q011
+        question: "Which exit codes does the Rust henia use?"
+        answer: "satz's 0/1/2 through fn main() -> ExitCode; query with no rows exits 0, query read errors exit 2"
+        area: behavior
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-12"}
+          - {file: design.md, section: Exit codes, action: "added"}
+      - id: Q012
+        question: "How do references work at cutover?"
+        answer: "The scope restates the reference design and resolves the draft's five blockers; directives are canonical, backticked references resolve but lint as deprecated, henia fmt --references rewrites them, tropos and loqui migrate"
+        area: behavior
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-13"}
+          - {file: design.md, section: References, action: "added"}
+      - id: Q013
+        question: "Which satz does the port build on?"
+        answer: "v0.1.0 with the semantic feature; adopting a later satz is its own commit with the parity diff reviewed"
+        area: integration
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-1, AD-11"}
+  - id: S003
+    timestamp: 2026-11-26T16:30:00Z
+    source: scope-review round 2
+    questions:
+      - id: Q014
+        question: "Where does reference sugar parsing live?"
+        answer: "satz should be extendable: a generic inline-rule extension point on the Markdown frontend, upstream, with henia's sigil rule registered there"
+        area: integration
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-1, AD-13, Non-Goals"}
+          - {file: tasks.yaml, section: HRS-032, action: "added"}
+          - {file: design.md, section: References, action: "updated"}
+      - id: Q015
+        question: "What does install do with YAML meros refuses?"
+        answer: "Add comment support to YAML in meros upstream; the remaining refused YAML is a per-file conflict while the rest installs"
+        area: edge_cases
+        doc_updates:
+          - {file: scope.md, section: Decisions, action: "AD-18"}
+          - {file: tasks.yaml, section: HRS-033, action: "added"}
+          - {file: design.md, section: Install mapping, action: "updated"}
+    settled:
+      - "A001/A002 are decided by spike tasks HRS-034/HRS-035 under the confirmed decision rule (AD-19)"
+      - "Oracle henia-go v0.1.0-alpha.37 (114a348) with decided additions fmt --references and preload --exit-code and the stated addition from fix/document-references (AD-17, HRS-028)"
+      - "AD-12 and A011 join the accepted causes of changed blocks; runtime.md:735 exits 2; preload delivered outcomes exit 0 (A011)"
+      - "Whole-file record set and meros Record location, write order and migration rerun semantics (design.md Install state, Install migration)"
+      - "Embedded profiles declare an identity field per list-of-maps path (A012, HRS-011)"
+      - "Go template engine blocks are AD-4 migrations; inline and fixture template counts; unknown-field checks undeclared variables statically"
+      - "Stage table for satz std rule ids (design.md Lint layers)"
+      - "jsonschema over Plan::documents() after plan, before apply"
+      - "A007 exempts the migration hash"
+      - "AD-10 phrased as satz's canonical fence with tq and hq accepted"
+      - "Corrections: Expr only in pi-omp; ConfigDir-based user layer path; reference is a define"
+assumptions:
+  - id: A001
+    area: integration
+    question: "How is the Rust shell parser for the preload refusal policy chosen?"
+    assumed: "by the HRS-034 spike (AD-19): it adopts the first of brush-parser, yash-syntax and conch-parser that passes every henia-go policy case, syntax.Quote and shell.Fields uses included, records the result, and otherwise stops for the owner; the scope assumes no crate"
+    load_bearing: true
+    status: confirmed
+    source: scope
+    resolution: 'HRS-034 spike: brush-parser 0.5.0 passes 145/145 henia-go preload policy cases (docs/port/preload-spike.md); adopted. Open for the preload port: a bash quote function over DoubleQuotedTextKind, shell.Fields parameter expansion untested by henia-go'
+  - id: A002
+    area: integration
+    question: "How is the Linux sandbox crate chosen?"
+    assumed: "by the HRS-035 spike (AD-19): it adopts the landlock crate, with bwrap through exec where landlock is unavailable, only when every henia-go sandbox case passes on macOS and Linux, records the matrix, and otherwise stops for the owner; the scope assumes no crate"
+    load_bearing: true
+    status: confirmed
+    source: scope
+    resolution: 'HRS-035 spike: landlock 0.4.8 passes every henia-go sandbox case on NixOS 6.6.64 x86_64 (landlock ABI 3), bwrap fallback 8/8 and none 4/4 on 6.6.64 and 6.18 arm64, seatbelt 7/7 on macOS (docs/port/preload-spike.md); adopted. The network case is trivially open on ABI 3; a helper with network rules needs ABI 4+'
+  - id: A003
+    area: integration
+    question: "Which crate validates harness config against JSON schemas?"
+    assumed: "the jsonschema crate, with the embedded and cached schemas henia-go uses"
+    load_bearing: false
+    status: assumed
+    source: scope
+  - id: A004
+    area: edge_cases
+    question: "How does the migration compare henia-go's unit hashes?"
+    assumed: "by re-hashing the current value with henia-go's encoding, ported for the migration only; equal units are adopted through meros's adoption API (HRS-027)"
+    load_bearing: true
+    status: confirmed
+    source: scope
+  - id: A005
+    area: integration
+    question: "How does henia resolve a Hugging Face model id when satz loads local directories only?"
+    assumed: "henia ports hub.go's repo id to hub cache path resolution and passes satz the directory"
+    load_bearing: false
+    status: assumed
+    source: scope
+  - id: A006
+    area: integration
+    question: "Does henia keep phora as an external binary?"
+    assumed: "yes, fetched at a pinned release as henia-go does"
+    load_bearing: false
+    status: assumed
+    source: scope
+  - id: A007
+    area: behavior
+    question: "Does the Rust henia reproduce Go's JSON escaping of `<`, `>` and `&`?"
+    assumed: "no, it is a stated divergence as in satz (AD-9); the migration hash is exempt and reproduces Go json.Marshal exactly (A004, HRS-017)"
+    load_bearing: false
+    status: assumed
+    source: scope
+  - id: A008
+    area: integration
+    question: "Where does development happen before the cutover renames?"
+    assumed: "a development repository srnnkls/henia-rs, renamed to srnnkls/henia at cutover (HRS-001, HRS-026)"
+    load_bearing: true
+    status: confirmed
+    source: scope
+  - id: A009
+    area: integration
+    question: "Which version does the first Rust release take?"
+    assumed: "0.2.0, above henia-go's 0.1.0-alpha line, so mise pins upgrade"
+    load_bearing: false
+    status: assumed
+    source: scope
+  - id: A010
+    area: constraints
+    question: "Does the Rust henia find the packages, state and records henia-go wrote?"
+    assumed: "host resolves data, state, cache and config directories as adrg/xdg does per platform (macOS without XDG_* set: ~/Library/Application Support/henia and its siblings), with henia-go's store keys and manifest names"
+    load_bearing: true
+    status: confirmed
+    source: scope-review
+  - id: A011
+    area: behavior
+    question: "Which exit code does henia preload return on a refusal, a sandbox denial or a failing command?"
+    assumed: "0 whenever henia delivered an outcome to the agent, printed to stdout for the harness to inject: run, refused, unsandboxable, failed, missing skill, undeclared preload and preload config error, as henia-go does; 2 only for clap usage errors; a git-style --exit-code flag makes refused, failed or blocked preloads exit 1 for tests and CI"
+    load_bearing: true
+    status: revised
+    source: scope-review
+  - id: A012
+    area: data_model
+    question: "How are list elements that are maps identified in profile config targets?"
+    assumed: "embedded profiles declare an identity field for every list-of-maps config path (a new profile field, HRS-011), so each maps to meros Keyed(field); HRS-016 first verifies that every such path declares one and stops for a decision on any that does not; user and project profile layers declare the field the same way, and a list-of-maps path without one stays an Atomic unit"
+    load_bearing: true
+    status: confirmed
+    source: scope-review
+  - id: A013
+    area: integration
+    question: "How are satz and meros pinned while an upstream fix is pending?"
+    assumed: "by git rev during the port, by released tag at cutover (AD-11, HRS-026)"
+    load_bearing: false
+    status: assumed
+    source: scope-review
+review_config:
+  reasoning_effort: high
+  reviewers: [peer-terra, opus, peer-luna]
+notes: |
+  Survey of henia-go at 475f632 (alpha.36): 23,984 non-test Go LOC, 13,347 test LOC, 465 Go tests, 170 scrut integration and 15 acceptance blocks. satz covers ~27% (pattern, markup, similarity, lint core), meros ~2% (units); ~71% is henia-only.
+review_gate:
+  status: passed
+  round: 3
+  reviewers: [peer-gpt5.6-terra, claude-opus, peer-gpt5.6-luna]
+  reviewed_at: 2026-11-27T12:00:00Z
+  report: .tropos/peer/scope-henia-rust/20261127T102042Z-a2671c/review
+  subject: "domain.md (AD-22) and HRS-002/HRS-003"
+  re_review: "claude-opus targeted re-reviews: fix round 1 left F7 (high), F14 and two introduced mediums; fix round 2 resolved all four; its residual (user and package .local in the dependency stack) fixed after it"
+  blocking_resolved:
+    - "artifacts list, A012 identity, statusline settings, sidecar ids, failing embedded values, agent/command includes, per-package config, workflow inputs, lenient library load, description claim, semantic model, query sort/model/problems, show/context exit, raw runtime config, henia.layout, HRS-002 size -> domain.md, tasks.yaml (synthesis.md F1-F16, F27)"
+    - "dependency build layering (F7, high) -> PackageConfig.build merged per package"
+  deferred_nits:
+    - "Host method signatures are defined by HRS-002 per AD-14 effect"
+    - "type names shared across contexts stay module-qualified"
+    - "a skill without description passes profile compile in the model while henia-go validate rejects it -> HRS-011"
+  decisions:
+    - "show and context exit 0 on every outcome, address parse failures included"
+    - "library load stays lenient; canonical and henia rules parse at profile compile"
+    - "PackageName reserves project; global stays unreserved"
