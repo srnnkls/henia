@@ -256,7 +256,7 @@ tasks:
     files: ["crates/henia/src/build/harness.rs", "crates/henia-cli/src/load.rs", "crates/henia/src/library.rs", "crates/henia/src/profile/", "crates/henia/src/runtime.rs", "crates/henia/src/slots.rs", "crates/henia/src/deps.rs", "crates/henia/src/config/", "crates/henia/src/name.rs", "crates/henia-cli/src/lint.rs", "tests/", "docs/", "tropos:henia.toml"]
   - id: HRS-026
     content: "Cutover, on the owner's go: rename srnnkls/henia to srnnkls/henia-go and srnnkls/henia-rs to srnnkls/henia; satz (the release carrying HRS-032) and meros (v0.2.0) resolve to released tags in Cargo.lock (AD-11, TR-5); release via release-plz as v0.1.0, the crates' current version and the first Rust release (owner 2026-12-02; semver-above henia-go's v0.1.0-alpha.37); repoint the henia-go oracle pins (this repository's re-recording tool and tela's parity suite) to github:srnnkls/henia-go; close feat/reference-* and feat/template-composition unmerged and freeze henia-go to bug fixes (AD-5); move this scope into the new repository; tropos and loqui pin the release (AD-2, AD-3, AD-8, AC-14); the tropos [package] manifest (uncommitted on feat/henia-rust-migration) lands with the v0.1.0 pin; repin tests/acceptance/slots/phora.toml from d2c542b (pre-minijinja, fails under the Rust henia) to the merged tropos commit and rerun mise run test:acceptance; hand the dotfiles harness-table draft (cutover/dotfiles-harness-tables.toml) to wRE and reply on its thread with v0.1.0"
-    status: pending
+    status: done
     active_form: "Cutting over to the Rust henia"
     domain: rust
     depends_on: [HRS-023, HRS-024, HRS-025, HRS-037]
