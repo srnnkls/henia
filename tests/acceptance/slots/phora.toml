@@ -7,7 +7,7 @@ mise = true
 
 [sources.tropos]
 git = "https://github.com/srnnkls/tropos.git"
-rev = "d2c542b1e2715d1311286818d3da1eb4b1885887"
+rev = "abbcd552e6aebe184bd90069a5857bbe46633cd5"
 transitive = true
 
 [sources.global]

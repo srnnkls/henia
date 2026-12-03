@@ -1,7 +1,7 @@
 checkpoint:
   scope_name: henia-rust
   scope_path: scopes/active/henia-rust
-  branch: feat/henia-rust
+  branch: main
   worktrees:
     henia-rs: /Users/srnnkls/projects/henia/.worktrees/feat--henia-rust (feat/henia-rust)
     satz: /Users/srnnkls/projects/satz (main 3691691); worktrees satz-inline-rules and satz-sq-fixes merged
@@ -9,14 +9,15 @@ checkpoint:
     henia-go: /Users/srnnkls/projects/henia/.worktrees/henia-go-alpha37 (detached 114a348, read only)
     markdown-it-rs: /Users/srnnkls/projects/markdown-it-rs (fork srnnkls/markdown-it-rs, feat/inline-before at fffca16)
     satz-sq-fixes: /Users/srnnkls/projects/satz/.worktrees/satz-sq-fixes (fix/sq-language-review off origin/main 57a75d5)
-  last_commit: '90f6270 (henia-rs, pushed, PR #1; Rust 1.100.1; acceptance 15/15 (claude 7, codex 8) with TROPOS=migration worktree); satz v0.2.0 201c8d8; meros v0.2.0 5c873c2; markdown-it-rs fork 9cd7576'
-  updated_at: "2026-12-02T12:00:00Z"
+  last_commit: 'henia v0.1.0 (tag b6054dd, srnnkls/henia main; PR #1 merged 3ff859f, release PR #2); tropos main abbcd55 (PR #25) pins v0.1.0; acceptance 15/15 against tropos abbcd55; satz v0.2.0 201c8d8; meros v0.2.0 5c873c2; markdown-it-rs fork 9cd7576'
+  updated_at: "2026-12-03T14:00:00Z"
   batch:
-    number: 17
+    number: 18
     tasks:
-      - HRS-037
-    phase: consumers
-    status: in_progress
+      - HRS-026
+    phase: cutover
+    status: done
+    residual: tela's parity-suite henia-go pin still names github:srnnkls/henia (tela is off limits to this scope); repoint it to github:srnnkls/henia-go
   routing_snapshot:
     epoch_id: 20261126T165055Z-fdba6a
     tester:
