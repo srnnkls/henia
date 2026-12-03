@@ -1,0 +1,12 @@
+{
+  "@HOME@/.claude-old/settings.json": {
+    "{\"path\":[\"$schema\"]}": "bc18a3be14e5ef549f4fbbda3a4cc94fc055465755798f9d7e73998aeeb7332f",
+    "{\"path\":[\"big\"]}": "a1c367c29158357e62a3ff5d3e800fb7698a22396439dbc0a9d4929322afd35d",
+    "{\"path\":[\"env\"]}": "0951290c0dae147d8d36964a54a6da5400f045b1b6faabf03d2b58646d501ff3",
+    "{\"path\":[\"huge\"]}": "241c4643fa70b1dcde1205b71be4e3bebb17e9f880c8e1a33d0ead6c27271d3c",
+    "{\"path\":[\"model\"]}": "0b11aaaaafd320dbe3abfad36170d3d65b8f4eafc6fa9452214c77e62059551e",
+    "{\"path\":[\"ratio\"]}": "14be4b45f18e0d8c67b4f719b5144eee88497e413709d11d85b096d8e2346310",
+    "{\"path\":[\"round\"]}": "ad57366865126e55649ecb23ae1d48887544976efea46a48eb5d85a6eeb4d306",
+    "{\"path\":[\"tiny\"]}": "5b33e02f2c5103a05d32f6ba9cb058294452bfbf393967f68bb30c1bdcbbab22"
+  }
+}

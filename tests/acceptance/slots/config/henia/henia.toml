@@ -1,0 +1,5 @@
+[harness.claude]
+artifacts = ["skills"]
+
+[harness.codex]
+artifacts = ["skills"]

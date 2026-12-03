@@ -1,0 +1,9 @@
+artifacts = ["skills"]
+
+[harness.claude]
+artifacts = ["skills"]
+
+[lint.config.similar-content]
+min-words = 4
+similarity = 0.5
+containment = 0.8

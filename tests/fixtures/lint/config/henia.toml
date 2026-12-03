@@ -1,0 +1,30 @@
+artifacts = ["skills", "config"]
+
+[harness.claude]
+
+[harness.codex]
+
+[harness.codex.statusline]
+command = "echo hi"
+
+[harness.codex.config.main]
+approval_policy = "sometimes"
+
+[shared.mcp.docs]
+args = ["x"]
+
+[shared.mcp.both]
+command = "srv"
+url = "https://both.example/mcp"
+
+[shared.mcp.remote]
+url = "https://remote.example/mcp"
+
+[shared.mcp.remote.headers]
+Authorization = "Bearer $TOKEN"
+X-Key = "key-$KEY"
+X-Auth = "Bearer $TOKEN"
+
+[shared.mcp.local]
+command = "srv"
+headers = { X-Team = "$TEAM" }

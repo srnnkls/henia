@@ -1,0 +1,80 @@
+# Draft for ~/.config/henia/henia.toml (dotfiles), applied at HRS-026 with the v0.1.0 pin.
+# Replaces the harness tables tropos used to own. Keeps [dependencies.*], [slots."code.orientation"],
+# [lint.semantic], and the existing [harness.claude.config*], statusline and default_config tables unchanged.
+# Merge the tropos-sourced claude.config entries (permissions.deny SendMessage/ListAgents, fas eval hooks
+# on every event, the peer route hook on PreToolUse Task|Agent) into the existing claude config tables.
+# Verify at cutover: henia install --global --dry-run keeps ~/.claude/settings.json byte-identical;
+# if not, add harnesses/claude/transform.toml with [config.files.main] schema = "".
+
+[harness.claude]
+artifacts = ["skills", "agents", "config"]
+
+[harness.claude.skills]
+default = "dynamic"
+hybrid = ["clarify", "code", "continue", "debate", "dispatch", "git", "implement", "herdr", "issue", "loop", "loqui", "memex", "pr", "review", "rsb", "scope", "sweep", "tfcp", "tfcprr", "validate"]
+
+[harness.claude.agents]
+profile = "tropos:claude-agent"
+layout = "flat"
+
+[harness.claude.files]
+"CLAUDE.md" = { package = "tropos", source = "instructions/AGENTS.md" }
+"instructions/AGENTS.md" = { package = "tropos", source = "instructions/AGENTS.md" }
+"agents/implementer.toml" = { package = "tropos", source = "agents/implementer.toml" }
+"agents/reviewer.toml" = { package = "tropos", source = "agents/reviewer.toml" }
+"agents/tester.toml" = { package = "tropos", source = "agents/tester.toml" }
+
+[harness.codex]
+artifacts = ["skills", "agents"]
+
+[harness.codex.skills]
+default = "dynamic"
+hybrid = ["clarify", "code", "continue", "debate", "dispatch", "git", "implement", "herdr", "issue", "loop", "loqui", "memex", "pr", "review", "rsb", "scope", "sweep", "tfcp", "tfcprr", "validate"]
+
+[harness.codex.agents]
+profile = "tropos:portable-agent"
+layout = "flat"
+
+[harness.codex.files]
+"AGENTS.md" = { package = "tropos", source = "instructions/AGENTS.md" }
+"instructions/AGENTS.md" = { package = "tropos", source = "instructions/AGENTS.md" }
+
+[harness.pi]
+profile = "tropos:pi-omp"
+artifacts = ["skills", "agents", "config"]
+
+[harness.pi.skills]
+default = "dynamic"
+hybrid = ["clarify", "code", "continue", "debate", "dispatch", "git", "implement", "herdr", "issue", "loop", "loqui", "memex", "pr", "review", "rsb", "scope", "sweep", "tfcp", "tfcprr", "validate"]
+
+[harness.pi.references]
+skill = "/skill:{{ name }}"
+
+[harness.pi.agents]
+profile = "tropos:portable-agent"
+layout = "flat"
+
+[harness.pi.files]
+"AGENTS.md" = { package = "tropos", source = "instructions/AGENTS.md" }
+"instructions/AGENTS.md" = { package = "tropos", source = "instructions/AGENTS.md" }
+
+# [harness.pi.config] packages = [...] stays as the user already declares it; it now lands in ~/.pi/agent/settings.json.
+
+[harness.omp]
+profile = "tropos:pi-omp"
+artifacts = ["skills", "agents"]
+
+[harness.omp.skills]
+default = "dynamic"
+hybrid = ["clarify", "code", "continue", "debate", "dispatch", "git", "implement", "herdr", "issue", "loop", "loqui", "memex", "pr", "review", "rsb", "scope", "sweep", "tfcp", "tfcprr", "validate"]
+
+[harness.omp.references]
+skill = "/skill:{{ name }}"
+
+[harness.omp.agents]
+profile = "tropos:portable-agent"
+layout = "flat"
+
+[harness.omp.files]
+"AGENTS.md" = { package = "tropos", source = "instructions/AGENTS.md" }
+"instructions/AGENTS.md" = { package = "tropos", source = "instructions/AGENTS.md" }

@@ -1,0 +1,13 @@
+artifacts = ["skills"]
+
+[harness.claude]
+artifacts = ["skills"]
+
+[lint]
+disable = ["duplicate-heading"]
+
+[[lint.rules]]
+id = "no-fixme"
+query = '(paragraph :text /FIXME/) @p'
+message = "FIXME left in {@p.text}"
+severity = "error"

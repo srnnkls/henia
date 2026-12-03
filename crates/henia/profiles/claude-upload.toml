@@ -1,0 +1,15 @@
+# See docs/vendor-research.md for the supporting vendor contracts.
+directives = "xml"
+
+[skill]
+fields = ["name", "description", "license", "compatibility", "metadata", "allowed-tools"]
+controls = []
+consume = ["tools"]
+
+[skill.aliases]
+allowed_tools = "allowed-tools"
+disallowed_tools = "disallowed-tools"
+argument_hint = "argument-hint"
+disable_model_invocation = "disable-model-invocation"
+
+[skill.computed]

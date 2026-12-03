@@ -1,0 +1,12 @@
+artifacts = ["skills"]
+
+[harness.claude]
+artifacts = ["skills"]
+
+[lint.semantic]
+enabled = true
+model_path = "model"
+
+[lint.config.semantic-content]
+min-words = 1
+threshold = 0.85

@@ -1,0 +1,26 @@
+# See docs/vendor-research.md for the supporting vendor contracts.
+directives = "keep"
+
+[skill]
+fields = ["name", "description", "license", "compatibility", "metadata"]
+controls = ["auto_invoke"]
+consume = []
+
+[skill.aliases]
+allowed_tools = "allowed-tools"
+disallowed_tools = "disallowed-tools"
+argument_hint = "argument-hint"
+disable_model_invocation = "disable-model-invocation"
+
+[skill.computed]
+
+[skill.files.openai]
+path = "skills/{name}/agents/openai.yaml"
+format = "yaml"
+
+[config.files.main]
+path = "config.toml"
+format = "toml"
+schema = "https://developers.openai.com/codex/config-schema.json"
+merge = true
+entries = ["mcp_servers"]
