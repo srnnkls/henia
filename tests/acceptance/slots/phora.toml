@@ -14,14 +14,6 @@ transitive = true
 path = "global"
 deploy = "link"
 
-[targets.claude]
-path = "home/claude/skills"
-sources.tropos = { offer = "claude", take = [{ "skills/" = "." }], collapse = false }
-
-[targets.codex]
-path = "home/codex/skills"
-sources.tropos = { offer = "codex", take = [{ "skills/" = "." }], collapse = false }
-
 [targets.tropos]
 path = "data/henia/packages/global/tropos"
 sources.tropos = { offer = "library", collapse = false }
