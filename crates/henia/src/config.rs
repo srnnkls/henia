@@ -197,7 +197,7 @@ pub(crate) fn position(text: &str, span: std::ops::Range<usize>) -> Option<Posit
 pub enum LayerOrigin {
     /// henia's embedded defaults.
     Defaults,
-    /// The user henia.toml.
+    /// The user config.toml.
     User(PathBuf),
     /// The project henia.toml.
     Project(PathBuf),
@@ -210,7 +210,7 @@ pub enum LayerOrigin {
 /// The file a `.local` overlay belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalOf {
-    /// The user henia.local.toml.
+    /// The user config.local.toml.
     User(PathBuf),
     /// The project henia.local.toml.
     Project(PathBuf),

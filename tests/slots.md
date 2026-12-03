@@ -393,16 +393,16 @@ Branching:
 Finished.
 ```
 
-`henia install --global` renders a harness file the user `henia.toml` sources
+`henia install --global` renders a harness file the user `config.toml` sources
 from a global package the same way, against the global packages and the user
-`henia.toml`.
+`config.toml`.
 
 ```scrut
 $ mk "$G/tropos/AGENTS.md" 'Commits:\n\n:slot[git.commits]{.inline}\n\nBranching:\n\n:slot[git.branching]{.inline}\n'
 > mk "$G/tropos/henia.toml" '[package]\nfiles = ["AGENTS.md"]\n'
-> mk "$T/config/henia/henia.toml" "[install.claude]\npath = \"$T/claude\"\n\n[harness.claude.files]\n\"CLAUDE.md\" = { package = \"tropos\", source = \"AGENTS.md\" }\n"
+> mk "$T/config/henia/config.toml" "[install.claude]\npath = \"$T/claude\"\n\n[harness.claude.files]\n\"CLAUDE.md\" = { package = \"tropos\", source = \"AGENTS.md\" }\n"
 > henia install --global --harness claude >/dev/null && cat "$T/claude/CLAUDE.md"
-> : > "$T/config/henia/henia.toml"
+> : > "$T/config/henia/config.toml"
 Commits:
 
 # gcommits

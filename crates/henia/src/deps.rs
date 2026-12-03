@@ -328,7 +328,7 @@ pub enum DepsScope {
         /// The project directory.
         root: PathBuf,
     },
-    /// The user henia.toml.
+    /// The user config.toml.
     Global,
 }
 

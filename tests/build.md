@@ -2,7 +2,7 @@
 
 ## Isolation
 
-Every case runs against empty user directories, so the user's `henia.toml` and
+Every case runs against empty user directories, so the user's `config.toml` and
 package store stay out of the builds.
 
 ```scrut

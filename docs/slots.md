@@ -214,7 +214,7 @@ resolve when it is built.
 
 ## Configuring
 
-A project or user `henia.toml` turns providers off for a slot and its
+A project `henia.toml` or the user `config.toml` turns providers off for a slot and its
 sub-slots. Each entry is a `<package>:<skill>` reference:
 
 ```sh
@@ -253,7 +253,7 @@ same slot as `[slots."code.approach"]`. One file configures each slot
 once, in either spelling.
 
 A reference that names no skill in the library is an `invalid` row whose path
-is the configuration file. The user and project `henia.toml` concatenate their
+is the configuration file. The user `config.toml` and project `henia.toml` concatenate their
 `provide` lists; a reference both name provides once.
 
 ## Resolving

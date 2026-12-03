@@ -63,8 +63,8 @@ impl Context {
         }
     }
 
-    fn user_config(&self) -> PathBuf {
-        self.dirs.config.join("henia.toml")
+    pub(crate) fn user_config(&self) -> PathBuf {
+        self.dirs.config.join("config.toml")
     }
 
     /// The text of `path`, `None` when it does not exist.
@@ -80,7 +80,7 @@ impl Context {
 
     /// The merged config with `path` as the project layer: the defaults,
     /// the project's henia.toml and its `.local`, then `extra`; and the read
-    /// layers, highest precedence first. The user henia.toml reaches only a
+    /// layers, highest precedence first. The user config.toml reaches only a
     /// global install. A missing `path` is an error when `required`.
     pub(crate) fn config(
         &self,
@@ -98,12 +98,12 @@ impl Context {
         self.config_of(&files, required.then_some(path), extra)
     }
 
-    /// The merged config of the user henia.toml and its `.local` alone.
+    /// The merged config of the user config.toml and its `.local` alone.
     pub(crate) fn user_settings(&self) -> Result<Config, Failure> {
         Ok(self.config_of(&self.user_layers(), None, &[])?.config)
     }
 
-    /// The user henia.toml and its `.local`, with their origins.
+    /// The user config.toml and its `.local`, with their origins.
     fn user_layers(&self) -> [(PathBuf, LayerOrigin); 2] {
         let user = self.user_config();
         [
@@ -371,7 +371,14 @@ impl Context {
                     .is_some_and(|text| frontmatter_of(&text).contains("package"))
         });
         if maps_resources {
-            paths = self.host.walk(root).unwrap_or_default();
+            match self.host.walk_package(root) {
+                Ok(all) => paths = all,
+                Err(error) => eprintln!(
+                    "Warning: {}: package resources not read: {}",
+                    root.display(),
+                    Failure::chain(&error)
+                ),
+            }
         }
         paths.sort();
         paths.dedup();
@@ -404,7 +411,7 @@ impl Context {
         )))
     }
 
-    /// The user's consumer config: `config` and the user henia.toml's
+    /// The user's consumer config: `config` and the user config.toml's
     /// harness tables as written.
     pub(crate) fn user_consumer(&self, config: Config) -> PackageConfig {
         let user = self.user_config();

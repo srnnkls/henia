@@ -39,13 +39,13 @@ pub enum PreloadConfigError {
     #[error("preload.output must be positive, got {0}")]
     Output(i64),
     /// `unsandboxed = "run"` outside the user file.
-    #[error(r#"preload.unsandboxed = "run" is honoured only in the user henia.toml"#)]
+    #[error(r#"preload.unsandboxed = "run" is honoured only in the user config.toml"#)]
     UnsandboxedOutsideUser,
     /// An unknown `unsandboxed` value.
     #[error(r#"preload.unsandboxed must be "skip" or "run", got {0:?}"#)]
     Unsandboxed(String),
     /// A policy outside the user file.
-    #[error("preload.policy is honoured only in the user henia.toml")]
+    #[error("preload.policy is honoured only in the user config.toml")]
     PolicyOutsideUser,
     /// A policy with no words.
     #[error("preload.policy {0:?} is not a command")]

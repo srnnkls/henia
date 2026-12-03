@@ -65,14 +65,14 @@ round = 100.0
 
 ## First install
 
-The user edits claude's `ratio` and codex's `day`, and the user `henia.toml`
+The user edits claude's `ratio` and codex's `day`, and the user `config.toml`
 changes claude's `model` and drops `ratio`, `huge` and `tiny` from claude and
 `day`, `fraction`, `huge` and `offset` from codex.
 
 ```scrut
 $ sed 's/"ratio": 0.1/"ratio": 0.25/' "$HOME/.claude/settings.json" > "$T/s" && mv "$T/s" "$HOME/.claude/settings.json"
 > sed 's/^day = .*/day = 1980-01-01/' "$HOME/.codex/config.toml" > "$T/c" && mv "$T/c" "$HOME/.codex/config.toml"
-> cat > "$C/henia.toml" <<'TOML'
+> cat > "$C/config.toml" <<'TOML'
 > artifacts = ["skills", "config"]
 > [harness.claude.config]
 > model = "haiku"

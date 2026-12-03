@@ -56,7 +56,18 @@ fn walk(root: &Path) -> Vec<PathBuf> {
 }
 
 fn listed(root: &Path) -> Vec<String> {
-    let mut files: Vec<String> = walk(root)
+    relative(root, &walk(root))
+}
+
+fn package_listed(root: &Path) -> Vec<String> {
+    let files = System
+        .walk_package(root)
+        .unwrap_or_else(|error| panic!("walk_package {}: {error}", root.display()));
+    relative(root, &files)
+}
+
+fn relative(root: &Path, files: &[PathBuf]) -> Vec<String> {
+    let mut files: Vec<String> = files
         .iter()
         .map(|file| {
             file.strip_prefix(root)
@@ -158,6 +169,154 @@ fn walk_rejects_symlink_cycle() {
 
     symlink(root, root.join("loop")).expect("a cyclic link");
     assert!(System.walk(root).is_err(), "symlink cycle accepted");
+}
+
+#[cfg(unix)]
+#[test]
+fn package_walk_skips_failing_entries_and_continues() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let scratch = Scratch::new("walk-failing-entries");
+    let root = &scratch.0;
+    write_tree(root, &["a.md", "c/y.md", "d/z.md", "e.md"]);
+    symlink(root.join("missing"), root.join("b")).expect("a dangling link");
+    let unreadable = root.join("d");
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).expect("mode 000");
+
+    let walked = System.walk_package(root).map(|files| {
+        let mut files: Vec<String> = files
+            .iter()
+            .filter_map(|file| file.strip_prefix(root).ok())
+            .map(|file| file.to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        files
+    });
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o755)).expect("mode 755");
+
+    assert_eq!(
+        walked.map_err(|error| error.to_string()),
+        Ok(vec![
+            "a.md".to_owned(),
+            "c/y.md".to_owned(),
+            "e.md".to_owned()
+        ])
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn package_walk_of_a_link_farm_matches_its_working_tree() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = Scratch::new("walk-link-farm");
+    let tree = scratch.0.join("tree");
+    fs::create_dir_all(&tree).expect("the working tree");
+    git_init(&tree);
+    fs::write(tree.join(".gitignore"), "resources/\ndocs/draft.md\n").expect(".gitignore");
+    write_tree(
+        &tree,
+        &[
+            "henia.toml",
+            "skills/guide/SKILL.md",
+            "docs/a.md",
+            "docs/draft.md",
+            "resources/secret.md",
+        ],
+    );
+    write_tree(&scratch.0, &["outside/b.md"]);
+    symlink(scratch.0.join("outside"), tree.join("resources/gestalt")).expect("an outside link");
+    let other = scratch.0.join("other");
+    write_tree(&other, &["c.md"]);
+    git_init(&other);
+    symlink(&other, tree.join("resources/other")).expect("a link into another repository");
+    let farm = scratch.0.join("farm");
+    fs::create_dir_all(farm.join("docs")).expect("the farm");
+    for entry in [
+        ".gitignore",
+        "henia.toml",
+        "skills",
+        "resources",
+        "docs/a.md",
+        "docs/draft.md",
+    ] {
+        symlink(tree.join(entry), farm.join(entry)).expect("a farm link");
+    }
+    let open = scratch.0.join("open");
+    fs::create_dir_all(open.join("resources")).expect("the uncollapsed farm");
+    for entry in [
+        ".gitignore",
+        "henia.toml",
+        "skills",
+        "docs",
+        "resources/gestalt",
+        "resources/other",
+    ] {
+        symlink(tree.join(entry), open.join(entry)).expect("a farm link");
+    }
+
+    let want = [
+        ".gitignore",
+        "docs/a.md",
+        "henia.toml",
+        "skills/guide/SKILL.md",
+    ];
+    assert_eq!(package_listed(&tree), want, "the working tree");
+    assert_eq!(package_listed(&farm), want, "the link farm");
+    assert_eq!(package_listed(&open), want, "the uncollapsed link farm");
+}
+
+#[cfg(unix)]
+#[test]
+fn package_walk_treats_links_to_a_tree_and_its_subdirectory_alike() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = Scratch::new("package-walk-links");
+    let repo = scratch.0.join("repo");
+    fs::create_dir_all(&repo).expect("the repository");
+    git_init(&repo);
+    fs::write(repo.join(".gitignore"), "sub/drafts/\n").expect(".gitignore");
+    write_tree(&repo, &["sub/kept.md", "sub/drafts/draft.md"]);
+    let farm = scratch.0.join("farm");
+    fs::create_dir_all(&farm).expect("the farm");
+    symlink(&repo, farm.join("whole")).expect("a link to the tree");
+    symlink(repo.join("sub"), farm.join("sub")).expect("a link to a subdirectory");
+
+    assert_eq!(
+        package_listed(&farm),
+        ["sub/kept.md", "whole/.gitignore", "whole/sub/kept.md"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn walk_of_a_link_into_an_ignored_subdirectory_lists_its_files() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = Scratch::new("walk-link-ignored");
+    let repo = scratch.0.join("repo");
+    fs::create_dir_all(&repo).expect("the repository");
+    git_init(&repo);
+    fs::write(repo.join(".gitignore"), "sub/drafts/\n").expect(".gitignore");
+    write_tree(&repo, &["sub/kept.md", "sub/drafts/draft.md"]);
+    let project = scratch.0.join("project");
+    fs::create_dir_all(&project).expect("the project");
+    symlink(repo.join("sub"), project.join("link")).expect("a link into the repository");
+
+    assert_eq!(listed(&project), ["link/drafts/draft.md", "link/kept.md"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn tree_rejects_a_dangling_link() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = Scratch::new("tree-dangling");
+    let root = &scratch.0;
+    write_tree(root, &["a.md"]);
+    symlink(root.join("missing"), root.join("b")).expect("a dangling link");
+
+    assert!(System.tree(root).is_err(), "dangling link skipped");
 }
 
 #[test]
