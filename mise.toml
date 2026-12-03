@@ -1,5 +1,5 @@
 [tool_alias]
-henia-go = "github:srnnkls/henia"
+henia-go = "github:srnnkls/henia-go"
 
 [tools]
 cargo-deny = "0.22.0"
