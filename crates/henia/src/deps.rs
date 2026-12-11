@@ -155,6 +155,24 @@ pub enum SyncError {
         /// What phora reported.
         detail: String,
     },
+    /// Store content phora did not deploy, in the way of a package's files.
+    #[error(
+        "store content henia did not deploy is in the way: {}; remove it and sync again",
+        listed(paths)
+    )]
+    Foreign {
+        /// The paths phora left untouched.
+        paths: Vec<PathBuf>,
+    },
+}
+
+/// The paths, `, `-joined.
+fn listed(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Each problem with its source chain, `: `-joined, the problems `; `-joined.
@@ -1047,31 +1065,42 @@ pub fn merge_lock(
     next
 }
 
-/// The summary counts and failure detail of a phora run.
+/// The summary counts, skipped conflicts and failure detail of a phora run.
 fn outcome(output: &PhoraOutput) -> (Summary, String) {
     let mut summary = Summary::default();
     for line in &output.events {
         let Ok(event) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        if event.get("type").and_then(Value::as_str) == Some("summary") {
-            let count = |key| event.get(key).and_then(Value::as_u64).unwrap_or_default();
-            summary = Summary {
-                deployed: count("deployed"),
-                removed: count("removed"),
-                failures: count("failures"),
-            };
+        let field = |key| event.get(key).and_then(Value::as_str);
+        match field("type") {
+            Some("summary") => {
+                let count = |key| event.get(key).and_then(Value::as_u64).unwrap_or_default();
+                summary.deployed = count("deployed");
+                summary.removed = count("removed");
+                summary.failures = count("failures");
+            }
+            Some("artifact_skipped") if field("reason") == Some("conflict") => {
+                if let (Some(target), Some(artifact)) = (field("target"), field("artifact")) {
+                    summary
+                        .conflicts
+                        .push((target.to_owned(), artifact.to_owned()));
+                }
+            }
+            _ => {}
         }
     }
     (summary, phora::detail(output))
 }
 
-/// A phora run's `summary` event.
+/// A phora run's `summary` event and the artifacts it skipped on a conflict.
 #[derive(Debug, Default)]
 struct Summary {
     deployed: u64,
     removed: u64,
     failures: u64,
+    /// Each skipped artifact as its target and its path inside it.
+    conflicts: Vec<(String, String)>,
 }
 
 /// Dependencies by name.
@@ -1118,6 +1147,15 @@ pub fn sync(
             return Err(SyncError::Phora {
                 command: command.as_str(),
                 detail,
+            });
+        }
+        if !summary.conflicts.is_empty() {
+            return Err(SyncError::Foreign {
+                paths: summary
+                    .conflicts
+                    .iter()
+                    .map(|(target, artifact)| layout.store.join(target).join(artifact))
+                    .collect(),
             });
         }
         report.deployed += summary.deployed;

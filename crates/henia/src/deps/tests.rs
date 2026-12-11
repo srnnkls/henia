@@ -1152,6 +1152,30 @@ fn sync_reports_phora_failures() {
     );
 }
 
+#[test]
+fn sync_fails_on_store_content_phora_did_not_deploy() {
+    let fake = Fake::new(
+        &[(
+            "/p/henia.toml",
+            "[dependencies.a]\ngit = \"file:///remote/a\"\n",
+        )],
+        |_, _| {
+            PhoraOutput {
+            events: vec![
+                r#"{"kind":"conflict_foreign","message":"phora: skipping foreign content at ../../store/p/a/skills; use --force to overwrite","type":"warning"}"#.to_owned(),
+                r#"{"artifact":"skills","message":null,"reason":"conflict","source":"a","target":"a","type":"artifact_skipped"}"#.to_owned(),
+                r#"{"type":"summary","deployed":0,"removed":0,"failures":0,"conflicts":1}"#.to_owned(),
+            ],
+            stderr: String::new(),
+        }
+        },
+    );
+    let error = sync(&fake, &layout(STATE, STORE), Operation::Sync)
+        .expect_err("store content phora skipped fails the sync");
+    let message = chain(&error);
+    assert!(message.contains("/store/p/a/skills"), "{message}");
+}
+
 fn storing_middle(
     files: &'static [(&'static str, &'static str)],
 ) -> impl Fn(&Fake, &[String]) -> PhoraOutput {
