@@ -18,7 +18,7 @@ use satz::{Node, NodeId, NodeRef, Origin, Position, Tree};
 use crate::artifact::Source;
 use crate::component::{self, Declaration};
 use crate::config::{ArtifactKind, Config, position};
-use crate::library::{self, Library, LibrarySkill, Tier};
+use crate::library::{self, Address, Library, LibrarySkill, Part, Tier};
 use crate::reference::{self, MARKDOWN};
 use crate::slots::{self, InvalidCause, ProblemSite, Row, SlotKey, SlotProblem};
 
@@ -90,6 +90,9 @@ pub(super) struct RefNode {
 
 /// What every stage's corpus shares.
 pub(super) struct Base<'a> {
+    /// The library `henia show` addresses resolve in, global packages
+    /// included.
+    pub(super) library: &'a Library,
     pub(super) docs: Vec<Doc>,
     pub(super) known: BTreeSet<PathBuf>,
     /// The package files mapped into skills, by their path inside the skill.
@@ -384,7 +387,7 @@ impl Base<'_> {
             .filter(|node| node.node().kind == "file")
             .filter_map(|node| Some((node.id(), node.node().attrs.get("file")?.clone())))
             .collect();
-        let mut anchors = Anchors::new(staged, &self.docs, &self.mapped);
+        let mut anchors = Anchors::new(staged, &self.docs, &self.mapped, self.library);
         let mut alternates = Vec::new();
         for (file, path) in files {
             let Some(doc) = sources.get(&path) else {
@@ -499,8 +502,7 @@ impl Base<'_> {
         anchor: &str,
         anchors: &mut Anchors<'_>,
     ) -> Vec<(&'static str, String)> {
-        if !self.known.contains(local) && !self.mapped.contains_key(local) && !(self.exists)(local)
-        {
+        if !self.present(local) {
             return vec![("exists", "false".to_owned())];
         }
         let mut attrs = vec![("exists", "true".to_owned())];
@@ -516,8 +518,9 @@ impl Base<'_> {
         attrs
     }
 
-    /// Adds a `link` below each `henia show` code span of `file` naming a
-    /// skill, marked with whether its file and anchor exist.
+    /// Adds a `link` below each `henia show` code span of `file`, with the
+    /// problem of an address that names no skill, an ambiguous skill, or a
+    /// file or section the skill lacks.
     fn shown(
         &self,
         tree: &mut Tree,
@@ -525,28 +528,118 @@ impl Base<'_> {
         file: NodeId,
         anchors: &mut Anchors<'_>,
     ) {
-        let links: Vec<(NodeId, Node, Option<String>)> = subtree(tree, file)
+        let links: Vec<(NodeId, Node, Address)> = subtree(tree, file)
             .filter_map(|node| {
-                let (link, dir) = corpus.show_link(node.node())?;
-                Some((node.id(), link, dir))
+                let (link, address) = corpus.show_link(node.node())?;
+                Some((node.id(), link, address))
             })
             .collect();
-        for (id, mut link, dir) in links {
+        for (id, mut link, address) in links {
             let inside = link.origin.position().map(|at| {
                 Position::new(at.span(), at.line()..=at.end_line(), at.column() + 1)
                     .unwrap_or_else(|_| at.clone())
             });
             link.origin = link.origin.with_position(inside);
-            let path = link.attrs.get("path").cloned();
-            if let (Some(dir), Some(path)) = (dir.filter(|dir| !dir.is_empty()), path) {
-                let local = Path::new(&dir).join(path);
-                let anchor = link.attrs.get("anchor").cloned().unwrap_or_default();
-                for (key, value) in self.inspect(&local, &anchor, anchors) {
-                    link.attrs.insert(key.to_owned(), value);
-                }
+            if let Err(problem) = self.resolve_shown(&link, &address, anchors) {
+                let dest = link.attrs.get("dest").cloned().unwrap_or_default();
+                link.attrs
+                    .insert("problem".to_owned(), format!("{dest}: {problem}"));
             }
             let _ = tree.append(id, link);
         }
+    }
+
+    /// Whether the skill `address` names, its file and its section exist.
+    ///
+    /// An unqualified name is ambiguous when more than one package besides
+    /// the project holds it, the project's own installed copy counting as
+    /// one of them. The project's skill of the name stands beside the
+    /// package skills it may be published as, so the address resolves when
+    /// either holds the file and section.
+    fn resolve_shown(
+        &self,
+        link: &Node,
+        address: &Address,
+        anchors: &mut Anchors<'_>,
+    ) -> Result<(), String> {
+        let skill = address.skill();
+        let mut project = Vec::new();
+        let mut packages: BTreeMap<String, &Path> = BTreeMap::new();
+        for (package, id, found) in self.library.ordered() {
+            if id.name() != skill.name() {
+                continue;
+            }
+            if package.tier() == Tier::Project {
+                project.push(found.dir());
+            } else {
+                packages
+                    .entry(id.package().to_string())
+                    .or_insert(found.dir());
+            }
+        }
+        let named = match skill.package() {
+            Some(package) => match packages.get(package.as_str()) {
+                Some(dir) => vec![*dir],
+                None if project.is_empty() => {
+                    return Err(format!("package {package} has no skill {}", skill.name()));
+                }
+                None => Vec::new(),
+            },
+            None if packages.len() > 1 => {
+                let names: Vec<&str> = packages.keys().map(String::as_str).collect();
+                return Err(format!(
+                    "skill {} is ambiguous across packages {}; qualify it as {}:{}",
+                    skill.name(),
+                    names.join(", "),
+                    names[0],
+                    skill.name()
+                ));
+            }
+            None => packages.values().copied().collect(),
+        };
+        let dirs: Vec<&Path> = project.into_iter().chain(named).collect();
+        if dirs.is_empty() {
+            return Err(format!("no skill named {}", skill.name()));
+        }
+        let Some(path) = link.attrs.get("path") else {
+            return Ok(());
+        };
+        let anchor = link.attrs.get("anchor").map_or("", String::as_str);
+        let module = matches!(address.part(), Part::Module { .. })
+            .then(|| path.strip_suffix(".md"))
+            .flatten();
+        let mut problem = None;
+        for dir in dirs {
+            if module.is_some_and(|module| self.present(&dir.join(module))) {
+                return Ok(());
+            }
+            let local = dir.join(path);
+            if !self.present(&local) {
+                problem.get_or_insert_with(|| format!("{} has no file {path}", skill.name()));
+                continue;
+            }
+            let markdown = local
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
+            match anchors
+                .of(&local)
+                .filter(|_| markdown && !anchor.is_empty())
+            {
+                Some(found) if !found.contains(anchor) => {
+                    problem.get_or_insert_with(|| {
+                        format!("{} {path} has no section \"{anchor}\"", skill.name())
+                    });
+                }
+                _ => return Ok(()),
+            }
+        }
+        problem.map_or(Ok(()), Err)
+    }
+
+    /// Whether `local` is a library file, a directory holding one, a mapped
+    /// package file, or a path on disk.
+    fn present(&self, local: &Path) -> bool {
+        self.known.contains(local) || self.mapped.contains_key(local) || (self.exists)(local)
     }
 
     /// Adds the slot facts of the skill `doc` below its frontmatter, or
@@ -713,12 +806,18 @@ impl<'s> Anchors<'s> {
         staged: &'s BTreeMap<PathBuf, Staged>,
         docs: &'s [Doc],
         mapped: &'s BTreeMap<PathBuf, Source>,
+        library: &'s Library,
     ) -> Self {
         Self {
             staged,
-            texts: docs
-                .iter()
-                .map(|doc| (doc.source.path(), doc.source.text()))
+            texts: library
+                .ordered()
+                .flat_map(|(_, _, skill)| skill.files())
+                .map(|source| (source.path(), source.text()))
+                .chain(
+                    docs.iter()
+                        .map(|doc| (doc.source.path(), doc.source.text())),
+                )
                 .chain(
                     mapped
                         .iter()
@@ -743,7 +842,10 @@ impl<'s> Anchors<'s> {
                 let body = &text[Frontmatter::parse(&path.to_string_lossy(), text)
                     .value
                     .map_or(0, |head| head.body)..];
-                let dynamic = body.contains("{{") || body.contains("id=") || body.contains("name=");
+                let dynamic = body.contains("{{")
+                    || body.contains("id=")
+                    || body.contains("name=")
+                    || body.lines().any(|line| line.trim_start().starts_with("::"));
                 (!dynamic).then(|| anchors(body))
             })
             .as_ref()

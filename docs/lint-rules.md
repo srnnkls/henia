@@ -32,8 +32,9 @@ EOF
 ```console
 $ henia lint skills --strict
 skills/deploy/SKILL.md:8:11: warning [broken-link] local reference does not exist: reference/runbook.md
+skills/deploy/SKILL.md:8:11: warning [relative-skill-link] link reference/runbook.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 skills/deploy/SKILL.md:14:4: warning [duplicate-heading] heading repeated; first occurrence on line 10
-Error: lint found 2 diagnostic(s)
+Error: lint found 3 diagnostic(s)
 ```
 
 Errors fail lint. Warnings fail it only under `--strict`. `--disable` turns
@@ -216,7 +217,7 @@ the rules about skills, references and slots:
 |---|---|---|
 | `henia/structure` | `large-skill` (source); `large-head` (rendered) | `max-lines` (500), `max-head-lines` (150) |
 | `henia/metadata` | `metadata`, `stale-review`, `invalid-markup` (source) | `max-age-days` (180) |
-| `henia/references` | `broken-link`, `missing-reference` (rendered) | `builtin` from Henia |
+| `henia/references` | `relative-skill-link` (source); `broken-link`, `missing-reference` (rendered) | `builtin` from Henia |
 | `henia/duplicates` | `duplicate-skill` (source) | |
 | `henia/slots` | `invalid-slot` (source); `unused-slot`, `unprovided-slot`, `unknown-slot`, `missing-section` (rendered) | |
 | `std/structure` | `duplicate-heading` (rendered); define `repeated-heading` | |
@@ -230,7 +231,7 @@ modules included:
 
 ```console
 $ henia lint test
-35 lint examples passed
+38 lint examples passed
 ```
 
 It exits 1 when an example fails.
@@ -264,9 +265,10 @@ EOF
 ```console
 $ henia lint skills
 skills/deploy/SKILL.md:8:11: warning [broken-link] local reference does not exist: reference/runbook.md
+skills/deploy/SKILL.md:8:11: warning [relative-skill-link] link reference/runbook.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 skills/deploy/SKILL.md:12:1: warning [no-make] Use the mise task, not make.
 skills/deploy/SKILL.md:14:4: error [duplicate-heading] heading repeated; first occurrence on line 10
-Error: lint found 3 diagnostic(s)
+Error: lint found 4 diagnostic(s)
 ```
 
 - `disable` turns rules off by id.
@@ -325,6 +327,7 @@ A document keeps a single Usage section.
 ```console
 $ henia lint skills --disable duplicate-heading,no-make
 skills/deploy/SKILL.md:8:11: warning [broken-link] local reference does not exist: reference/runbook.md
+skills/deploy/SKILL.md:8:11: warning [relative-skill-link] link reference/runbook.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 skills/deploy/SKILL.md:14:4: warning [repeated-usage] Usage repeats; first on line 10
 ```
 
@@ -422,10 +425,11 @@ Every skill is linked from at least one other skill.
 $ henia lint skills
 skills/deploy/SKILL.md:1:1: warning [unreferenced-skill] deploy has 0 inbound links; under 1
 skills/deploy/SKILL.md:8:11: warning [broken-link] local reference does not exist: reference/runbook.md
+skills/deploy/SKILL.md:8:11: warning [relative-skill-link] link reference/runbook.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 skills/deploy/SKILL.md:12:1: warning [no-make] Use the mise task, not make.
 skills/deploy/SKILL.md:14:4: error [duplicate-heading] heading repeated; first occurrence on line 10
 skills/deploy/SKILL.md:14:4: warning [repeated-usage] Usage repeats; first on line 10
-Error: lint found 5 diagnostic(s)
+Error: lint found 6 diagnostic(s)
 ```
 
 Grouped rows feed `:at`, `:related`, `{@n}` and `{?var}` unchanged, and a

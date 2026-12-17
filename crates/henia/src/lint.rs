@@ -674,6 +674,7 @@ pub fn lint(
         .map_or_else(|| PathBuf::from("henia.toml"), Path::to_owned);
     let (docs, known) = corpus::Base::named(library, &env.documents);
     let base = corpus::Base {
+        library,
         docs,
         known,
         mapped: corpus::Base::mapped(library),
@@ -892,6 +893,7 @@ fn example_corpus(text: &str, today: SystemTime) -> corpus::Built {
     )
     .unwrap_or_else(|_| unreachable!("no layers merge"));
     let base = corpus::Base {
+        library: &library,
         docs: corpus::Base::documents(&library),
         known: corpus::Base::known(&library),
         mapped: corpus::Base::mapped(&library),

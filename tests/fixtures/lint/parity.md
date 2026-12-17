@@ -110,6 +110,15 @@ $ lint metadata --format json
     "stage": "source"
   },
   {
+    "path": "skills/stale/SKILL.md",
+    "line": 9,
+    "column": 6,
+    "severity": "warning",
+    "rule": "relative-skill-link",
+    "message": "link notes.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`",
+    "stage": "source"
+  },
+  {
     "path": "skills/stale/notes.md",
     "line": 3,
     "column": 1,
@@ -167,6 +176,15 @@ $ lint references --format json
     "rule": "broken-link",
     "message": "local reference does not exist: missing.md",
     "stage": "rendered"
+  },
+  {
+    "path": "skills/guide/SKILL.md",
+    "line": 8,
+    "column": 6,
+    "severity": "warning",
+    "rule": "relative-skill-link",
+    "message": "link missing.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`",
+    "stage": "source"
   },
   {
     "path": "skills/guide/SKILL.md",

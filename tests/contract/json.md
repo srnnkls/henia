@@ -41,6 +41,15 @@ $ henia lint --format json 2> /dev/null
   },
   {
     "path": ".henia/skills/code/SKILL.md",
+    "line": 14,
+    "column": 6,
+    "severity": "warning",
+    "rule": "relative-skill-link",
+    "message": "link notes.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`",
+    "stage": "source"
+  },
+  {
+    "path": ".henia/skills/code/SKILL.md",
     "line": 20,
     "column": 4,
     "severity": "warning",
