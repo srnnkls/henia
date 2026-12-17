@@ -670,6 +670,29 @@ fn git_ignored(root: &Path) -> Option<BTreeSet<PathBuf>> {
     }
 }
 
+/// `path` with the symlinks of its longest existing ancestor resolved.
+///
+/// # Errors
+///
+/// When an ancestor exists but cannot be resolved.
+pub(crate) fn resolved(host: &impl Host, path: &Path) -> Result<PathBuf, HostError> {
+    for ancestor in path.ancestors() {
+        match host.canonicalize(ancestor) {
+            Ok(real) => {
+                let rest = path.strip_prefix(ancestor).unwrap_or(path);
+                return Ok(if rest.as_os_str().is_empty() {
+                    real
+                } else {
+                    real.join(rest)
+                });
+            }
+            Err(HostError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(path.to_owned())
+}
+
 fn io_error(path: &Path, source: io::Error) -> HostError {
     HostError::Io {
         path: path.to_owned(),

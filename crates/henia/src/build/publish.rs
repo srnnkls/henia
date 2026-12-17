@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use super::{BuildError, HarnessBuild, OutputContent, OutputFile, OutputOrigin, Published};
 use crate::artifact::Confinement;
 use crate::config::{Clean, Config};
-use crate::host::{Host, HostError};
+use crate::host::{self, Host, HostError};
 use crate::library::{Library, Tier};
 use crate::name::{FileMode, HarnessName};
 use crate::profile::{HarnessConfig, ProfileLayers};
@@ -230,21 +230,7 @@ fn overwrite(output: &Path, canonical: &Path) -> BuildError {
 
 /// `path` with the symlinks of its longest existing ancestor resolved.
 fn resolved(host: &impl Host, path: &Path) -> Result<PathBuf, BuildError> {
-    for ancestor in path.ancestors() {
-        match host.canonicalize(ancestor) {
-            Ok(real) => {
-                let rest = path.strip_prefix(ancestor).unwrap_or(path);
-                return Ok(if rest.as_os_str().is_empty() {
-                    real
-                } else {
-                    real.join(rest)
-                });
-            }
-            Err(HostError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(host_error(&error)),
-        }
-    }
-    Ok(path.to_owned())
+    host::resolved(host, path).map_err(|error| host_error(&error))
 }
 
 /// Writes `write` into a staging sibling of `output`, then swaps it in for

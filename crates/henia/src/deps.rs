@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::artifact::{self, ArtifactError, PackageResource};
 use crate::host::wire::PhoraOutput;
-use crate::host::{Host, HostError, phora};
+use crate::host::{Host, HostError, phora, resolved};
 use crate::name::{NameError, NonEmpty, PackageName, RelPath, SkillName, text_name};
 
 /// Why a dependency or a forge shorthand does not parse.
@@ -1132,9 +1132,14 @@ pub fn sync(
     // store may predate the manifest, so a conflict in it only drops the seed.
     let mut declared =
         stored_closure(host, &top, &overrides, layout).unwrap_or_else(|_| top.clone());
+    let real = StoreLayout {
+        state: resolved(host, &layout.state)?,
+        store: resolved(host, &layout.store)?,
+        ..layout.clone()
+    };
     let mut report = SyncReport::default();
     loop {
-        let written = manifests(host, &declared, &overrides, layout, command)?;
+        let written = manifests(host, &declared, &overrides, &real, command)?;
         host.write(&state("phora.toml"), written.0.manifest.as_bytes())?;
         match &written.1 {
             Some(run) => host.write(&state("phora.local.toml"), run.manifest.as_bytes())?,
@@ -1166,7 +1171,7 @@ pub fn sync(
                 .iter()
                 .zip(&declared)
                 .all(|((a, x), (b, y))| a == b && x.same(y));
-        if stable && manifests(host, &declared, &overrides, layout, command)? == written {
+        if stable && manifests(host, &declared, &overrides, &real, command)? == written {
             break;
         }
         declared = next;

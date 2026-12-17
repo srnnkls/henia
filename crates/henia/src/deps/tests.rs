@@ -1,8 +1,9 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::{fs, io};
 
 use super::*;
 use crate::host::wire::{Directories, PhoraOutput, Process};
@@ -280,6 +281,15 @@ impl Host for Fake {
 
     fn processes(&self) -> Result<Vec<Process>, HostError> {
         panic!("sync lists no processes")
+    }
+
+    /// Resolves the symlinks of the real filesystem, which the in-memory
+    /// paths do not reach.
+    fn canonicalize(&self, path: &Path) -> Result<PathBuf, HostError> {
+        fs::canonicalize(path).map_err(|source| HostError::Io {
+            path: path.to_owned(),
+            source,
+        })
     }
 
     fn phora(&self, dir: &Path, args: &[String]) -> Result<PhoraOutput, HostError> {
@@ -1044,6 +1054,35 @@ fn sync_keeps_a_linked_package_with_resources_in_the_store() {
     assert!(
         fake.below("/store/p/loqui") == store,
         "a failed phora run dropped the stored package"
+    );
+}
+
+#[test]
+fn sync_targets_the_store_from_the_real_state_directory() {
+    let temp = fs::canonicalize(std::env::temp_dir()).expect("a temporary directory");
+    let scratch = temp.join(format!("henia-deps-spelling-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    let real = scratch.join("private/var");
+    fs::create_dir_all(real.join("state")).expect("the state directory");
+    symlink(&real, scratch.join("var")).expect("the shorter spelling");
+    let fake = Fake::new(
+        &[(MANIFEST, "[dependencies.t]\ngit = \"file:///remote/t\"\n")],
+        |_, _| deployed(),
+    );
+    let layout = StoreLayout {
+        state: scratch.join("var/state"),
+        store: real.join("store"),
+        ..layout(STATE, STORE)
+    };
+
+    let synced = sync(&fake, &layout, Operation::Sync);
+    let _ = fs::remove_dir_all(&scratch);
+
+    synced.expect("the sync");
+    let manifest = fake.runs.borrow()[0].manifest.clone();
+    assert!(
+        manifest.contains("[targets.t]\npath = \"../store/t\"\n"),
+        "the target does not lead from the real state directory to the store:\n{manifest}"
     );
 }
 
