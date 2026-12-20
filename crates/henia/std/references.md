@@ -1,6 +1,9 @@
 ---
 description: Links and references that point nowhere.
-stage: rendered
+stage:
+  broken-link: rendered
+  missing-reference: rendered
+  relative-skill-link: source
 ---
 
 # References
@@ -9,6 +12,10 @@ stage: rendered
 
 Local links, images and `henia show` references must name files and heading
 anchors that exist. Targets whose anchors only exist once rendered are skipped.
+A `henia show` address is an error when it names no skill, a file or section
+its skill lacks, or a bare skill name more than one package besides the
+project holds, which `henia show` cannot resolve once those packages are
+installed together.
 
 ```sq
 (rule broken-link
@@ -41,6 +48,49 @@ See [the guide](missing.md).
 # Usage
 
 See [usage](#usage).
+```
+
+## relative-skill-link
+
+A skill reaches its own Markdown files and other skills' files through
+`henia show` addresses, which resolve wherever the skill is installed. A
+relative link to a `.md` file only resolves in the source tree. Links to
+scripts and other assets stay relative. A package that requires `henia show`
+addresses sets the rule's `severity` to `error`.
+
+```sq
+(rule relative-skill-link
+  :message "link {@l.url} names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`"
+  (file :kind /^(skill|resource)$/ (link :url /(?i)^[^:?#]*\.md(#.*)?$/) @l))
+```
+
+### Matches
+
+```md
+---
+name: example
+description: An example skill.
+---
+See [the guide](reference/guide.md).
+```
+
+```md
+---
+name: example
+description: An example skill.
+---
+See [slots](../review/SKILL.md#slots).
+```
+
+### Passes
+
+```md
+---
+name: example
+description: An example skill.
+---
+Run [the script](scripts/check.sh), read [usage](#usage) or the
+[upstream docs](https://example.com/guide.md).
 ```
 
 ## missing-reference

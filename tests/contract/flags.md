@@ -34,7 +34,10 @@ the file before or after the command.
 ```scrut
 $ henia lint; henia --config other.toml lint; henia lint --config other.toml
 .henia/skills/code/SKILL.md:11:6: warning [broken-link] local reference does not exist: notes.md
+.henia/skills/code/SKILL.md:11:6: warning [relative-skill-link] link notes.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
+.henia/skills/code/SKILL.md:11:6: warning [relative-skill-link] link notes.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 .henia/skills/code/SKILL.md:17:4: warning [duplicate-heading] heading repeated; first occurrence on line 13
+.henia/skills/code/SKILL.md:11:6: warning [relative-skill-link] link notes.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 .henia/skills/code/SKILL.md:17:4: warning [duplicate-heading] heading repeated; first occurrence on line 13
 ```
 
@@ -44,6 +47,8 @@ $ henia lint; henia --config other.toml lint; henia lint --config other.toml
 
 ```scrut
 $ henia lint --config plain.toml --disable broken-link,duplicate-heading; henia lint --config plain.toml --disable broken-link --disable duplicate-heading; echo "exit $?"
+.henia/skills/code/SKILL.md:11:6: warning [relative-skill-link] link notes.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
+.henia/skills/code/SKILL.md:11:6: warning [relative-skill-link] link notes.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 exit 0
 ```
 

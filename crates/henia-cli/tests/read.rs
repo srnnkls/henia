@@ -844,7 +844,7 @@ fn lint_json_and_exit_status() {
     let scratch = Scratch::new("lint-json-and-exit-status");
     scratch.put(
         "root/SKILL.md",
-        "---\nname: example\ndescription: Example\n---\n\n[Guide](missing.md)\n",
+        "---\nname: example\ndescription: Example\n---\n\n[Guide](missing.txt)\n",
     );
     let config = scratch.put("henia.toml", "");
     let config = config.to_str().unwrap_or_else(|| panic!("a UTF-8 path"));
@@ -1051,7 +1051,7 @@ fn lint_defaults_to_package_contents() {
     let project = scratch.project();
     scratch.put(
         "project/skills/own/SKILL.md",
-        "---\nname: own\ndescription: Own skill for tests.\n---\n\n[broken](absent.md)\n",
+        "---\nname: own\ndescription: Own skill for tests.\n---\n\n[broken](absent.txt)\n",
     );
     scratch.put("project/instructions/AGENTS.md", "[broken](absent.md)\n");
     scratch.put("project/docs/guide.md", "[broken](absent.md)\n");

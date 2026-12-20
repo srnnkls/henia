@@ -148,8 +148,8 @@ impl CorpusTree {
     }
 
     /// The `link` an inline code span `henia show <address>` stands for, at
-    /// the span, and the directory of the skill it names.
-    pub(crate) fn show_link(&self, code: &Node) -> Option<(Node, Option<String>)> {
+    /// the span, and the address.
+    pub(crate) fn show_link(&self, code: &Node) -> Option<(Node, Address)> {
         if code.kind != "code"
             || code
                 .attrs
@@ -166,12 +166,8 @@ impl CorpusTree {
         let written = raw.trim_matches('\'');
         let address = written.parse::<Address>().ok()?;
         let name = address.skill().name().to_string();
-        let skill = self.skill(&name).map(|skill| {
-            let attrs = &skill.node().attrs;
-            (
-                attrs.get("id").cloned().unwrap_or_default(),
-                attrs.get("dir").cloned().unwrap_or_default(),
-            )
+        let target = self.skill(&name).map_or(name, |skill| {
+            skill.node().attrs.get("id").cloned().unwrap_or_default()
         });
         let (path, anchor) = match address.part() {
             Part::Whole => (None, None),
@@ -191,7 +187,6 @@ impl CorpusTree {
         let mut link = Node::new("link", code.origin.clone());
         link.position.clone_from(&code.position);
         link.text = format!("henia show {raw}");
-        let (target, dir) = skill.map_or((name, None), |(id, dir)| (id, Some(dir)));
         link.attrs.extend([
             ("ref".to_owned(), "show".to_owned()),
             ("target".to_owned(), target),
@@ -201,7 +196,7 @@ impl CorpusTree {
             .extend(path.map(|path| ("path".to_owned(), path)));
         link.attrs
             .extend(anchor.map(|anchor| ("anchor".to_owned(), anchor)));
-        Some((link, dir))
+        Some((link, address))
     }
 }
 

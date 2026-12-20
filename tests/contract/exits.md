@@ -63,8 +63,11 @@ file and its headings lint clean, a missing file or heading is broken.
 $ mk "$T/mapped/skills/guide/SKILL.md" '---\nname: guide\ndescription: Guide.\nhenia:\n  resources:\n    package:\n      languages/: languages/\n---\n\n# Guide\n\nSee [naming](languages/rust/quality.md#naming), [gone](languages/rust/gone.md) and [nowhere](languages/rust/quality.md#nowhere).\n\nRun `henia show guide/languages/rust/quality.md`.\n'
 > mk "$T/mapped/languages/rust/quality.md" '# Quality\n\n## Naming\n\nName well.\n'
 > (cd "$T/mapped" && henia lint); echo "exit $?"
+skills/guide/SKILL.md:12:6: warning [relative-skill-link] link languages/rust/quality.md#naming names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 skills/guide/SKILL.md:12:50: warning [broken-link] local reference does not exist: languages/rust/gone.md
+skills/guide/SKILL.md:12:50: warning [relative-skill-link] link languages/rust/gone.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 skills/guide/SKILL.md:12:85: warning [broken-link] Markdown heading anchor does not exist: languages/rust/quality.md#nowhere
+skills/guide/SKILL.md:12:85: warning [relative-skill-link] link languages/rust/quality.md#nowhere names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 exit 0
 ```
 
@@ -74,15 +77,17 @@ after its opening backtick.
 ```scrut
 $ mk "$T/shown/skills/guide/SKILL.md" '---\nname: guide\ndescription: Guide.\n---\n\n# Guide\n\nRun `henia show guide/a.md`.\n'
 > (cd "$T/shown" && henia lint); echo "exit $?"
-skills/guide/SKILL.md:8:6: warning [broken-link] local reference does not exist: henia show guide/a.md
-exit 0
+skills/guide/SKILL.md:8:6: error [broken-link] henia show guide/a.md: guide has no file a.md
+exit 1
 ```
 
 ```scrut
 $ henia lint; echo "exit $?"; henia lint --strict; echo "exit $?"
 .henia/skills/code/SKILL.md:8:6: warning [broken-link] local reference does not exist: notes.md
+.henia/skills/code/SKILL.md:8:6: warning [relative-skill-link] link notes.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 exit 0
 .henia/skills/code/SKILL.md:8:6: warning [broken-link] local reference does not exist: notes.md
+.henia/skills/code/SKILL.md:8:6: warning [relative-skill-link] link notes.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 exit 1
 ```
 
@@ -92,9 +97,10 @@ An error finding exits 1; the findings go to stdout and the summary to stderr.
 $ mk .henia/skills/odd/SKILL.md '---\nname: odd\ndescription: Odd.\n---\n\n# Odd\n\n:slot[nowhere]\n'
 > henia lint 2> "$T/err"; echo "exit $?"; cat "$T/err"
 .henia/skills/code/SKILL.md:8:6: warning [broken-link] local reference does not exist: notes.md
+.henia/skills/code/SKILL.md:8:6: warning [relative-skill-link] link notes.md names a Markdown file; write `henia show '<skill>[.<path>][#<section>]'`
 .henia/skills/odd/SKILL.md:8:1: error [unknown-slot] "nowhere" is not declared by any scanned document
 exit 1
-Error: lint found 2 diagnostic(s)
+Error: lint found 3 diagnostic(s)
 ```
 
 `slots --check` exits 1 on problems.

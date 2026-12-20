@@ -379,6 +379,7 @@ fn rules_and_positions() {
         "broken-link",
         "missing-reference",
         "outdated-reference",
+        "relative-skill-link",
     ];
     want.sort_unstable();
     assert_eq!(rules, want, "{:#?}", described(&found));
@@ -446,7 +447,7 @@ fn references_resolve_and_examples_are_ignored() {
         ),
     ])
     .component("note", NOTE_KEEP)
-    .config("[lint]\ndisable = [\"deprecated-reference\"]\n\n[lint.config.outdated-reference.outdated]\nlegacy-model = \"current-model\"\n")
+    .config("[lint]\ndisable = [\"deprecated-reference\", \"relative-skill-link\"]\n\n[lint.config.outdated-reference.outdated]\nlegacy-model = \"current-model\"\n")
     .findings();
     assert!(found.is_empty(), "{:#?}", described(&found));
 }
@@ -589,9 +590,47 @@ fn shown_section_links() {
     assert_eq!(
         got,
         [
-            "8:Markdown heading anchor does not exist: henia show guide#rust",
-            "9:Markdown heading anchor does not exist: henia show guide/ref.md#panics",
-            "9:local reference does not exist: henia show guide/missing.md",
+            "8:henia show guide#rust: guide SKILL.md has no section \"rust\"",
+            "9:henia show guide/ref.md#panics: guide ref.md has no section \"panics\"",
+            "9:henia show guide/missing.md: guide has no file missing.md",
+            "9:henia show elsewhere#x: no skill named elsewhere",
+        ]
+    );
+    assert!(
+        with_rule(&found, &["broken-link"])
+            .iter()
+            .all(|finding| finding.severity == "error"),
+        "{:#?}",
+        described(&found)
+    );
+}
+
+#[test]
+fn shown_names_resolve_across_packages() {
+    let user = "---\nname: user\ndescription: User skill\n---\n\n# User\n\nRead `henia show 'x#one'`, `henia show 'one:x#one'`, `henia show 'two:x#one'`,\n`henia show 'three:x'`, `henia show 'solo#solo'` and `henia show 'one:solo'`.\n";
+    let found = Project::new(&[("skills/user/SKILL.md", user)])
+        .package(dependency(
+            "one",
+            &[
+                ("skills/x/SKILL.md", &skill_file("x", "", "# X\n\n## One\n")),
+                ("skills/solo/SKILL.md", &skill_file("solo", "", "# Solo\n")),
+            ],
+        ))
+        .package(dependency(
+            "two",
+            &[("skills/x/SKILL.md", &skill_file("x", "", "# X\n\n## Two\n"))],
+        ))
+        .findings();
+    let got: Vec<String> = with_rule(&found, &["broken-link"])
+        .iter()
+        .map(|finding| format!("{}:{}", finding.line, finding.message))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "8:henia show x#one: skill x is ambiguous across packages one, two; qualify it as one:x",
+            "8:henia show two:x#one: x SKILL.md has no section \"one\"",
+            "9:henia show three:x: package three has no skill x",
         ]
     );
 }
