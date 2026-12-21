@@ -3,6 +3,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use satz::Frontend as _;
 use satz::lint::Severity;
@@ -442,9 +443,12 @@ impl Planner<'_, '_> {
                     package.name(),
                     &raw,
                 );
-                let lines = Frontmatter::parse(&source.path().to_string_lossy(), source.text())
-                    .value
-                    .map_or(0, |head| head.lines);
+                let lines = Frontmatter::parse(&Arc::new(satz::tree::Source::new(
+                    source.path().to_string_lossy(),
+                    source.text(),
+                )))
+                .value
+                .map_or(0, |head| head.lines);
                 self.untransformed(source, &raw, &harness);
                 self.unit(
                     doc.clone(),
@@ -887,8 +891,11 @@ pub(crate) fn untransformed(
     harness: &HarnessConfig,
 ) -> Option<Diagnostic> {
     let message = harness.untransformed(raw)?;
-    let origin = satz::Origin::new(source.path().to_string_lossy(), None)
-        .unwrap_or_else(|_| unreachable!("the origin names a file"));
+    let origin = satz::Origin::new(
+        Arc::new(satz::tree::Source::new(source.path().to_string_lossy(), "")),
+        None,
+    )
+    .unwrap_or_else(|_| unreachable!("a whole-file origin fits any source"));
     Some(Diagnostic::error(
         DiagnosticId::Untransformed,
         origin,
@@ -964,7 +971,7 @@ pub(crate) fn templated_body(
 ) -> Result<(Document, Vec<Diagnostic>), String> {
     let file = source.path().to_string_lossy();
     let text = source.text();
-    let (head, shift) = Frontmatter::parse(&file, text)
+    let (head, shift) = Frontmatter::parse(&Arc::new(satz::tree::Source::new(file.as_ref(), text)))
         .value
         .map_or((0, 0), |head| (head.body, head.lines));
     let text = &text[head..];
@@ -985,7 +992,7 @@ pub(crate) fn templated_body(
     } else {
         text.to_owned()
     };
-    let parsed = Document::parse(&file, &rendered);
+    let parsed = Document::parse(&Arc::new(satz::tree::Source::new(file, rendered)), 0);
     Ok((
         past_frontmatter(parsed.value, shift),
         component::markup_diagnostics(parsed.problems, shift),
@@ -995,7 +1002,7 @@ pub(crate) fn templated_body(
 /// `text` with each code span and block in place of a placeholder, and the
 /// code each placeholder stands for.
 fn masked_code(file: &str, text: &str) -> (String, Vec<String>) {
-    let tree = MARKDOWN.parse(file, text);
+    let tree = MARKDOWN.parse(&Arc::new(satz::tree::Source::new(file, text)));
     let mut spans: Vec<_> = tree
         .root()
         .descendants()
@@ -1053,10 +1060,13 @@ fn source_path(artifact: &Artifact) -> String {
 pub(crate) fn body(source: &Source) -> Document {
     let file = source.path().to_string_lossy();
     let text = source.text();
-    let (head, lines) = Frontmatter::parse(&file, text)
+    let (head, lines) = Frontmatter::parse(&Arc::new(satz::tree::Source::new(file.as_ref(), text)))
         .value
         .map_or((0, 0), |head| (head.body, head.lines));
-    past_frontmatter(Document::parse(&file, &text[head..]).value, lines)
+    past_frontmatter(
+        Document::parse(&Arc::new(satz::tree::Source::new(file, &text[head..])), 0).value,
+        lines,
+    )
 }
 
 /// `document`, parsed from a body below `lines` lines of frontmatter, with
@@ -1064,9 +1074,12 @@ pub(crate) fn body(source: &Source) -> Document {
 fn past_frontmatter(mut document: Document, lines: u32) -> Document {
     fn shift(items: &mut [satz::markdown::Item], lines: u32) {
         for item in items {
-            item.origin = item
+            if let Ok(origin) = item
                 .origin
-                .with_position(item.origin.position().map(|at| at.shifted(lines)));
+                .with_position(item.origin.position().map(|at| at.shifted(lines)))
+            {
+                item.origin = origin;
+            }
             shift(&mut item.children, lines);
         }
     }

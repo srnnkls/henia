@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use satz::markdown::{Call, Document, Item};
 use satz::{Frontend as _, Origin, Position};
@@ -492,7 +493,10 @@ impl<I: Includes> Expander<'_, '_, I> {
                 return None;
             }
         };
-        let parsed = MARKDOWN.document(&file, &rendered);
+        let parsed = MARKDOWN.document(
+            &Arc::new(satz::tree::Source::new(file.as_str(), rendered.as_str())),
+            0,
+        );
         if !parsed.problems.is_empty() {
             let problems: Vec<String> = parsed
                 .problems
@@ -510,10 +514,13 @@ impl<I: Includes> Expander<'_, '_, I> {
             return None;
         }
         let mut items = parsed.value.children;
-        stamp(&mut items, &file, declaration.offset, call);
+        stamp(&mut items, declaration.offset, call);
         let first_line = || {
             let line = declaration.offset + 1;
-            Origin::new(file.as_str(), Position::new(0..0, line..=line, 1).ok())
+            Origin::new(
+                Arc::new(satz::tree::Source::new(file.as_str(), "")),
+                Position::new(0..0, line..=line, 1).ok(),
+            )
         };
         let grafts = body_calls(&items);
         let head = matches!(declaration.origin, DeclOrigin::OverriddenHead(_));
@@ -850,14 +857,17 @@ fn call_site(item: &Item) -> Origin {
         .map_or_else(|| item.origin.clone(), |step| step.directive.clone())
 }
 
-/// Places template output in its declaration file and records `call` as the
-/// step that produced it.
+/// Places template output, parsed as its declaration file, at its lines and
+/// records `call` as the step that produced it.
 // shortcut: output line n maps to template line n, exact for templates whose
 // tags consume no lines; upgrade when minijinja exposes output spans.
-fn stamp(items: &mut [Item], file: &str, offset: u32, call: &Item) {
+fn stamp(items: &mut [Item], offset: u32, call: &Item) {
     for item in items {
         let position = item.origin.position().map(|at| at.shifted(offset));
-        let origin = Origin::new(file, position).unwrap_or_else(|_| item.origin.clone());
+        let origin = item
+            .origin
+            .with_position(position)
+            .unwrap_or_else(|_| item.origin.clone());
         item.expansion = call
             .expansion
             .iter()
@@ -865,7 +875,7 @@ fn stamp(items: &mut [Item], file: &str, offset: u32, call: &Item) {
             .chain([Call::new(call.origin.clone(), origin.clone())])
             .collect();
         item.origin = origin;
-        stamp(&mut item.children, file, offset, call);
+        stamp(&mut item.children, offset, call);
     }
 }
 
@@ -886,7 +896,13 @@ fn body_calls(items: &[Item]) -> usize {
 /// The label of a leaf or text call as Markdown items at its place.
 fn label_items(call: &Item, form: Form) -> Vec<Item> {
     let mut items = MARKDOWN
-        .document(call.origin.file(), &call.text)
+        .document(
+            &Arc::new(satz::tree::Source::new(
+                call.origin.file(),
+                call.text.as_str(),
+            )),
+            0,
+        )
         .value
         .children;
     if let Some(at) = call.origin.position() {
@@ -904,7 +920,9 @@ fn relocate(items: &mut [Item], lines: u32, columns: u32) {
             let column = at.column() + if at.line() == 1 { columns } else { 0 };
             let position =
                 Position::new(at.span(), at.line() + lines..=at.end_line() + lines, column).ok();
-            item.origin = item.origin.with_position(position);
+            if let Ok(origin) = item.origin.with_position(position) {
+                item.origin = origin;
+            }
         }
         relocate(&mut item.children, lines, columns);
     }
@@ -923,7 +941,10 @@ fn content(item: &Item, form: Form) -> String {
 /// The items of the section `anchor` of `document`: its heading and what
 /// follows up to the next heading of its level or above.
 fn section(document: &Document, anchor: &Anchor) -> Option<Vec<Item>> {
-    let tree = MARKDOWN.parse(&document.file, &document.to_string());
+    let tree = MARKDOWN.parse(&Arc::new(satz::tree::Source::new(
+        document.file.as_str(),
+        document.to_string(),
+    )));
     let mut sections: Vec<(String, String)> = tree
         .root()
         .descendants()

@@ -437,8 +437,11 @@ struct Builder {
 
 impl Builder {
     fn new(keys: Keys) -> Self {
-        let frontends = Frontends::new(vec![Arc::new(markdown()), Arc::new(Plain)], Some("plain"))
-            .unwrap_or_else(|_| unreachable!("markdown and plain claim distinct extensions"));
+        let frontends = Frontends::new(
+            vec![Arc::new(markdown()), Arc::new(Plain::new())],
+            Some("plain"),
+        )
+        .unwrap_or_else(|_| unreachable!("markdown and plain claim distinct extensions"));
         Self {
             tree: Tree::new(Node::new(CORPUS, origin("-"))),
             skills: BTreeMap::new(),
@@ -475,15 +478,21 @@ impl Builder {
         let Some(frontend) = self.frontends.for_named(source.path()) else {
             return;
         };
+        let named = Arc::new(satz::tree::Source::new(path.as_ref(), text));
         let mut file = match rendered {
-            Some(body) => with_head(&frontend.parse(&path, text), &frontend.parse(&path, body)),
-            None => frontend.parse(&path, text),
+            Some(body) => with_head(
+                &frontend.parse(&named),
+                &frontend.parse(&Arc::new(satz::tree::Source::new(path.as_ref(), body))),
+            ),
+            None => frontend.parse(&named),
         };
         if rendered.is_none() {
-            let position = whole(&file, &path, text);
+            let position = whole(&file, &named);
             let root = file.root().id();
-            if let Some(node) = file.node_mut(root) {
-                node.origin = node.origin.with_position(position);
+            if let Some(node) = file.node_mut(root)
+                && let Ok(origin) = node.origin.with_position(position)
+            {
+                node.origin = origin;
             }
         }
         let skill = self
@@ -545,7 +554,10 @@ impl Builder {
         if frontmatter(source.path(), source.text()).is_none() {
             return;
         }
-        let parsed = MARKDOWN.parse(&source.path().to_string_lossy(), source.text());
+        let parsed = MARKDOWN.parse(&Arc::new(satz::tree::Source::new(
+            source.path().to_string_lossy(),
+            source.text(),
+        )));
         let mut file = Node::new("file", parsed.root().node().origin.clone());
         file.body.clone_from(&parsed.root().node().body);
         file.attrs.extend(file_attrs(source, rel, kind));
@@ -657,14 +669,15 @@ fn file_attrs(source: &Source, rel: &str, kind: Kind) -> [(String, String); 4] {
     .map(|(key, value)| (key.to_owned(), value))
 }
 
-/// The whole of `text`, parsed as `file`, from its first body line past
+/// The whole of `source`, parsed as `file`, from its first body line past
 /// the frontmatter, where henia-go places a file.
-fn whole(file: &Tree, path: &str, text: &str) -> Option<Position> {
+fn whole(file: &Tree, source: &Arc<satz::tree::Source>) -> Option<Position> {
+    let text = source.text();
     let head = file
         .root()
         .children()
         .any(|node| node.node().kind == "frontmatter")
-        .then(|| Frontmatter::parse(path, text).value)
+        .then(|| Frontmatter::parse(source).value)
         .flatten()
         .map_or(0, |head| head.lines);
     let first = head + 1;
@@ -700,7 +713,7 @@ pub(crate) fn clean(path: &str) -> String {
 }
 
 fn origin(file: &str) -> Origin {
-    Origin::new(file, None)
-        .or_else(|_| Origin::new("-", None))
-        .unwrap_or_else(|_| unreachable!("the origin names a file"))
+    let file = if file.is_empty() { "-" } else { file };
+    Origin::new(Arc::new(satz::tree::Source::new(file, "")), None)
+        .unwrap_or_else(|_| unreachable!("a whole-file origin fits any source"))
 }

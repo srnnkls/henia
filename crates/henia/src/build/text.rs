@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::sync::Arc;
 
 use satz::Frontend as _;
 
@@ -17,7 +18,7 @@ pub(crate) fn listings(text: &str, own: Option<&str>) -> String {
     if !text.contains(":contents[") && !text.contains(":related[") && !text.contains(":::related") {
         return text.to_owned();
     }
-    let tree = MARKDOWN.parse("", text);
+    let tree = MARKDOWN.parse(&Arc::new(satz::tree::Source::new("", text)));
     let root = tree.root();
     let shift = text.len() - root.node().body.len();
     let mut edits = Vec::new();
@@ -110,7 +111,7 @@ pub(crate) fn links(
     if !text.contains("](") {
         return text.to_owned();
     }
-    let tree = MARKDOWN.parse("", text);
+    let tree = MARKDOWN.parse(&Arc::new(satz::tree::Source::new("", text)));
     let root = tree.root();
     let shift = text.len() - root.node().body.len();
     let mut edits = Vec::new();
@@ -121,14 +122,14 @@ pub(crate) fn links(
         let Some(span) = node.position.as_ref().map(satz::Position::span) else {
             continue;
         };
-        let (start, label) = label_span(text, span.start + shift..span.end + shift);
-        let Some(end) = link_end(text, start, label) else {
+        let end = span.end + shift;
+        let Some(label) = label_span(text, span.start + shift..end) else {
             continue;
         };
         let Some(target) = library_target(dest, served, own, head) else {
             continue;
         };
-        let link_text = &text[start..label];
+        let link_text = &text[label.clone()];
         let command = format!("`{}`", crate::slots::show(&target));
         let shown = link_text.trim_matches(|c| matches!(c, '`' | '*' | '_' | '~'));
         let file = dest.split('#').next().unwrap_or_default();
@@ -145,39 +146,27 @@ pub(crate) fn links(
         } else {
             format!("{link_text} ({command})")
         };
-        edits.push((start - 1..end, replacement));
+        edits.push((label.start - 1..end, replacement));
     }
     apply(text, edits)
 }
 
-/// The link text around `span`, which starts and ends inside the delimiters
-/// of emphasis that wraps the whole text.
-fn label_span(text: &str, span: Range<usize>) -> (usize, usize) {
-    let delimiter = |byte: Option<&u8>| matches!(byte, Some(b'*' | b'_' | b'~'));
-    let bytes = text.as_bytes();
-    let (mut start, mut end) = (span.start, span.end);
-    while start > 0 && delimiter(bytes.get(start - 1)) {
-        start -= 1;
-    }
-    while delimiter(bytes.get(end)) {
-        end += 1;
-    }
-    (start, end)
-}
-
-/// The end of the inline link whose text spans `start..label`: past the
-/// `)` that closes its destination.
-fn link_end(text: &str, start: usize, label: usize) -> Option<usize> {
-    if start == 0 || text.as_bytes().get(start - 1) != Some(&b'[') {
-        return None;
-    }
-    let rest = text.get(label..)?.strip_prefix("](")?;
+/// The text of the inline link whose whole source is `link`: past its `[`,
+/// up to the `](` that opens the destination closing it.
+fn label_span(text: &str, link: Range<usize>) -> Option<Range<usize>> {
+    let inner = text
+        .get(link.clone())?
+        .strip_prefix('[')?
+        .strip_suffix(')')?;
     let mut depth = 0usize;
-    for (at, c) in rest.char_indices() {
+    for (at, c) in inner.char_indices().rev() {
         match c {
-            '(' => depth += 1,
-            ')' if depth == 0 => return Some(label + 2 + at + 1),
-            ')' => depth -= 1,
+            ')' => depth += 1,
+            '(' if depth == 0 => {
+                let label = inner[..at].strip_suffix(']')?;
+                return Some(link.start + 1..link.start + 1 + label.len());
+            }
+            '(' => depth -= 1,
             _ => {}
         }
     }

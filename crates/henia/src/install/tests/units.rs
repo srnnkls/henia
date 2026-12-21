@@ -362,7 +362,7 @@ fn owned_config_wins_over_defaults() {
     ));
     let library = f.library(&["own"]);
     for force in [Force::Off, Force::On] {
-        installed(&f.install("claude", "p/.claude", &config, &library, force));
+        installed(&f.install("claude", "p/.claude", &config, &library, force.clone()));
         let doc = f.json(SETTINGS);
         assert_eq!(
             doc["env"]["A"], "1",

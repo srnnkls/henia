@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use satz::Frontend as _;
 use satz::markdown::Frontmatter;
@@ -151,7 +152,10 @@ fn slot_attributes(
     table: &BTreeMap<&str, &Declaration>,
     base: &Base<'_>,
 ) -> Vec<Raised> {
-    let tree = MARKDOWN.parse(&unit.path().to_string_lossy(), unit.text());
+    let tree = MARKDOWN.parse(&Arc::new(satz::tree::Source::new(
+        unit.path().to_string_lossy(),
+        unit.text(),
+    )));
     let mut out = Vec::new();
     visit(tree.root(), table, &mut |node, callee, name, value| {
         for slot in value.split_whitespace() {
@@ -221,7 +225,8 @@ fn declares(base: &Base<'_>, slot: &str) -> bool {
 /// skill, harness or frontmatter of the package declares.
 fn body_template(unit: &Source, known: &BTreeSet<VarName>) -> Option<Raised> {
     let file = unit.path().to_string_lossy().into_owned();
-    let (start, lines) = Frontmatter::parse(&file, unit.text())
+    let source = Arc::new(satz::tree::Source::new(file.as_str(), unit.text()));
+    let (start, lines) = Frontmatter::parse(&source)
         .value
         .map_or((0, 0), |head| (head.body, head.lines));
     let body = &unit.text()[start..];
@@ -247,7 +252,7 @@ fn body_template(unit: &Source, known: &BTreeSet<VarName>) -> Option<Raised> {
     Some(Raised {
         rule: DiagnosticId::InvalidTemplate.as_str().to_owned(),
         severity: Severity::Error,
-        origin: Origin::new(file.as_str(), at).ok()?,
+        origin: Origin::new(source, at).ok()?,
         message,
         notes: Vec::new(),
     })
@@ -260,7 +265,9 @@ fn skill_disables(units: &[&Source]) -> BTreeMap<PathBuf, BTreeSet<String>> {
         .filter_map(|unit| {
             let path = unit.path().to_owned();
             let file = path.to_string_lossy().into_owned();
-            let root = Frontmatter::parse(&file, unit.text()).value?.root?;
+            let root = Frontmatter::parse(&Arc::new(satz::tree::Source::new(file, unit.text())))
+                .value?
+                .root?;
             let Value::Object(frontmatter) = crate::library::json(&root) else {
                 return None;
             };

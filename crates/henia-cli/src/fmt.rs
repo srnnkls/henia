@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use henia::fmt::{self, FmtMode};
 use henia::library;
@@ -119,12 +120,18 @@ fn walk(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
 fn format_file(file: &Path, check: bool, references: bool) -> Result<bool, String> {
     let name = file.display().to_string();
     let source = fs::read_to_string(file).map_err(|error| format!("{name}: {error}"))?;
-    let head = Frontmatter::parse(&name, &source);
+    let head = Frontmatter::parse(&Arc::new(satz::tree::Source::new(
+        name.as_str(),
+        source.as_str(),
+    )));
     if let Some(problem) = head.problems.first() {
         return Err(format!("{name}:{}", problem.message));
     }
     let start = head.value.map_or(0, |head| head.body);
-    let parsed = Document::parse(&name, &source[start..]);
+    let parsed = Document::parse(
+        &Arc::new(satz::tree::Source::new(name.as_str(), &source[start..])),
+        0,
+    );
     if !parsed.problems.is_empty() {
         let problems: Vec<String> = parsed
             .problems

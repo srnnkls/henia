@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use satz::Frontend as _;
 use satz::markdown::{Document, RenderFormat};
@@ -564,7 +565,11 @@ impl HarnessConfig {
         if skill {
             text = text::listings(&text, Some(&identity.name));
         }
-        let mut document = Document::parse(&body.file, &text).value;
+        let mut document = Document::parse(
+            &Arc::new(satz::tree::Source::new(body.file.as_str(), text.as_str())),
+            0,
+        )
+        .value;
         let head = document.unwrap_directive("head");
         let mut text = if view.head { head } else { document }.to_string();
         if skill && view.links {
@@ -573,7 +578,11 @@ impl HarnessConfig {
         }
         let own = skill.then_some(identity.name.as_str());
         let (text, references) = self.references(&text, own, served, library);
-        let mut document = Document::parse(&body.file, &text).value;
+        let mut document = Document::parse(
+            &Arc::new(satz::tree::Source::new(body.file.as_str(), text.as_str())),
+            0,
+        )
+        .value;
         let format = match self.directives {
             DirectiveFormat::Xml => RenderFormat::Xml,
             DirectiveFormat::Markdown => RenderFormat::Markdown,
@@ -638,7 +647,7 @@ impl HarnessConfig {
         served: &BTreeSet<String>,
         library: &Library,
     ) -> (String, Vec<Reference>) {
-        let tree = MARKDOWN.parse("", text);
+        let tree = MARKDOWN.parse(&Arc::new(satz::tree::Source::new("", text)));
         let shift = text.len() - tree.root().node().body.len();
         let mut out = String::with_capacity(text.len());
         let mut rendered = Vec::new();
@@ -750,9 +759,12 @@ impl HarnessConfig {
     ) -> Result<(RelPath, OutputFile), String> {
         let catalog = crate::library::frontmatter(std::path::Path::new("henia"), HENIA_SKILL)
             .unwrap_or_default();
-        let head = satz::markdown::Frontmatter::parse("henia", HENIA_SKILL)
-            .value
-            .map_or(0, |head| head.body);
+        let head = satz::markdown::Frontmatter::parse(&Arc::new(satz::tree::Source::new(
+            "henia",
+            HENIA_SKILL,
+        )))
+        .value
+        .map_or(0, |head| head.body);
         let mut frontmatter: Map<String, Value> = ["name", "description"]
             .into_iter()
             .filter_map(|key| Some((key.to_owned(), catalog.get(key)?.clone())))

@@ -117,8 +117,8 @@ pub(super) fn plan(
 
 impl Whole {
     /// The files in the way that `force` does not override.
-    pub(super) fn conflicts(&self, force: meros::Force) -> BTreeMap<AbsPath, FileOutcome> {
-        if force == meros::Force::On {
+    pub(super) fn conflicts(&self, force: &meros::Force) -> BTreeMap<AbsPath, FileOutcome> {
+        if matches!(force, meros::Force::On) {
             return BTreeMap::new();
         }
         self.0

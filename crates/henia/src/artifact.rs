@@ -5,6 +5,7 @@ pub mod wire;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use satz::Origin;
 use satz::markdown::{Document, Frontmatter};
@@ -440,11 +441,11 @@ pub fn compile(
         return Err(at(errors));
     }
     let text = skill.main_text();
-    let head = Frontmatter::parse(&file, text)
+    let head = Frontmatter::parse(&Arc::new(satz::tree::Source::new(file.as_ref(), text)))
         .value
         .map_or(0, |head| head.body);
     // Malformed directives in the body are lint's to report.
-    let body = Document::parse(&file, &text[head..]).value;
+    let body = Document::parse(&Arc::new(satz::tree::Source::new(file, &text[head..])), 0).value;
     let resources = skill
         .files()
         .iter()
@@ -515,7 +516,10 @@ pub fn parse_document(
             source,
         })
     })?;
-    let parsed = Frontmatter::parse(&file, &text);
+    let parsed = Frontmatter::parse(&Arc::new(satz::tree::Source::new(
+        file.as_str(),
+        text.as_str(),
+    )));
     if !parsed.problems.is_empty() {
         return Err(parsed
             .problems
@@ -527,15 +531,19 @@ pub fn parse_document(
     }
     let frontmatter = parsed.value.unwrap_or_else(|| empty_frontmatter(&file));
     // Malformed directives in the body are lint's to report.
-    let body = Document::parse(&file, &text[frontmatter.body..]).value;
+    let body = Document::parse(
+        &Arc::new(satz::tree::Source::new(file, &text[frontmatter.body..])),
+        0,
+    )
+    .value;
     Ok(artifact(name, frontmatter, body))
 }
 
 /// The whole of `file`.
 fn origin(file: &str) -> Origin {
-    Origin::new(file, None)
-        .or_else(|_| Origin::new("-", None))
-        .unwrap_or_else(|_| unreachable!("the origin names a file"))
+    let file = if file.is_empty() { "-" } else { file };
+    Origin::new(Arc::new(satz::tree::Source::new(file, "")), None)
+        .unwrap_or_else(|_| unreachable!("a whole-file origin fits any source"))
 }
 
 /// A document's name: its directory's for a main file, else its file stem.
@@ -555,7 +563,7 @@ pub(crate) fn document_name(path: &Path, kind: ArtifactKind) -> Result<ArtifactN
 
 /// The frontmatter of a document that opens without one.
 fn empty_frontmatter(file: &str) -> Frontmatter {
-    match Frontmatter::parse(file, "---\n---\n").value {
+    match Frontmatter::parse(&Arc::new(satz::tree::Source::new(file, "---\n---\n"))).value {
         Some(mut empty) => {
             empty.lines = 0;
             empty.body = 0;
@@ -863,7 +871,10 @@ fn tools(value: Value) -> Result<Vec<ToolName>, ArtifactError> {
 /// converts back without loss.
 fn rest_frontmatter(rest: wire::Frontmatter) -> Result<Frontmatter, Vec<ArtifactError>> {
     let json = Value::Object(rest.into_iter().collect());
-    let parsed = Frontmatter::parse("frontmatter", &format!("---\n{json}\n---\n"));
+    let parsed = Frontmatter::parse(&Arc::new(satz::tree::Source::new(
+        "frontmatter",
+        format!("---\n{json}\n---\n"),
+    )));
     match parsed.value {
         Some(frontmatter) if parsed.problems.is_empty() => Ok(frontmatter),
         _ => Err(parsed

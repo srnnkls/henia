@@ -1,6 +1,7 @@
 //! The source-stage component checks, and the typed attributes queries see.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use satz::markdown::{Frontmatter, Item, YamlNode, YamlValue};
 use satz::query::{Attribute as Typed, Typed as TypedAttributes};
@@ -82,7 +83,7 @@ impl Checker<'_> {
     fn document(&mut self, source: &Source) {
         let file = source.path().to_string_lossy().into_owned();
         let text = source.text();
-        let parsed = Frontmatter::parse(&file, text);
+        let parsed = Frontmatter::parse(&Arc::new(satz::tree::Source::new(file.as_str(), text)));
         if let Some(problem) = parsed.problems.into_iter().next() {
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticId::InvalidMarkup,
@@ -96,14 +97,21 @@ impl Checker<'_> {
                 let at = Position::new(0..0, line..=line, column).ok();
                 self.diagnostics.push(Diagnostic::error(
                     DiagnosticId::RemovedComposition,
-                    Origin::new(file.as_str(), at).unwrap_or_else(|_| whole_file(&file)),
+                    Origin::new(Arc::new(satz::tree::Source::new(file.as_str(), "")), at)
+                        .unwrap_or_else(|_| whole_file(&file)),
                     "henia.layout is removed; compose with components".to_owned(),
                 ));
             }
             (head.body, head.lines)
         });
         self.shift = shift;
-        let document = MARKDOWN.document(&file, text.get(body..).unwrap_or_default());
+        let document = MARKDOWN.document(
+            &Arc::new(satz::tree::Source::new(
+                file.as_str(),
+                text.get(body..).unwrap_or_default(),
+            )),
+            0,
+        );
         self.diagnostics
             .extend(markup_diagnostics(document.problems, shift));
         self.visit(&document.value.children);
@@ -169,7 +177,9 @@ pub(crate) fn markup_diagnostics(
 }
 
 fn shifted(origin: &Origin, lines: u32) -> Origin {
-    origin.with_position(origin.position().map(|at| at.shifted(lines)))
+    origin
+        .with_position(origin.position().map(|at| at.shifted(lines)))
+        .unwrap_or_else(|_| origin.clone())
 }
 
 /// The id and message of a satz markup problem, which prefixes known ids.
@@ -208,6 +218,7 @@ fn unknown_fields(declaration: &Declaration, known: &BTreeSet<VarName>) -> Vec<D
     };
     let file = path.to_string_lossy();
     let text = template.source();
+    let source = Arc::new(satz::tree::Source::new(file.as_ref(), text));
     let text_body = matches!(declaration.body, BodySpec::Text { .. });
     template
         .undeclared()
@@ -232,7 +243,8 @@ fn unknown_fields(declaration: &Declaration, known: &BTreeSet<VarName>) -> Vec<D
             });
             Diagnostic::error(
                 DiagnosticId::UnknownField,
-                Origin::new(file.as_ref(), at.flatten()).unwrap_or_else(|_| whole_file(&file)),
+                Origin::new(Arc::clone(&source), at.flatten())
+                    .unwrap_or_else(|_| whole_file(&file)),
                 format!(
                     "field {name} is neither an attribute of {} nor a known skill value",
                     declaration.name
@@ -311,11 +323,14 @@ fn identifier(inner: &str, name: &str) -> Option<usize> {
 fn template_uses(declaration: &Declaration) -> BTreeSet<String> {
     let document = MARKDOWN
         .document(
-            "template",
-            declaration
-                .template
-                .as_ref()
-                .map_or("", crate::template::Template::source),
+            &Arc::new(satz::tree::Source::new(
+                "template",
+                declaration
+                    .template
+                    .as_ref()
+                    .map_or("", crate::template::Template::source),
+            )),
+            0,
         )
         .value;
     let mut uses = BTreeSet::new();

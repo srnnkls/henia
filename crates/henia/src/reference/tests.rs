@@ -18,7 +18,7 @@ use crate::profile::{HarnessConfig, ProfileLayers};
 const FILE: &str = "/pkg/skills/demo/SKILL.md";
 
 fn tree(body: &str) -> Tree {
-    markdown().parse(FILE, body)
+    markdown().parse(&std::sync::Arc::new(satz::tree::Source::new(FILE, body)))
 }
 
 fn refs(body: &str) -> Vec<Reference> {

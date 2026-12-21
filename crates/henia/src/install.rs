@@ -567,7 +567,7 @@ pub fn install(host: &impl Host, request: &Request<'_>) -> Result<InstallOutcome
         let file = AbsPath(target.file.clone());
         match read_target(target) {
             ConfigTargetRead::Read(snapshot) => {
-                let plan = meros::plan(&snapshot, request.force).map_err(|e| meros_error(&e))?;
+                let plan = meros::plan(&snapshot, &request.force).map_err(|e| meros_error(&e))?;
                 plans.push((file, plan));
             }
             ConfigTargetRead::Refused { file, cause } => {
@@ -576,7 +576,7 @@ pub fn install(host: &impl Host, request: &Request<'_>) -> Result<InstallOutcome
         }
     }
     report.warnings = validate(request, &plans)?;
-    let conflicting = whole.conflicts(request.force);
+    let conflicting = whole.conflicts(&request.force);
     if !conflicting.is_empty()
         || plans
             .iter()
@@ -659,7 +659,7 @@ pub fn uninstall(
                 read_target(units::retired(config, file, entries.clone())?)
             {
                 let plan =
-                    meros::plan(&snapshot, meros::Force::Off).map_err(|e| meros_error(&e))?;
+                    meros::plan(&snapshot, &meros::Force::Off).map_err(|e| meros_error(&e))?;
                 meros::apply(plan).map_err(|e| meros_error(&e))?;
             }
         }

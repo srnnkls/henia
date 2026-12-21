@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use regex::Regex;
 use satz::Origin;
@@ -972,7 +973,7 @@ impl Declaration {
             |path| path.to_string_lossy().into_owned(),
         );
         let whole = || whole_file(&file);
-        let parsed = Frontmatter::parse(&file, source);
+        let parsed = Frontmatter::parse(&Arc::new(satz::tree::Source::new(file.as_str(), source)));
         if let Some(problem) = parsed.problems.into_iter().next() {
             let message = problem.message.strip_prefix("parse frontmatter: ");
             let kind = ComponentError::Schema(message.unwrap_or(&problem.message).to_owned());
@@ -1035,7 +1036,8 @@ impl Declaration {
                 let line = offset + syntax_line(text);
                 let at = Position::new(0..0, line..=line, 1).ok();
                 problems.push(Problem::new(
-                    Origin::new(file.as_str(), at).unwrap_or_else(|_| whole()),
+                    Origin::new(Arc::new(satz::tree::Source::new(file.as_str(), "")), at)
+                        .unwrap_or_else(|_| whole()),
                     ComponentError::Template(message.clone()),
                 ));
                 message
@@ -1147,9 +1149,9 @@ fn syntax_line(text: &str) -> u32 {
 
 /// The whole of `file`.
 fn whole_file(file: &str) -> Origin {
-    Origin::new(file, None)
-        .or_else(|_| Origin::new("-", None))
-        .unwrap_or_else(|_| unreachable!("the origin names a file"))
+    let file = if file.is_empty() { "-" } else { file };
+    Origin::new(Arc::new(satz::tree::Source::new(file, "")), None)
+        .unwrap_or_else(|_| unreachable!("a whole-file origin fits any source"))
 }
 
 /// The diagnostics `component::load`'s `problems` raise: a

@@ -8,6 +8,7 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use satz::Frontend as _;
 use satz::Origin;
@@ -980,7 +981,11 @@ fn scan(package: &PackageName, root: &Path, sources: Vec<Source>) -> Vec<Library
             ) {
                 Ok(frontmatter) => (frontmatter, Vec::new()),
                 Err(errors) => {
-                    let origin = Origin::new(main.to_string_lossy(), None).ok()?;
+                    let origin = Origin::new(
+                        Arc::new(satz::tree::Source::new(main.to_string_lossy(), "")),
+                        None,
+                    )
+                    .ok()?;
                     let problems = errors
                         .into_iter()
                         .map(|error| Problem::new(origin.clone(), error))
@@ -1055,7 +1060,10 @@ fn parse_frontmatter(
     file: &Path,
     text: &str,
 ) -> Result<artifact::wire::Frontmatter, Vec<ArtifactError>> {
-    let parsed = Frontmatter::parse(&file.to_string_lossy(), text);
+    let parsed = Frontmatter::parse(&Arc::new(satz::tree::Source::new(
+        file.to_string_lossy(),
+        text,
+    )));
     if !parsed.problems.is_empty() {
         return Err(parsed
             .problems
@@ -1218,7 +1226,10 @@ pub fn entries(library: &Library) -> Vec<wire::Entry> {
 /// body: each runs from its heading's line to the next heading of its level
 /// or above.
 pub(crate) fn sections(file: &Path, text: &str) -> Vec<wire::Section> {
-    let tree = MARKDOWN.parse(&file.to_string_lossy(), text);
+    let tree = MARKDOWN.parse(&Arc::new(satz::tree::Source::new(
+        file.to_string_lossy(),
+        text,
+    )));
     let end = u32::try_from(tree.root().node().body.len()).unwrap_or(u32::MAX);
     let mut sections: Vec<wire::Section> = tree
         .root()
@@ -1394,7 +1405,10 @@ pub fn resource_body(source: &Source) -> &str {
     if !is_markdown(source.path()) {
         return text;
     }
-    let parsed = Frontmatter::parse(&source.path().to_string_lossy(), text);
+    let parsed = Frontmatter::parse(&Arc::new(satz::tree::Source::new(
+        source.path().to_string_lossy(),
+        text,
+    )));
     match parsed.value {
         Some(head) if parsed.problems.is_empty() => &text[head.body..],
         _ => text,

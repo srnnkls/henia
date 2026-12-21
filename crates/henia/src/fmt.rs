@@ -1,6 +1,7 @@
 //! `henia fmt`: canonical formatting of Markdown sources.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use satz::Frontend as _;
 use satz::markdown::{Document, Item};
@@ -54,7 +55,10 @@ pub fn format(document: &Document, mode: FmtMode) -> Formatted {
         fences(item, &source, &mut edits);
     }
     if mode == FmtMode::References {
-        let tree = MARKDOWN.parse(&document.file, &source);
+        let tree = MARKDOWN.parse(&Arc::new(satz::tree::Source::new(
+            document.file.as_str(),
+            source.as_str(),
+        )));
         for found in reference::recognize(&tree) {
             if found.form() == RefForm::Deprecated
                 && let Some(at) = found.origin().position()

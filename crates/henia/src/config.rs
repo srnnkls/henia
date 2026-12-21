@@ -110,8 +110,10 @@ impl Layer {
             Ok(table) => Ok(Self::new(origin, table)),
             Err(error) => {
                 let position = error.span().and_then(|span| position(text, span));
+                let whole = origin.origin();
+                let source = Arc::new(satz::tree::Source::new(whole.file(), text));
                 Err(vec![Problem::new(
-                    origin.origin().with_position(position),
+                    Origin::new(source, position).unwrap_or(whole),
                     ConfigError::Toml(error.message().to_owned()),
                 )])
             }
@@ -243,9 +245,9 @@ impl LayerOrigin {
             .map(|path| path.to_string_lossy().into_owned())
             .filter(|file| !file.is_empty())
             .unwrap_or_else(|| "embedded defaults".to_owned());
-        match Origin::new(file, None) {
+        match Origin::new(Arc::new(satz::tree::Source::new(file, "")), None) {
             Ok(origin) => origin,
-            Err(_) => unreachable!("the origin names a file"),
+            Err(_) => unreachable!("a whole-file origin fits any source"),
         }
     }
 }

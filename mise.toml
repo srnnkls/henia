@@ -5,7 +5,7 @@ henia-go = "github:srnnkls/henia-go"
 cargo-deny = "0.22.0"
 "github:facebookincubator/scrut" = "0.4.3"
 "github:srnnkls/fas" = "0.1.0-alpha.15"
-"github:srnnkls/phora" = "0.5.0"
+"github:srnnkls/phora" = "0.8.0"
 # Parity oracle for re-recording expected output.
 henia-go = { version = "0.1.0-alpha.37", rename_exe = "henia-go" }
 

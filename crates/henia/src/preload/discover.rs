@@ -1,6 +1,7 @@
 //! The `` !`cmd` `` and ```` ```! ```` preloads of a Markdown body.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use satz::Frontend as _;
 use satz::NodeRef;
@@ -11,7 +12,7 @@ use crate::reference::MARKDOWN;
 /// The preloads of a Markdown body, in document order.
 #[must_use]
 pub fn find(body: &str) -> Vec<Discovered> {
-    let tree = MARKDOWN.parse("", body);
+    let tree = MARKDOWN.parse(&Arc::new(satz::tree::Source::new("", body)));
     tree.root()
         .descendants()
         .filter(|node| node.node().kind == "code")
