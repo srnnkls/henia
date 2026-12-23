@@ -1481,13 +1481,10 @@ fn package_resources(
 ) -> Result<Vec<Carried>, SyncError> {
     let dir = root.join("skills");
     let skills: BTreeSet<String> = if skills.is_empty() {
-        match host.tree(&dir) {
-            Ok(files) => files
+        match host.subdirectories(&dir) {
+            Ok(names) => names
                 .iter()
-                .filter_map(|file| {
-                    let skill = file.strip_prefix(&dir).ok()?.iter().next()?;
-                    Some(skill.to_string_lossy().into_owned())
-                })
+                .map(|name| name.to_string_lossy().into_owned())
                 .collect(),
             Err(HostError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
                 BTreeSet::new()
