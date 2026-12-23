@@ -15,7 +15,7 @@ use henia::library::{self, Package, PackageManifest, PackageSettings, Tier};
 use henia::lint::{
     self, LintOutcome, ModelSource, Module, RuleSet, SemanticLint, SemanticModel, wire::FindingJson,
 };
-use henia::name::{PackageName, RuleId};
+use henia::name::{PackageName, RuleId, SlotName};
 use henia::profile::ProfileLayers;
 
 use crate::exit::{Ended, FailOn};
@@ -71,7 +71,7 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     };
     let disabled = disable_layer(&args.disable)?;
     let loaded = context.config(&path, config.is_some(), &disabled)?;
-    check_manifest(&context, &path)?;
+    let external_slots = check_manifest(&context, &path)?;
     let others = context.packages(&[]);
     let modules = modules(&context)?;
     let rules =
@@ -120,7 +120,8 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     let env = lint::LintEnv::new(SystemTime::now(), model(&context, &loaded)?, profiles)
         .with_documents(documents)
         .with_load_diagnostics(context.component_diagnostics())
-        .with_exists(|path| System.canonicalize(path).is_ok());
+        .with_exists(|path| System.canonicalize(path).is_ok())
+        .with_fills(external_slots);
     let outcome = lint::lint(
         &library,
         &loaded.config,
@@ -186,18 +187,18 @@ fn disable_layer(rules: &[RuleId]) -> Result<Vec<Layer>, Failure> {
     ])
 }
 
-/// The problems of the project's own `[package]` manifest at `path`: an
-/// offered file or profile that does not exist, an offered profile that
-/// declares `[config]` or takes a preset's name, and a `requires` entry
-/// outside `[dependencies]`.
-fn check_manifest(context: &Context, path: &Path) -> Result<(), Failure> {
+/// The slots the project's own `[package]` manifest at `path` fills, once
+/// it has no problem: an offered file or profile that does not exist, an
+/// offered profile that declares `[config]` or takes a preset's name, or a
+/// `requires` entry outside `[dependencies]`.
+fn check_manifest(context: &Context, path: &Path) -> Result<BTreeSet<SlotName>, Failure> {
     let Some(text) = context.text(path)? else {
-        return Ok(());
+        return Ok(BTreeSet::new());
     };
     let table: HeniaToml =
         toml::from_str(&text).map_err(|error| Failure::new(error.to_string()))?;
     if table.package.is_none() {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let layer = Layer::parse(LayerOrigin::Project(path.to_owned()), &text)
         .map_err(|problems| Failure::joined(&problems))?;
@@ -251,7 +252,7 @@ fn check_manifest(context: &Context, path: &Path) -> Result<(), Failure> {
         }
     }
     if problems.is_empty() {
-        return Ok(());
+        return Ok(manifest.fills().clone());
     }
     Err(Failure::joined(
         &problems

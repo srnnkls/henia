@@ -1291,24 +1291,17 @@ fn assign(
     skill: &SkillId,
     offer: &Offer,
 ) -> Result<(), InvalidCause> {
+    if let Payload::Path(path) = &offer.payload
+        && !library.skill(skill).is_some_and(|skill| skill.holds(path))
+    {
+        return Err(InvalidCause::MissingPath(path.clone()));
+    }
     let expected = typing
         .owner(slot)
         .map_or(ValueKind::Skill, |owner| owner.ty.value);
     let found = offer.payload.kind();
     if found != expected {
         return Err(InvalidCause::Payload { expected, found });
-    }
-    if let Payload::Path(path) = &offer.payload {
-        let exists = library.skill(skill).is_some_and(|skill| {
-            let file = skill.dir().join(path.as_path());
-            skill
-                .files()
-                .iter()
-                .any(|source| source.path().starts_with(&file))
-        });
-        if !exists {
-            return Err(InvalidCause::MissingPath(path.clone()));
-        }
     }
     Ok(())
 }
@@ -1597,7 +1590,7 @@ fn value(library: &Library, provider: &Provider) -> Option<String> {
         Payload::Text(text) if !text.is_empty() => Some(text.clone()),
         Payload::Path(path) => library
             .skill(&provider.skill)
-            .map(|skill| skill.dir().join(path.as_path()).display().to_string()),
+            .map(|skill| skill.located(path).display().to_string()),
         _ => None,
     }
 }

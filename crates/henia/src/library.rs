@@ -244,6 +244,7 @@ pub struct PackageManifest {
     files: Vec<String>,
     lint: bool,
     requires: BTreeSet<PackageName>,
+    fills: BTreeSet<SlotName>,
     slots: BTreeMap<SlotName, SlotSettings>,
 }
 
@@ -286,6 +287,12 @@ impl PackageManifest {
             .iter()
             .filter_map(|name| name.parse().map_err(|error| parsed("requires", error)).ok())
             .collect();
+        let fills = package
+            .fills
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|name| name.parse().map_err(|error| parsed("fills", error)).ok())
+            .collect();
         let slots = crate::config::package_slots(package.slots.unwrap_or_default())
             .map_err(|slot_errors| errors.extend(slot_errors))
             .unwrap_or_default();
@@ -302,6 +309,7 @@ impl PackageManifest {
             files: package.files.unwrap_or_default(),
             lint: package.lint.unwrap_or(true),
             requires,
+            fills,
             slots,
         })
     }
@@ -326,6 +334,12 @@ impl PackageManifest {
     #[must_use]
     pub fn requires(&self) -> &BTreeSet<PackageName> {
         &self.requires
+    }
+
+    /// The slots the package's skills fill that its consumers declare.
+    #[must_use]
+    pub fn fills(&self) -> &BTreeSet<SlotName> {
+        &self.fills
     }
 
     /// The `[package.slots]` provides.
@@ -480,6 +494,39 @@ impl LibrarySkill {
     /// their path inside it.
     pub(crate) fn package_files(&self) -> &[(RelPath, Source)] {
         &self.package_files
+    }
+
+    /// Whether a file of the skill, its mapped package files included, is at
+    /// or below `path`.
+    pub(crate) fn holds(&self, path: &RelPath) -> bool {
+        self.owns(path)
+            || self
+                .package_files
+                .iter()
+                .any(|(at, _)| at.as_path().starts_with(path.as_path()))
+    }
+
+    /// Where `path`, inside the skill, is on disk: in the package when only
+    /// `henia.resources.package` places it in the skill.
+    pub(crate) fn located(&self, path: &RelPath) -> PathBuf {
+        let mapped = if self.owns(path) {
+            None
+        } else {
+            artifact::skill_resources(&self.frontmatter)
+                .ok()
+                .and_then(|resources| resources.package_source(path))
+        };
+        match mapped {
+            Some(source) => self.package_root().0.join(source.as_path()),
+            None => self.dir.join(path.as_path()),
+        }
+    }
+
+    fn owns(&self, path: &RelPath) -> bool {
+        let own = self.dir.join(path.as_path());
+        self.files
+            .iter()
+            .any(|source| source.path().starts_with(&own))
     }
 
     pub(crate) fn dir(&self) -> &Path {

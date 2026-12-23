@@ -24,7 +24,7 @@ use crate::build::HarnessBuild;
 use crate::component::{Declaration, Diagnostic};
 use crate::config::{Config, LayerOrigin, LocalOf};
 use crate::library::{Library, Package, PackageSettings, Tier};
-use crate::name::{CommitId, HarnessName, NonEmpty, RuleId, grammar, text_name};
+use crate::name::{CommitId, HarnessName, NonEmpty, RuleId, SlotName, grammar, text_name};
 use crate::profile::ProfileLayers;
 
 /// Why lint settings do not parse or lint cannot run.
@@ -416,6 +416,7 @@ pub struct LintEnv {
     documents: Vec<Source>,
     loaded: Vec<Diagnostic>,
     exists: fn(&Path) -> bool,
+    fills: BTreeSet<SlotName>,
 }
 
 impl LintEnv {
@@ -430,6 +431,7 @@ impl LintEnv {
             documents: Vec::new(),
             loaded: Vec::new(),
             exists: |_| false,
+            fills: BTreeSet::new(),
         }
     }
 
@@ -455,6 +457,14 @@ impl LintEnv {
     #[must_use]
     pub fn with_exists(mut self, exists: fn(&Path) -> bool) -> Self {
         self.exists = exists;
+        self
+    }
+
+    /// Taking the slots `fills` and their sub-slots as declared by the
+    /// package's consumers.
+    #[must_use]
+    pub fn with_fills(mut self, fills: BTreeSet<SlotName>) -> Self {
+        self.fills = fills;
         self
     }
 }
@@ -679,7 +689,7 @@ pub fn lint(
         known,
         mapped: corpus::Base::mapped(library),
         exists: env.exists,
-        slots: corpus::SlotFacts::new(library, config, &project_config),
+        slots: corpus::SlotFacts::new(library, config, &project_config, &env.fills),
         builtin: configs::builtins(&tables, &env.profiles),
         declarations,
         today: env.today,
@@ -898,7 +908,12 @@ fn example_corpus(text: &str, today: SystemTime) -> corpus::Built {
         known: corpus::Base::known(&library),
         mapped: corpus::Base::mapped(&library),
         exists: |_| false,
-        slots: corpus::SlotFacts::new(&library, &config, &root.join("henia.toml")),
+        slots: corpus::SlotFacts::new(
+            &library,
+            &config,
+            &root.join("henia.toml"),
+            &BTreeSet::new(),
+        ),
         builtin: Vec::new(),
         declarations: &[],
         today,

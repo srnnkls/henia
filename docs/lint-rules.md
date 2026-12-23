@@ -498,8 +498,9 @@ Lint rules see the document tree that queries see, plus these facts:
   `:value`, `:index` for list items, and `:tag` (YAML type, as in `!!str`).
 - `slot` nodes for `henia.slots` and `henia.provides` entries and `:slot[...]`
   directives, with `:role` (`declare`, `provide` or `apply`), `:slot`, `:type`,
-  `:priority`, `:section`, `:found` and `:error`. A declaration's `:provided`
-  is `true` when slot resolution, as `henia slots --explain` runs it, selects
+  `:priority`, `:section`, `:found`, `:external` and `:error`. A provided
+  slot's `:external` is `true` when `[package] fills` names it or a slot
+  enclosing it. A declaration's `:provided` is `true` when slot resolution, as `henia slots --explain` runs it, selects
   a provider of the slot, a sub-slot or an enclosing slot.
 - `reference` nodes also carry `:artifact` (`kind:name`).
 - `link` and `image` facts:

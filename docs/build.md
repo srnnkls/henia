@@ -371,6 +371,7 @@ profiles = ["pi-omp"]
 files = ["instructions/AGENTS.md", "templates/"]
 lint = true
 requires = ["loqui"]
+fills = ["review.lenses"]
 
 [package.slots."implement.approach"]
 provide = ["ponytail:ponytail"]
@@ -383,6 +384,7 @@ provide = ["ponytail:ponytail"]
 | `files` | package-relative files consumers source as `{ package, source }`; a trailing `/` offers a directory; default none |
 | `lint` | whether the `.henia/lint/` modules join consumers' lint, named after the package; default true |
 | `requires` | the `[dependencies]` entries consumers sync with the package; a consumer's own declaration of a name wins |
+| `fills` | the slots its skills fill that its consumers declare; `henia lint` takes them and their sub-slots as declared |
 | `[package.slots."<slot>"]` | `provide` entries, as `[slots]` gives them for the project |
 
 A missing `[package]` equals an empty one, so a package without a `henia.toml`

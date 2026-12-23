@@ -183,14 +183,16 @@ henia:
 
 A provided or applied slot must lie within a slot that a scanned skill or a
 skill package declares, so `code.style.go` needs `code.style` or
-`code.style.go` declared.
+`code.style.go` declared. A provided slot may also lie within one that
+`[package] fills` in the package's `henia.toml` names.
 
 ```sq
 (rule unknown-slot
   :severity error
   :message "\"{?name}\" is not declared by any scanned document"
   (slot :role /^(provide|apply)$/ :slot ?name) @ref
-  (not (slot :role declare :slot (covers ?name))))
+  (not (slot :role declare :slot (covers ?name)))
+  (not (slot :role provide :slot ?name :external true)))
 ```
 
 ### Matches

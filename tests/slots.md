@@ -453,6 +453,22 @@ Error: lint found 2 diagnostic(s)
 exit 1
 ```
 
+A package names the slots its consumers declare in `[package] fills`. Lint
+takes them and their sub-slots as declared, and finds an offered file at the
+package path it deploys from.
+
+```scrut
+$ L="$T/fills"; mkdir -p "$L" && git -C "$L" init -q
+> skill "$L/skills/style" 'henia:\n  resources:\n    package:\n      guides/: shared/\n  provides:\n    code.style.rust: {path: guides/rust.md}\n    code.style.go: {path: guides/go.md}\n    code.stlye.zig: {path: guides/rust.md}\n' ''
+> mk "$L/shared/rust.md" '# Rust\n'
+> mk "$L/henia.toml" '[package]\nfills = ["code.style"]\n'
+> (cd "$L" && henia lint; echo "exit $?") 2>&1
+skills/style/SKILL.md:10:5: error [invalid-slot] guides/go.md does not exist
+skills/style/SKILL.md:11:5: error [unknown-slot] "code.stlye.zig" is not declared by any scanned document
+Error: lint found 2 diagnostic(s)
+exit 1
+```
+
 Lint does not check an offer's kind against a declared slot's type.
 
 ```scrut

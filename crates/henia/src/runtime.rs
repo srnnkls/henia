@@ -1118,14 +1118,13 @@ impl<'a> Answers<'a> {
             (ValueKind::Command, Payload::Command(line)) => format!("```bash\n{line}\n```"),
             (ValueKind::Text, Payload::Text(text)) => text.clone(),
             (ValueKind::Path, Payload::Path(path)) => {
-                let file = library
-                    .skill(provider.skill())
-                    .map(|skill| skill.dir().join(path.as_path()));
-                let text = library.skill(provider.skill()).and_then(|skill| {
-                    let file = skill.dir().join(path.as_path());
+                let skill = library.skill(provider.skill());
+                let file = skill.map(|skill| skill.located(path));
+                let text = skill.zip(file.as_deref()).and_then(|(skill, file)| {
                     skill
                         .files()
                         .iter()
+                        .chain(skill.package_files().iter().map(|(_, source)| source))
                         .find(|source| source.path() == file)
                         .map(|source| source.text().to_owned())
                 });

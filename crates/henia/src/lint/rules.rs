@@ -81,7 +81,7 @@ pub(super) fn schema() -> Schema {
     spec.types.push(satz::query::TypeSpec::new(
         "slot",
         [
-            "role", "slot", "type", "provided", "found", "section", "error", "priority",
+            "role", "slot", "type", "provided", "found", "section", "error", "priority", "external",
         ],
     ));
     let keys = [
