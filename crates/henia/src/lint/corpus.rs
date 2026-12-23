@@ -417,8 +417,12 @@ impl Base<'_> {
             if doc.kind == DocKind::Skill {
                 self.slot_facts(&mut tree, file, doc, stage, &mut anchors);
             }
-            if let Some((text, at)) = stage.and_then(|stage| stage.head.as_ref()) {
-                let mut head = Node::new("directive", origin(&path, Some(at.clone())));
+            if let Some((text, at)) = stage.and_then(|stage| stage.head.as_ref())
+                && let Some(source) = tree
+                    .get(file)
+                    .map(|file| Arc::clone(file.node().origin.source()))
+            {
+                let mut head = Node::new("directive", origin(&source, Some(at.clone())));
                 head.attrs.insert("name".to_owned(), "head".to_owned());
                 head.text.clone_from(text);
                 head.position = Some(at.clone());
@@ -539,7 +543,9 @@ impl Base<'_> {
                 Position::new(at.span(), at.line()..=at.end_line(), at.column() + 1)
                     .unwrap_or_else(|_| at.clone())
             });
-            link.origin = link.origin.with_position(inside);
+            if let Ok(origin) = link.origin.with_position(inside) {
+                link.origin = origin;
+            }
             if let Err(problem) = self.resolve_shown(&link, &address, anchors) {
                 let dest = link.attrs.get("dest").cloned().unwrap_or_default();
                 link.attrs
@@ -654,9 +660,8 @@ impl Base<'_> {
     ) {
         let path = doc.source.path().to_string_lossy().into_owned();
         let source = doc.source.text();
-        let head_end = Frontmatter::parse(&path, source)
-            .value
-            .map_or(0, |head| head.body);
+        let text = Arc::new(satz::tree::Source::new(path.as_str(), source));
+        let head_end = Frontmatter::parse(&text).value.map_or(0, |head| head.body);
         let frontmatter = &source[..head_end];
         let parent = if doc.kind == DocKind::Dependency {
             file
@@ -706,7 +711,7 @@ impl Base<'_> {
         }
         for (attrs, offset) in facts {
             let position = position(source, offset..offset);
-            let mut node = Node::new("slot", origin(&path, position.clone()));
+            let mut node = Node::new("slot", origin(&text, position.clone()));
             node.position = position;
             node.text = attrs
                 .iter()
@@ -839,7 +844,8 @@ impl<'s> Anchors<'s> {
             .entry(path.to_owned())
             .or_insert_with(|| {
                 let text = texts.get(path)?;
-                let body = &text[Frontmatter::parse(&path.to_string_lossy(), text)
+                let source = Arc::new(satz::tree::Source::new(path.to_string_lossy(), &**text));
+                let body = &text[Frontmatter::parse(&source)
                     .value
                     .map_or(0, |head| head.body)..];
                 let dynamic = body.contains("{{")
@@ -855,7 +861,7 @@ impl<'s> Anchors<'s> {
 /// The heading anchors of the Markdown `body`.
 pub(super) fn anchors(body: &str) -> BTreeSet<String> {
     MARKDOWN
-        .parse("-", body)
+        .parse(&Arc::new(satz::tree::Source::new("-", body)))
         .root()
         .descendants()
         .filter(|node| node.node().kind == "section")
@@ -927,12 +933,13 @@ fn add_references(
     references: &[(Range<usize>, RefNode)],
 ) -> Vec<(NodeId, String)> {
     let mut alternates = Vec::new();
+    let source = Arc::new(satz::tree::Source::new(path, text));
     for (span, reference) in references {
         let position = position(text, span.clone()).map(|at| {
             let column = at.column() + reference.sigil;
             Position::new(at.span(), at.line()..=at.end_line(), column).unwrap_or(at)
         });
-        let mut node = Node::new("reference", origin(path, position.clone()));
+        let mut node = Node::new("reference", origin(&source, position.clone()));
         node.position = position;
         text.get(span.clone())
             .unwrap_or_default()
@@ -1009,16 +1016,18 @@ fn relocate(tree: &mut Tree, file: NodeId, stage: &Staged) {
                 at.column() + stage.narrowed_before(at.span().start),
             ),
         };
-        if let Ok(moved) = Position::new(at.span(), line..=end, column) {
-            node.origin = node.origin.with_position(Some(moved));
+        if let Ok(moved) = Position::new(at.span(), line..=end, column)
+            && let Ok(origin) = node.origin.with_position(Some(moved))
+        {
+            node.origin = origin;
         }
     }
 }
 
-pub(super) fn origin(file: &str, position: Option<Position>) -> Origin {
-    Origin::new(file, position)
-        .or_else(|_| Origin::new("-", None))
-        .unwrap_or_else(|_| unreachable!("the origin names a file"))
+pub(super) fn origin(source: &Arc<satz::tree::Source>, position: Option<Position>) -> Origin {
+    Origin::new(Arc::clone(source), position)
+        .or_else(|_| Origin::new(Arc::clone(source), None))
+        .unwrap_or_else(|_| unreachable!("a whole-file origin fits any source"))
 }
 
 /// A stage's corpus, with what turns its diagnostics into findings.

@@ -247,7 +247,7 @@ fn unit(skill: &str, path: &str, text: &str, declarations: &[Declaration]) -> Un
 }
 
 fn doc_unit(doc: DocId, path: &str, text: &str, declarations: &[Declaration]) -> Unit {
-    let parsed = Document::parse(path, text);
+    let parsed = Document::parse(&std::sync::Arc::new(satz::tree::Source::new(path, text)), 0);
     assert!(parsed.problems.is_empty(), "{path}: {:?}", parsed.problems);
     Unit {
         doc,
@@ -1426,7 +1426,7 @@ fn expand_documents_includes_through_supplied_resolver() {
 /// by the `routes` declaration.
 fn directive_lines(body: &str, pattern: &str) -> Vec<u32> {
     let declarations = declare(&[("routes", TYPED_ROUTES)]);
-    let tree = Markdown::new().parse(SKILL, body);
+    let tree = Markdown::new().parse(&std::sync::Arc::new(satz::tree::Source::new(SKILL, body)));
     let mut environment = Environment::new(SystemTime::UNIX_EPOCH);
     environment.typed = typed(&tree, &declarations);
     let query = Query::read(pattern, &Schema::default(), None)

@@ -1114,7 +1114,10 @@ fn corpus_schema_reads_annotated_reference_nodes() {
     let source = r#"(reference :kind "skill")"#;
     let query = Query::read(source, corpus.schema(), None)
         .unwrap_or_else(|error| panic!("read {source}: {error}"));
-    let mut tree = crate::reference::markdown().parse("/t/a/SKILL.md", "Use :$git.\n");
+    let mut tree = crate::reference::markdown().parse(&Arc::new(satz::tree::Source::new(
+        "/t/a/SKILL.md",
+        "Use :$git.\n",
+    )));
     crate::reference::annotate(&mut tree);
 
     let rows = query

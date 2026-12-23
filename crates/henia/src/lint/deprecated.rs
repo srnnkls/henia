@@ -3,6 +3,7 @@
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use satz::Frontend as _;
 
@@ -29,7 +30,10 @@ pub(super) fn findings(base: &Base<'_>, rules: &RuleSet) -> Vec<Finding> {
             continue;
         }
         let text = doc.source.text();
-        let tree = MARKDOWN.parse(&path.to_string_lossy(), text);
+        let tree = MARKDOWN.parse(&Arc::new(satz::tree::Source::new(
+            path.to_string_lossy(),
+            text,
+        )));
         for found in reference::recognize(&tree) {
             if found.form() != RefForm::Deprecated {
                 continue;

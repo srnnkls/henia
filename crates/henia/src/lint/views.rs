@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::ptr;
+use std::sync::Arc;
 
 use satz::Frontend as _;
 use satz::markdown::{Document, Frontmatter, Item};
@@ -217,9 +218,10 @@ impl View<'_> {
     fn staged(&self, document: &Pending<'_>, body: &Document) -> (Staged, Option<Staged>) {
         let file = document.source.path().to_string_lossy().into_owned();
         let text = document.source.text();
-        let (start, lines) = Frontmatter::parse(&file, text)
-            .value
-            .map_or((0, 0), |head| (head.body, head.lines));
+        let (start, lines) =
+            Frontmatter::parse(&Arc::new(satz::tree::Source::new(file.as_str(), text)))
+                .value
+                .map_or((0, 0), |head| (head.body, head.lines));
         let header = &text[..start];
         let written = body.to_string();
         let map = ItemMap::new(body, &written, &file, lines);
@@ -285,7 +287,7 @@ impl View<'_> {
             return None;
         };
         let text = String::from_utf8_lossy(bytes).into_owned();
-        let start = Frontmatter::parse("-", &text)
+        let start = Frontmatter::parse(&Arc::new(satz::tree::Source::new("-", text.as_str())))
             .value
             .map_or(0, |head| head.body);
         let body = &text[start..];
@@ -317,14 +319,28 @@ impl View<'_> {
         body_start: usize,
         lines: u32,
     ) -> Option<(String, Position)> {
-        let mut expanded = Document::parse(&body.file, &body.to_string()).value;
+        let mut expanded = Document::parse(
+            &Arc::new(satz::tree::Source::new(
+                body.file.as_str(),
+                body.to_string(),
+            )),
+            0,
+        )
+        .value;
         let head = expanded.unwrap_directive("head");
         let (rendered, ..) = self.render(artifact, &head)?;
         let rendered = rendered.trim_matches('\n');
         if rendered.trim().is_empty() {
             return None;
         }
-        let authored = Document::parse(&body.file, &source[body_start..]).value;
+        let authored = Document::parse(
+            &Arc::new(satz::tree::Source::new(
+                body.file.as_str(),
+                &source[body_start..],
+            )),
+            0,
+        )
+        .value;
         let at = flatten(&authored.children)
             .into_iter()
             .find(|item| {
@@ -394,7 +410,7 @@ fn narrowed(unresolved: &[(Range<usize>, &Reference)]) -> Narrowed {
 /// `recorded` spans: a skill in the harness's skill `syntax`, else a
 /// backticked sigil.
 fn verbatim(body: &str, recorded: &References, syntax: Option<(&str, &str)>) -> References {
-    let tree = MARKDOWN.parse("-", body);
+    let tree = MARKDOWN.parse(&Arc::new(satz::tree::Source::new("-", body)));
     let sigils: BTreeMap<usize, Reference> = reference::recognize(&tree)
         .into_iter()
         .filter(|found| found.form() == RefForm::Deprecated)
@@ -466,7 +482,7 @@ struct ItemMap {
 
 impl ItemMap {
     fn new(document: &Document, written: &str, file: &str, header: u32) -> Self {
-        let reparsed = Document::parse(file, written).value;
+        let reparsed = Document::parse(&Arc::new(satz::tree::Source::new(file, written)), 0).value;
         let expanded = flatten(&document.children);
         let mut anchors = Vec::new();
         let mut next = 0;

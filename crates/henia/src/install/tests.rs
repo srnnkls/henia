@@ -284,7 +284,7 @@ impl Fixture {
                 location: self.location(),
                 target: abs(&run.target),
                 roots: self.roots(),
-                force: run.force,
+                force: run.force.clone(),
                 trigger: run.trigger,
                 schemas: &run.schemas,
             },

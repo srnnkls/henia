@@ -7,6 +7,7 @@ use std::fmt::{self, Write as _};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use satz::Frontend as _;
 use satz::markdown::Markdown;
@@ -967,7 +968,7 @@ pub(crate) struct Found {
 
 /// The applications of `text` outside code, outermost first, in source order.
 pub(crate) fn found(text: &str) -> Vec<Found> {
-    let tree = Markdown::new().parse("", text);
+    let tree = Markdown::new().parse(&Arc::new(satz::tree::Source::new("", text)));
     let root = tree.root();
     let body = root.node().body.as_str();
     let shift = text.len() - body.len();

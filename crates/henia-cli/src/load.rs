@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 use henia::artifact::Source;
 use henia::component::{self, DeclOrigin, Declaration};
@@ -695,8 +696,8 @@ pub(crate) fn support_sources<'a>(
 /// The problem of the `[harness.<name>.statusline]` file `file` that does
 /// not read.
 fn unread_statusline(name: &HarnessName, file: &str, cause: &str) -> Problem<config::ConfigError> {
-    let origin =
-        satz::Origin::new(file, None).unwrap_or_else(|_| unreachable!("the origin names a file"));
+    let origin = satz::Origin::new(Arc::new(satz::tree::Source::new(file, "")), None)
+        .unwrap_or_else(|_| unreachable!("a whole-file origin fits any source"));
     Problem::new(
         origin,
         config::ConfigError::Toml(format!(
@@ -706,8 +707,11 @@ fn unread_statusline(name: &HarnessName, file: &str, cause: &str) -> Problem<con
 }
 
 fn broken(path: &Path, failure: &Failure) -> PackageSettings {
-    let origin = satz::Origin::new(path.to_string_lossy(), None)
-        .unwrap_or_else(|_| unreachable!("the origin names a file"));
+    let origin = satz::Origin::new(
+        Arc::new(satz::tree::Source::new(path.to_string_lossy(), "")),
+        None,
+    )
+    .unwrap_or_else(|_| unreachable!("a whole-file origin fits any source"));
     let problem = Problem::new(origin, config::ConfigError::Toml(failure.to_string()));
     broken_with(path, vec![problem])
 }

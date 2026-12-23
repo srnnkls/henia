@@ -1,6 +1,7 @@
 //! minijinja templates and the sites that render them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use minijinja::syntax::SyntaxConfig;
 use minijinja::value::Serde;
@@ -160,9 +161,13 @@ fn finish(
                 .collect()
         }
         Err(error) => {
-            let origin = Origin::new(name.0.as_str(), None)
-                .or_else(|_| Origin::new("-", None))
-                .unwrap_or_else(|_| unreachable!("the origin names a file"));
+            let file = if name.0.is_empty() {
+                "-"
+            } else {
+                name.0.as_str()
+            };
+            let origin = Origin::new(Arc::new(satz::tree::Source::new(file, "")), None)
+                .unwrap_or_else(|_| unreachable!("a whole-file origin fits any source"));
             return Err(Problem::new(
                 origin,
                 TemplateError::Syntax(error.to_string()),

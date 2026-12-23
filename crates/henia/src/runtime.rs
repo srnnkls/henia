@@ -5,6 +5,7 @@ use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::path::Path;
+use std::sync::Arc;
 
 use satz::Frontend as _;
 use satz::Origin;
@@ -1317,8 +1318,11 @@ impl<'a> Renderer<'a> {
             let mut unit = |doc: DocId, source: &Source| {
                 let document = build::templated_body(source, &scope).map_or_else(
                     |message| {
-                        let origin = Origin::new(source.path().to_string_lossy(), None)
-                            .unwrap_or_else(|_| unreachable!("the origin names a file"));
+                        let origin = Origin::new(
+                            Arc::new(satz::tree::Source::new(source.path().to_string_lossy(), "")),
+                            None,
+                        )
+                        .unwrap_or_else(|_| unreachable!("a whole-file origin fits any source"));
                         failures.push(Diagnostic::error(
                             DiagnosticId::InvalidTemplate,
                             origin,
@@ -1511,9 +1515,12 @@ fn dotted(path: &NonEmpty<crate::name::ModuleSegment>) -> String {
 /// The skill's `SKILL.md` without its frontmatter.
 fn canonical_body(skill: &LibrarySkill) -> String {
     let text = skill.main_text();
-    let head = Frontmatter::parse(&skill.main().to_string_lossy(), text)
-        .value
-        .map_or(0, |head| head.body);
+    let head = Frontmatter::parse(&Arc::new(satz::tree::Source::new(
+        skill.main().to_string_lossy(),
+        text,
+    )))
+    .value
+    .map_or(0, |head| head.body);
     text[head..].to_owned()
 }
 
@@ -1639,7 +1646,10 @@ fn show_resource(
 /// its description and contents, once and in order.
 fn related(renderer: &Renderer<'_>, skill: &LibrarySkill) -> String {
     let library = renderer.library;
-    let tree = MARKDOWN.parse("", &canonical_body(skill));
+    let tree = MARKDOWN.parse(&Arc::new(satz::tree::Source::new(
+        "",
+        canonical_body(skill),
+    )));
     let mut seen = BTreeSet::new();
     let mut out = String::new();
     for reference in crate::reference::recognize(&tree) {

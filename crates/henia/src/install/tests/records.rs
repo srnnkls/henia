@@ -355,7 +355,7 @@ fn refused_yaml_target_is_a_per_file_conflict() {
     let library = f.library(&["own"]);
     let yaml = f.at("p/.omp/config.yml");
     for force in [Force::Off, Force::On] {
-        let outcome = f.install("omp", "p/.omp", &config, &library, force);
+        let outcome = f.install("omp", "p/.omp", &config, &library, force.clone());
         let report = conflicted(&outcome);
         assert!(
             report.refused().keys().any(|file| file.as_path() == yaml),

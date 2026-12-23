@@ -7,6 +7,7 @@ use std::str::FromStr;
 use std::sync::{Arc, LazyLock};
 
 use satz::markdown::{Claim, InlineRule, Markdown};
+use satz::tree::Source;
 use satz::{Frontend as _, Node, NodeId, NodeRef, Origin, Tree};
 
 use crate::build::ArtifactId;
@@ -534,7 +535,7 @@ impl Reference {
     /// reads back as the same target, else the long form.
     pub(crate) fn directive(&self) -> String {
         let sugar = format!(":{}", self.target.sigil_form());
-        let reads_back = recognize(&MARKDOWN.parse("-", &sugar))
+        let reads_back = recognize(&MARKDOWN.parse(&Arc::new(Source::new("-", sugar.as_str()))))
             .first()
             .is_some_and(|read| read.form == RefForm::Sugar && read.target == self.target);
         if reads_back {

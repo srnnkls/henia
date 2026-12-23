@@ -1119,9 +1119,10 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "meros"
-version = "0.2.0"
-source = "git+https://github.com/srnnkls/meros?tag=v0.2.0#5c873c241dc27a9aac0199f6a0248f2663dfccda"
+version = "0.6.0"
+source = "git+https://github.com/srnnkls/meros?tag=v0.6.0#9f558c8cfe29025a5e132090b4f684f977c46098"
 dependencies = [
+ "indexmap",
  "jsonc-parser",
  "saphyr-parser",
  "serde",
@@ -1698,8 +1699,8 @@ dependencies = [
 
 [[package]]
 name = "satz"
-version = "0.2.0"
-source = "git+https://github.com/srnnkls/satz?tag=v0.2.0#201c8d86b9719f56dc08088a6292465e9b12bfab"
+version = "0.3.1"
+source = "git+https://github.com/srnnkls/satz?tag=v0.3.1#64a769539b65994dfaf5d2bdf71df0ce2618b42f"
 dependencies = [
  "markdown-it-rs",
  "model2vec-rs",

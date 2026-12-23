@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use satz::markdown::Frontmatter;
 use serde_json::Value;
@@ -1501,8 +1502,11 @@ fn package_resources(
             continue;
         };
         let file = path.to_string_lossy();
-        let Some(frontmatter) = Frontmatter::parse(&file, &String::from_utf8_lossy(&bytes)).value
-        else {
+        let source = Arc::new(satz::tree::Source::new(
+            file,
+            String::from_utf8_lossy(&bytes),
+        ));
+        let Some(frontmatter) = Frontmatter::parse(&source).value else {
             continue;
         };
         let Ok(frontmatter) =
