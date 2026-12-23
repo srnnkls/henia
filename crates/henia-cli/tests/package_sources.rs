@@ -45,15 +45,18 @@ impl Scratch {
         ))
     }
 
-    /// `henia args` in the project, with nothing of the caller's environment
+    /// `henia args` in the project, `bin` first on its `PATH`, with nothing of the caller's environment
     /// but `PATH` and no git checkout above the scratch.
     fn run(&self, args: &[&str]) -> Output {
         let home = self.path("home");
+        let mut path = self.path("bin").into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
         Command::new(env!("CARGO_BIN_EXE_henia"))
             .args(args)
             .current_dir(self.path("project"))
             .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("PATH", path)
             .env("HOME", &home)
             .env("XDG_DATA_HOME", home.join("data"))
             .env("XDG_STATE_HOME", home.join("state"))
@@ -124,6 +127,50 @@ fn a_linked_package_serves_its_skills_beside_a_failing_ignored_resource() {
 
 /// A package whose root lists nothing while its skills stay reachable: the
 /// full-root walk fails, the skills remain and a warning names the root.
+#[test]
+fn a_walk_asks_git_for_a_working_tree_once() {
+    let scratch = Scratch::new("git-runs");
+    scratch.put("tree/.gitignore", "docs/ignored/\n");
+    scratch.put("tree/skills/guide/SKILL.md", GUIDE);
+    let skill = scratch.dependency("tropos").join("skills/guide");
+    let tree = scratch.path("tree");
+    for file in [
+        "docs/a/1.md",
+        "docs/a/2.md",
+        "docs/b/3.md",
+        "docs/ignored/4.md",
+    ] {
+        scratch.put(&format!("tree/{file}"), "# Doc\n");
+        let link = skill.join(file);
+        let parent = link.parent().unwrap_or(&skill);
+        fs::create_dir_all(parent).unwrap_or_else(|err| panic!("{}: {err}", parent.display()));
+        symlink(tree.join(file), &link).unwrap_or_else(|err| panic!("{file}: {err}"));
+    }
+    symlink(tree.join("skills/guide/SKILL.md"), skill.join("SKILL.md"))
+        .unwrap_or_else(|err| panic!("SKILL.md: {err}"));
+    git_init(&tree);
+    scratch.put(
+        "bin/git",
+        "#!/bin/sh\necho \"$*\" >> \"$HOME/git.log\"\nPATH=${PATH#*:} exec git \"$@\"\n",
+    );
+    set_mode(&scratch.path("bin/git"), 0o755);
+
+    let shown = scratch.run(&["show", "guide"]);
+    let text = stdout(&shown);
+    assert!(
+        text.contains("guide.docs.a") && !text.contains("ignored"),
+        "show guide:\n{text}{}",
+        stderr(&shown)
+    );
+    let log = fs::read_to_string(scratch.path("home/git.log")).unwrap_or_default();
+    let within = format!("-C {}", tree.display());
+    let asked = log
+        .lines()
+        .filter(|line| line.starts_with(&within) && line.contains("rev-parse"))
+        .count();
+    assert_eq!(asked, 1, "git runs:\n{log}");
+}
+
 #[test]
 fn an_unwalkable_package_root_keeps_its_skills_and_warns() {
     let scratch = Scratch::new("unwalkable-root");

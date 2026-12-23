@@ -392,7 +392,7 @@ fn load_config_missing() {
 
 #[test]
 fn schema_cache_names_keep_urls_apart() {
-    let mut seen = std::collections::BTreeMap::new();
+    let mut seen = BTreeMap::new();
     for url in [
         "https://example.com/a/b.json",
         "https://example.com/a_b.json",

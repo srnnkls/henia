@@ -12,7 +12,7 @@ pub use schema::SchemaCache;
 #[cfg(test)]
 use schema::cache_name;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -309,7 +309,7 @@ impl Host for System {
         let mut walk = Walk {
             root,
             ignored: BTreeSet::new(),
-            trees: BTreeSet::new(),
+            trees: BTreeMap::new(),
             skipped: &[],
             package: false,
         };
@@ -486,8 +486,9 @@ pub const SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "vendor"];
 struct Walk<'a> {
     root: &'a Path,
     ignored: BTreeSet<PathBuf>,
-    /// The git working trees whose ignored paths `ignored` holds.
-    trees: BTreeSet<PathBuf>,
+    /// Whether each directory with a `.git` entry that a link led below lies
+    /// in a git working tree, whose ignored paths `ignored` then holds.
+    trees: BTreeMap<PathBuf, bool>,
     skipped: &'a [&'a str],
     /// Whether this is a [`Host::walk_package`] walk.
     package: bool,
@@ -501,7 +502,7 @@ fn filtered_walk(root: &Path, package: bool) -> Result<Vec<PathBuf>, HostError> 
     let mut walk = Walk {
         root,
         ignored: ignored.unwrap_or_default(),
-        trees: BTreeSet::new(),
+        trees: BTreeMap::new(),
         skipped: &SKIPPED_DIRS,
         package,
     };
@@ -597,16 +598,32 @@ impl Walk<'_> {
     fn linked(&mut self, path: &Path, absolute: &Path) -> Option<PathBuf> {
         let target = absolute.parent()?.join(fs::read_link(path).ok()?);
         let dir = fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.is_dir());
-        let (tree, prefix) = work_tree(if dir { &target } else { target.parent()? })?;
-        if self.trees.insert(tree.clone()) {
-            self.ignored.extend(git_ignored(&tree).unwrap_or_default());
+        let holder = fs::canonicalize(if dir { &target } else { target.parent()? }).ok()?;
+        if !self.governs(&holder) {
+            return None;
         }
-        let linked = tree.join(prefix);
         if dir {
-            Some(linked)
+            Some(holder)
         } else {
-            Some(linked.join(target.file_name()?))
+            Some(holder.join(target.file_name()?))
         }
+    }
+
+    /// Whether the canonical directory `dir` lies in a git working tree. Git
+    /// runs once for all directories below the same `.git` entry.
+    fn governs(&mut self, dir: &Path) -> bool {
+        let Some(top) = dir.ancestors().find(|dir| dir.join(".git").exists()) else {
+            return false;
+        };
+        if let Some(governs) = self.trees.get(top) {
+            return *governs;
+        }
+        let tree = work_tree(top);
+        if let Some(tree) = &tree {
+            self.ignored.extend(git_ignored(tree).unwrap_or_default());
+        }
+        self.trees.insert(top.to_owned(), tree.is_some());
+        tree.is_some()
     }
 }
 
@@ -619,23 +636,20 @@ fn unreadable(lenient: bool, path: &Path, source: io::Error) -> Result<(), HostE
     }
 }
 
-/// The top of the git working tree holding the directory `dir`, and `dir`
-/// relative to it; none outside a working tree or without git.
-fn work_tree(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+/// The top of the git working tree holding the directory `dir`; none outside
+/// a working tree or without git.
+fn work_tree(dir: &Path) -> Option<PathBuf> {
     let output = Command::new("git")
         .arg("-C")
         .arg(dir)
-        .args(["rev-parse", "--show-toplevel", "--show-prefix"])
+        .args(["rev-parse", "--show-toplevel"])
         .output()
         .ok()?;
     if !output.status.success() {
         return None;
     }
     let text = String::from_utf8(output.stdout).ok()?;
-    let mut lines = text.lines();
-    let tree = PathBuf::from(lines.next()?);
-    let prefix = PathBuf::from(lines.next().unwrap_or_default());
-    Some((tree, prefix))
+    Some(PathBuf::from(text.strip_suffix('\n').unwrap_or(&text)))
 }
 
 /// The absolute paths git ignores below `root`, an ignored directory once
