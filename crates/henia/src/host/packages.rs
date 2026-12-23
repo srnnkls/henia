@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
 
-use super::{HostError, System, io_error, wire};
+use super::{Host as _, HostError, System, io_error, wire};
 use crate::artifact::PackageResource;
 use crate::config::{Environment, ResourceLinks};
 use crate::deps::StoreKey;
@@ -165,16 +165,13 @@ impl System {
         let mut wanted = Vec::new();
         if links == ResourceLinks::Linked {
             let skills = root.join("skills");
-            let names = match fs::read_dir(&skills) {
-                Ok(entries) => entries
-                    .map(|entry| entry.map(|entry| entry.file_name()))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|source| io_error(&skills, source))?,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-                Err(source) => return Err(io_error(&skills, source)),
+            let names = match self.subdirectories(&skills) {
+                Ok(names) => names,
+                Err(HostError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                    Vec::new()
+                }
+                Err(error) => return Err(error),
             };
-            let mut names = names;
-            names.sort();
             for name in names {
                 let skill = skills.join(&name);
                 let main = skill.join("SKILL.md");

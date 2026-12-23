@@ -319,6 +319,26 @@ fn tree_rejects_a_dangling_link() {
     assert!(System.tree(root).is_err(), "dangling link skipped");
 }
 
+#[cfg(unix)]
+#[test]
+fn subdirectories_follow_links_and_leave_out_dangling_ones() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = Scratch::new("subdirectories");
+    let root = scratch.0.join("skills");
+    write_tree(&root, &["b/SKILL.md", "README.md"]);
+    write_tree(&scratch.0, &["elsewhere/SKILL.md"]);
+    symlink(scratch.0.join("elsewhere"), root.join("a")).expect("a link to a directory");
+    symlink(scratch.0.join("missing"), root.join("c")).expect("a dangling link");
+
+    let names = System.subdirectories(&root).expect("the directories");
+    assert_eq!(names, ["a", "b"]);
+    assert!(
+        System.subdirectories(&scratch.0.join("missing")).is_err(),
+        "a missing root lists as empty"
+    );
+}
+
 #[test]
 fn tree_lists_every_file_unfiltered() {
     let scratch = Scratch::new("tree");
@@ -392,7 +412,7 @@ fn load_config_missing() {
 
 #[test]
 fn schema_cache_names_keep_urls_apart() {
-    let mut seen = std::collections::BTreeMap::new();
+    let mut seen = BTreeMap::new();
     for url in [
         "https://example.com/a/b.json",
         "https://example.com/a_b.json",

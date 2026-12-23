@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -218,6 +219,9 @@ impl Host for Fake {
             .collect();
         for (link, target) in self.links.borrow().iter() {
             if link.starts_with(root) && link != root {
+                if !files.keys().any(|file| file.starts_with(target)) {
+                    return Err(missing(link));
+                }
                 found.extend(
                     files
                         .keys()
@@ -230,6 +234,25 @@ impl Host for Fake {
         }
         found.sort();
         Ok(found)
+    }
+
+    fn subdirectories(&self, root: &Path) -> Result<Vec<OsString>, HostError> {
+        let real = self.resolve(root);
+        let mut names: Vec<OsString> = self
+            .files
+            .borrow()
+            .keys()
+            .filter_map(|file| {
+                let mut below = file.strip_prefix(&real).ok()?.iter();
+                let name = below.next()?.to_owned();
+                below.next().map(|_| name)
+            })
+            .collect();
+        names.dedup();
+        if names.is_empty() {
+            return Err(missing(root));
+        }
+        Ok(names)
     }
 
     fn find_config(&self, project: &Path) -> Result<PathBuf, HostError> {
@@ -991,6 +1014,37 @@ fn sync_linked_package_gaining_resources_leaves_its_checkout_alone() {
     assert!(
         fake.below("/pkg") == checkout,
         "sync changed the linked checkout"
+    );
+}
+
+#[test]
+fn sync_carries_the_resources_of_a_linked_package_past_a_dangling_link() {
+    let fake = Fake::new(
+        &[
+            ("/pkg/henia.toml", ""),
+            (
+                "/pkg/skills/loqui/SKILL.md",
+                "---\nname: loqui\nhenia:\n  resources:\n    package:\n      guides/: guides/\n---\n",
+            ),
+            ("/pkg/guides/python/README.md", "# Python\n"),
+            (
+                "/p/henia.toml",
+                "[dependencies.loqui]\npath = \"/pkg\"\nlink = true\n",
+            ),
+        ],
+        |_, _| deployed(),
+    );
+    fake.link("/pkg/skills/loqui/languages", "/pkg/languages");
+
+    sync(&fake, &layout(STATE, STORE), Operation::Sync).expect("the sync");
+
+    let runs = fake.runs.borrow();
+    assert!(
+        runs[0]
+            .manifest
+            .contains("{ \"guides/\" = \"skills/loqui/guides\" }"),
+        "phora.toml:\n{}",
+        runs[0].manifest
     );
 }
 
