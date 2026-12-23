@@ -20,7 +20,7 @@ use crate::component::{self, Declaration};
 use crate::config::{ArtifactKind, Config, position};
 use crate::library::{self, Address, Library, LibrarySkill, Part, Tier};
 use crate::reference::{self, MARKDOWN};
-use crate::slots::{self, InvalidCause, ProblemSite, Row, SlotKey, SlotProblem};
+use crate::slots::{self, InvalidCause, ProblemSite, Row, SlotKey, SlotName, SlotProblem};
 
 /// A document of the corpus and what it is.
 #[derive(Debug, Clone)]
@@ -113,14 +113,25 @@ pub(super) struct SlotFacts {
     offered: BTreeMap<String, Vec<(String, String, Option<String>)>>,
     problems: BTreeMap<String, Vec<(&'static str, String, String)>>,
     selected: Vec<String>,
+    /// The slots the package's consumers declare.
+    fills: BTreeSet<SlotName>,
 }
 
 impl SlotFacts {
-    /// The facts of resolving `library` under `config`.
-    pub(super) fn new(library: &Library, config: &Config, project_config: &Path) -> Self {
+    /// The facts of resolving `library`, whose package fills `fills`, under
+    /// `config`.
+    pub(super) fn new(
+        library: &Library,
+        config: &Config,
+        project_config: &Path,
+        fills: &BTreeSet<SlotName>,
+    ) -> Self {
         let resolution = slots::resolve(library, config, project_config);
         let json = slots::json(library, &resolution, &[]);
-        let mut facts = Self::default();
+        let mut facts = Self {
+            fills: fills.clone(),
+            ..Self::default()
+        };
         for declaration in json.declarations {
             facts
                 .declared
@@ -186,6 +197,11 @@ impl SlotFacts {
         self.selected
             .iter()
             .any(|provider| within(provider, slot) || within(slot, provider))
+    }
+
+    /// Whether `slot` lies within a slot the package's consumers declare.
+    fn external(&self, slot: &str) -> bool {
+        self.fills.iter().any(|fill| within(slot, fill.as_str()))
     }
 
     /// The declared slots and their types, for the slot attribute check.
@@ -736,6 +752,7 @@ impl Base<'_> {
                     ("role", "provide".to_owned()),
                     ("slot", slot.clone()),
                     ("priority", priority.clone()),
+                    ("external", self.slots.external(slot).to_string()),
                 ];
                 let mut offset = frontmatter.find("provides:").and_then(|provides| {
                     let key = provides + frontmatter[provides..].find(slot.as_str())?;

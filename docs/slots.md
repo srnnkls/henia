@@ -369,6 +369,18 @@ nothing declares, neither a scanned skill nor one of the project's skill
 packages. A slot that `henia.toml` provides counts as an offer of
 the skill it names.
 
+A package whose skills fill the slots of a package that depends on it cannot
+see their declarations. It names those slots in its `henia.toml`:
+
+```toml
+[package]
+fills = ["code.style", "code.validation"]
+```
+
+`henia lint` then accepts an offer of `code.style`, `code.validation` or a
+sub-slot of either. It cannot check the offer's value against the slot's type,
+but still reports a `path` offer whose file does not exist.
+
 ## Acceptance tests
 
 `mise run test:acceptance` uses Phora to stage the fixture in

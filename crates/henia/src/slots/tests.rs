@@ -51,7 +51,10 @@ impl Fixture {
         sources.extend(
             files
                 .iter()
-                .map(|(path, text)| Source::new(dir.join(path), (*text).to_owned())),
+                .map(|(path, text)| match path.strip_prefix("../../") {
+                    Some(path) => Source::new(root(&package, tier).join(path), (*text).to_owned()),
+                    None => Source::new(dir.join(path), (*text).to_owned()),
+                }),
         );
         match self
             .packages
@@ -804,6 +807,54 @@ fn path_offers() {
         assert_eq!(
             lines(&library, &resolution, &["docs.template"]),
             "docs.template\tnone\t-\ndocs.template\tinvalid\t/g/acme/skills/tpl/SKILL.md",
+            "{offer}"
+        );
+    }
+}
+
+#[test]
+fn path_offers_from_mapped_package_files() {
+    let fixture = |offer: &str| {
+        Fixture::default()
+            .skill(
+                "acme:owner",
+                Tier::Global,
+                "slots:\n  docs.template: unique(path)\n",
+            )
+            .skill_with(
+                "acme:tpl",
+                Tier::Global,
+                &format!(
+                    "resources:\n  package:\n    guides/: shared/\nprovides:\n  docs.template: {{path: {offer}}}\n"
+                ),
+                "",
+                &[("../../shared/go/template.md", "# Template\n")],
+            )
+            .library()
+    };
+    for (offer, want) in [
+        (
+            "guides/go/template.md",
+            "docs.template\tglobal\thenia show acme:tpl\t/g/acme/shared/go/template.md",
+        ),
+        (
+            "guides/go",
+            "docs.template\tglobal\thenia show acme:tpl\t/g/acme/shared/go",
+        ),
+        (
+            "guides/missing.md",
+            "docs.template\tnone\t-\ndocs.template\tinvalid\t/g/acme/skills/tpl/SKILL.md",
+        ),
+        (
+            "shared/go/template.md",
+            "docs.template\tnone\t-\ndocs.template\tinvalid\t/g/acme/skills/tpl/SKILL.md",
+        ),
+    ] {
+        let library = fixture(offer);
+        let resolution = resolved(&library, &no_config());
+        assert_eq!(
+            lines(&library, &resolution, &["docs.template"]),
+            want,
             "{offer}"
         );
     }

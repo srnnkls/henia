@@ -70,6 +70,9 @@ pub struct PackageToml {
     /// The `[dependencies]` entries consumers sync with the package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<Vec<String>>,
+    /// The slots the package's skills fill that its consumers declare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fills: Option<Vec<String>>,
     /// `[package.slots."<slot>"]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slots: Option<BTreeMap<String, Value>>,
