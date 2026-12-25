@@ -1,5 +1,6 @@
-//! `deprecated-reference`: the backticked sigils of the project's
-//! documents, each with the directive that replaces it (AD-13).
+//! `deprecated-reference`: the backticked sigils of the project's skills,
+//! commands, agents and harness files, each with the directive that
+//! replaces it (AD-13).
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -14,7 +15,8 @@ use crate::reference::{self, MARKDOWN, RefForm};
 /// The rule id.
 pub(super) const RULE: &str = "deprecated-reference";
 
-/// A warning per backticked reference of the project's Markdown documents.
+/// A warning per backticked reference of the project's Markdown documents,
+/// but those of plain documents, which quote code.
 pub(super) fn findings(base: &Base<'_>, rules: &RuleSet) -> Vec<Finding> {
     if rules.disabled(RULE) {
         return Vec::new();
@@ -25,7 +27,7 @@ pub(super) fn findings(base: &Base<'_>, rules: &RuleSet) -> Vec<Finding> {
         let markdown = path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
-        if doc.kind == DocKind::Dependency || !markdown {
+        if doc.kind == DocKind::Dependency || !markdown || base.plain(doc) {
             continue;
         }
         let text = doc.source.text();

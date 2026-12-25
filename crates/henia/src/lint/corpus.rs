@@ -99,6 +99,8 @@ pub(super) struct Base<'a> {
     pub(super) mapped: BTreeMap<PathBuf, Source>,
     /// Whether a path outside `known` exists.
     pub(super) exists: fn(&Path) -> bool,
+    /// The documents no package owns that instruct agents all the same.
+    pub(super) instructions: &'a BTreeSet<PathBuf>,
     pub(super) slots: SlotFacts,
     pub(super) builtin: Vec<String>,
     pub(super) declarations: &'a [Declaration],
@@ -315,6 +317,12 @@ impl Base<'_> {
             });
         }
         (docs, known)
+    }
+
+    /// Whether `doc` is a plain document: no artifact, no artifact's file
+    /// and no harness file's source.
+    pub(super) fn plain(&self, doc: &Doc) -> bool {
+        doc.kind == DocKind::Named(None) && !self.instructions.contains(doc.source.path())
     }
 
     /// The package files `henia.resources.package` maps into each skill,

@@ -1,7 +1,7 @@
 //! The read commands against the built binary: `show`, `query`, `lint` and
 //! help, each run in a fresh project under isolated XDG directories.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -1071,6 +1071,81 @@ fn lint_defaults_to_package_contents() {
         "the package's skills and harness files, not its other documents: {found:?}"
     );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+}
+
+#[test]
+fn deprecated_reference_skips_plain_documents() {
+    let scratch = Scratch::new("deprecated-reference-skips-plain-documents");
+    let project = scratch.project();
+    let skill = "---\nname: own\ndescription: Own skill for tests.\n---\n\nUse `$name`.\n";
+    let reported = [
+        ("project/skills/own/SKILL.md", skill),
+        ("project/skills/own/reference/guide.md", "Use `$name`.\n"),
+        ("project/extras/own/SKILL.md", skill),
+        ("project/extras/own/reference/guide.md", "Use `$name`.\n"),
+        (
+            "project/commands/run.md",
+            "---\ndescription: Run.\n---\n\nUse `$name`.\n",
+        ),
+        (
+            "project/agents/helper.md",
+            "---\nname: helper\ndescription: Help.\n---\n\nUse `$name`.\n",
+        ),
+        ("project/instructions/AGENTS.md", "Use `$name`.\n"),
+        ("outside/skills/own/SKILL.md", skill),
+        ("outside/skills/own/reference/guide.md", "Use `$name`.\n"),
+    ];
+    let plain = [
+        ("project/guides/shell.md", "Quote `$name`.\n"),
+        ("project/README.md", "Decorate with `@dataclass`.\n"),
+        ("outside/notes.md", "Quote `$name`.\n"),
+    ];
+    scratch.put(
+        "project/henia.toml",
+        "[harness.claude.files]\n\"CLAUDE.md\" = { source = \"instructions/AGENTS.md\" }\n",
+    );
+    for (relative, text) in reported.iter().chain(&plain) {
+        scratch.put(relative, text);
+    }
+    let deprecated = |named: &[&str]| -> BTreeSet<PathBuf> {
+        let paths: Vec<String> = named
+            .iter()
+            .map(|relative| scratch.path(relative).display().to_string())
+            .collect();
+        let mut args = vec!["lint", "--format", "json"];
+        args.extend(paths.iter().map(String::as_str));
+        let output = scratch.run(&project, &args);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        records(&stdout(&output))
+            .iter()
+            .filter(|record| record["rule"] == "deprecated-reference")
+            .map(|record| project.join(&record["path"]))
+            .collect()
+    };
+    let paths = |named: &[&str]| -> BTreeSet<PathBuf> {
+        named
+            .iter()
+            .map(|relative| scratch.path(relative))
+            .collect()
+    };
+
+    let artifacts = reported.map(|(relative, _)| relative);
+    let mut all = artifacts.to_vec();
+    all.extend(plain.map(|(relative, _)| relative));
+    assert_eq!(
+        deprecated(&all),
+        paths(&artifacts),
+        "artifacts, their files and harness files, no plain document"
+    );
+    let resources: Vec<&str> = artifacts
+        .into_iter()
+        .filter(|relative| relative.contains("/reference/"))
+        .collect();
+    assert_eq!(
+        deprecated(&resources),
+        paths(&resources),
+        "a skill's files named without their SKILL.md"
+    );
 }
 
 #[test]

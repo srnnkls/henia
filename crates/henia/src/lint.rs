@@ -416,6 +416,7 @@ pub struct LintEnv {
     documents: Vec<Source>,
     loaded: Vec<Diagnostic>,
     exists: fn(&Path) -> bool,
+    instructions: BTreeSet<PathBuf>,
     fills: BTreeSet<SlotName>,
 }
 
@@ -431,6 +432,7 @@ impl LintEnv {
             documents: Vec::new(),
             loaded: Vec::new(),
             exists: |_| false,
+            instructions: BTreeSet::new(),
             fills: BTreeSet::new(),
         }
     }
@@ -457,6 +459,15 @@ impl LintEnv {
     #[must_use]
     pub fn with_exists(mut self, exists: fn(&Path) -> bool) -> Self {
         self.exists = exists;
+        self
+    }
+
+    /// Reading `instructions`, the named documents in a skill's directory
+    /// and the sources of harness files, as instructions to agents even when
+    /// no package owns them.
+    #[must_use]
+    pub fn with_instructions(mut self, instructions: BTreeSet<PathBuf>) -> Self {
+        self.instructions = instructions;
         self
     }
 
@@ -689,6 +700,7 @@ pub fn lint(
         known,
         mapped: corpus::Base::mapped(library),
         exists: env.exists,
+        instructions: &env.instructions,
         slots: corpus::SlotFacts::new(library, config, &project_config, &env.fills),
         builtin: configs::builtins(&tables, &env.profiles),
         declarations,
@@ -908,6 +920,7 @@ fn example_corpus(text: &str, today: SystemTime) -> corpus::Built {
         known: corpus::Base::known(&library),
         mapped: corpus::Base::mapped(&library),
         exists: |_| false,
+        instructions: &BTreeSet::new(),
         slots: corpus::SlotFacts::new(
             &library,
             &config,
