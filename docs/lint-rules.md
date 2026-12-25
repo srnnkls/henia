@@ -133,9 +133,13 @@ branches included.
 
 ### Deprecated references
 
-`deprecated-reference` is a source-stage warning on each backticked sigil in
-a project document, such as `` `$deploy` ``, naming the directive that
-replaces it. In a project of its own:
+`deprecated-reference` is a source-stage warning on each backticked sigil,
+such as `` `$deploy` ``, naming the directive that replaces it. It reads
+skills, the Markdown files in their directories, commands, agents and the
+sources of the project's harness `files`. Any other document named to lint is
+skipped, even one a skill maps in with `henia.resources.package`: outside an
+artifact the same spans quote code, such as `` `$var` `` or `` `@dataclass` ``.
+In a project of its own:
 
 ```bash
 cd .. && git init ship-skills && cd ship-skills

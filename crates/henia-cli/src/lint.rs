@@ -98,6 +98,10 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
     }
     let view = View::of(&files, &context.project);
     let documents = view.documents(&context, &files)?;
+    let instructions = view.instructions(
+        &files,
+        &crate::load::support_sources(&context.project, &loaded.config).collect(),
+    );
     let mut packages = view.packages(&context);
     packages.extend(others);
     let library = library::open(packages);
@@ -121,6 +125,7 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
         .with_documents(documents)
         .with_load_diagnostics(context.component_diagnostics())
         .with_exists(|path| System.canonicalize(path).is_ok())
+        .with_instructions(instructions)
         .with_fills(external_slots);
     let outcome = lint::lint(
         &library,
@@ -483,6 +488,36 @@ impl View {
         Self { roots }
     }
 
+    /// Each packaged file's path in its package, by its real path.
+    fn members(&self) -> BTreeMap<&Path, &Path> {
+        self.roots
+            .values()
+            .flatten()
+            .map(|(member, real)| (real.as_path(), member.as_path()))
+            .collect()
+    }
+
+    /// The `files` in a skill's directory or among `support`, the sources of
+    /// harness files, at the paths [`View::documents`] gives them.
+    fn instructions(&self, files: &[PathBuf], support: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+        let members = self.members();
+        let mut skills = BTreeMap::new();
+        files
+            .iter()
+            .filter(|file| {
+                support.contains(*file)
+                    || file.parent().is_some_and(|dir| in_skill(dir, &mut skills))
+            })
+            .map(|file| {
+                members
+                    .get(file.as_path())
+                    .copied()
+                    .unwrap_or(file)
+                    .to_owned()
+            })
+            .collect()
+    }
+
     /// The collected UTF-8 `files`, each library member at its path in its
     /// package.
     ///
@@ -490,12 +525,7 @@ impl View {
     ///
     /// When a file cannot be read.
     fn documents(&self, context: &Context, files: &[PathBuf]) -> Result<Vec<Source>, Failure> {
-        let member: BTreeMap<&Path, &Path> = self
-            .roots
-            .values()
-            .flatten()
-            .map(|(member, real)| (real.as_path(), member.as_path()))
-            .collect();
+        let members = self.members();
         let mut documents = Vec::new();
         for file in files {
             let bytes = context
@@ -505,9 +535,7 @@ impl View {
             let Ok(text) = String::from_utf8(bytes) else {
                 continue;
             };
-            let path = member
-                .get(file.as_path())
-                .map_or(file.as_path(), |path| path);
+            let path = members.get(file.as_path()).copied().unwrap_or(file);
             documents.push(Source::new(path.to_owned(), text));
         }
         Ok(documents)

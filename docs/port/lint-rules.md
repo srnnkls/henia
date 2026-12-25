@@ -103,7 +103,7 @@ satz's std modules carry no `stage` key: the frontmatter of crates/satz/std/dupl
 
 henia-go v0.1.0-alpha.37 has no `deprecated-reference`: no file of the repository names it. The rule comes from the reference design (design.md, References), so it has no henia-go fixture; HRS-014 states its expected findings.
 
-The port reports it as a Rust check at the source stage: a warning per backticked sigil of a project Markdown document, at its code span, naming the directive that replaces it, the sugar when it reads back as the same reference, else the long form. `[lint] disable` accepts the id.
+The port reports it as a Rust check at the source stage: a warning per backticked sigil of a project skill, its files, a command, an agent or a harness file's source, at its code span, naming the directive that replaces it, the sugar when it reads back as the same reference, else the long form. `[lint] disable` accepts the id.
 
 ## Custom modules
 
