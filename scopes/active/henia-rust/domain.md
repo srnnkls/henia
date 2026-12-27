@@ -279,7 +279,7 @@ Wire: `wire::Declaration` (component frontmatter, `deny_unknown_fields`), satz d
 
 ```rust
 pub struct Declaration { name: ComponentName, forms: FormSet, attributes: BTreeMap<AttrName, Attribute>, body: BodySpec, render: Render, template: Template, origin: DeclOrigin, doc: Option<String> }
-pub enum DeclOrigin { Builtin(Builtin), Project(PathBuf), User(PathBuf), OverriddenHead(PathBuf) }   // only head is overridable
+pub enum DeclOrigin { Builtin(Builtin), Project(PathBuf), User(PathBuf) }   // only head is overridable
 pub enum Builtin { Head, Include, When, Unless, Slot, Contents, Related, Body }
 pub struct FormSet(NonEmptySet<Form>);
 pub enum Form { Container, Leaf, Text }
@@ -300,7 +300,7 @@ pub struct Condition { targets: Vec<HarnessName>, variables: BTreeMap<VarName, S
 pub enum Expansion { Expanded(Document), Diagnostics(NonEmpty<Diagnostic>) }
 ```
 
-"values only for enum", "of only for list" and "a required attribute has no default" are the shape of `AttrType` and `Presence`. `head must have form container` is the parse of an `OverriddenHead`.
+"values only for enum", "of only for list" and "a required attribute has no default" are the shape of `AttrType` and `Presence`. `head must have form container` is the parse of a project's or user's `head`.
 
 ## References (`reference`)
 

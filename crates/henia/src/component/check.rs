@@ -7,8 +7,8 @@ use satz::query::{Attribute as Typed, Typed as TypedAttributes};
 use satz::{Origin, Position, Tree};
 
 use super::{
-    AttrValue, BodySpec, DeclOrigin, Declaration, Diagnostic, DiagnosticId, by_name,
-    directive_name, is_reference, sort, validate, whole_file,
+    AttrValue, BodySpec, Declaration, Diagnostic, DiagnosticId, by_name, directive_name,
+    is_reference, sort, validate, whole_file,
 };
 use crate::artifact::Source;
 use crate::name::VarName;
@@ -51,10 +51,7 @@ pub fn check(
         );
     }
     for declaration in table.values() {
-        let unused = matches!(
-            declaration.origin,
-            DeclOrigin::Project(_) | DeclOrigin::User(_)
-        ) && !used.contains(declaration.name.as_str());
+        let unused = !declaration.overrides_head() && !used.contains(declaration.name.as_str());
         if let (true, Some(path)) = (unused, declaration.origin.path()) {
             diagnostics.push(Diagnostic {
                 severity: satz::lint::Severity::Warning,

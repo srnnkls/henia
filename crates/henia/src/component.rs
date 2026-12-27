@@ -141,7 +141,7 @@ pub struct Declaration {
     offset: u32,
 }
 
-/// Where a declaration comes from; only `head` is overridable.
+/// Where a declaration comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeclOrigin {
     /// Built into henia.
@@ -150,8 +150,6 @@ pub enum DeclOrigin {
     Project(PathBuf),
     /// The user components directory.
     User(PathBuf),
-    /// A project or user override of `head`.
-    OverriddenHead(PathBuf),
 }
 
 impl DeclOrigin {
@@ -160,7 +158,7 @@ impl DeclOrigin {
     pub fn path(&self) -> Option<&Path> {
         match self {
             Self::Builtin(_) => None,
-            Self::Project(path) | Self::User(path) | Self::OverriddenHead(path) => Some(path),
+            Self::Project(path) | Self::User(path) => Some(path),
         }
     }
 }
@@ -1018,7 +1016,8 @@ impl Declaration {
                 attributes.insert(attr, attribute);
             }
         }
-        if let (DeclOrigin::OverriddenHead(_), Some(forms)) = (&origin, &forms)
+        if let Some(forms) = &forms
+            && overrides_head(&name, &origin)
             && forms.0 != NonEmptySet::from_one(Form::Container)
         {
             errors.push(ComponentError::HeadForm);
@@ -1102,10 +1101,21 @@ impl Declaration {
         )
     }
 
+    /// Whether it supplies the template of the built-in `head`.
+    fn overrides_head(&self) -> bool {
+        overrides_head(&self.name, &self.origin)
+    }
+
     /// Whether calls render its template rather than keep the directive.
     fn expands(&self) -> bool {
         self.render == Render::Expand && self.origin.path().is_some()
     }
+}
+
+/// Whether a declaration of `name` from `origin` overrides the built-in
+/// `head`.
+fn overrides_head(name: &ComponentName, origin: &DeclOrigin) -> bool {
+    name.as_str() == Builtin::Head.as_str() && origin.path().is_some()
 }
 
 /// The value of `result`, or none with its error kept in `errors`.
@@ -1171,19 +1181,19 @@ pub fn load_diagnostics(problems: &[Problem<ComponentError>]) -> Vec<Diagnostic>
         .collect()
 }
 
-/// The declarations in effect: the built-ins, then
-/// `<user>/components/<name>.md`, then `<project>/.henia/components/<name>.md`,
-/// each shadowing the earlier; only `head` overrides a built-in. A project
-/// `.henia/templates` directory is a problem.
+/// The declarations of every layer: the built-ins, then
+/// `<user>/components/<name>.md`, then `<project>/.henia/components/<name>.md`.
+/// One shadows the earlier ones of its name; only `head` overrides a built-in.
+/// A project `.henia/templates` directory is a problem.
 #[must_use]
 pub fn load(
     host: &impl Host,
     project: Option<&Path>,
     user: Option<&Path>,
 ) -> (Vec<Declaration>, Vec<Problem<ComponentError>>) {
-    let mut declarations: BTreeMap<String, Declaration> = BUILTINS
+    let mut declarations: Vec<Declaration> = BUILTINS
         .iter()
-        .map(|builtin| (builtin.as_str().to_owned(), builtin.declaration()))
+        .map(|builtin| builtin.declaration())
         .collect();
     let mut problems = Vec::new();
     if let Some(project) = project {
@@ -1236,12 +1246,10 @@ pub fn load(
         for path in files {
             let (declaration, found) = read(host, &path, origin);
             problems.extend(found);
-            if let Some(declaration) = declaration {
-                declarations.insert(declaration.name.to_string(), declaration);
-            }
+            declarations.extend(declaration);
         }
     }
-    (declarations.into_values().collect(), problems)
+    (declarations, problems)
 }
 
 /// The declaration in the file `path`, as [`Declaration::parse_with_problems`]
@@ -1267,9 +1275,8 @@ fn read(
         .iter()
         .find(|builtin| builtin.as_str() == name.as_str());
     let origin = match builtin {
-        Some(Builtin::Head) => DeclOrigin::OverriddenHead(path.to_owned()),
+        None | Some(Builtin::Head) => origin(path.to_owned()),
         Some(_) => return at(ComponentError::Reserved(name)),
-        None => origin(path.to_owned()),
     };
     match host.read(path) {
         Ok(bytes) => {

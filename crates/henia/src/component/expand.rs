@@ -410,7 +410,7 @@ impl<I: Includes> Expander<'_, '_, I> {
         let Some(output) = self.output(&item, declaration, &values, text, &grafted) else {
             return vec![item];
         };
-        if let DeclOrigin::OverriddenHead(_) = declaration.origin {
+        if declaration.overrides_head() {
             item.children = output;
             return vec![item];
         }
@@ -516,7 +516,7 @@ impl<I: Includes> Expander<'_, '_, I> {
             Origin::new(file.as_str(), Position::new(0..0, line..=line, 1).ok())
         };
         let grafts = body_calls(&items);
-        let head = matches!(declaration.origin, DeclOrigin::OverriddenHead(_));
+        let head = declaration.overrides_head();
         let placed = grafts > 0
             || head
             || grafted.is_empty()

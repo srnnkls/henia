@@ -571,7 +571,7 @@ fn scalar_coercion_applies_matches() {
 }
 
 #[test]
-fn load_shadows_user_and_reserves_builtin_names() {
+fn load_keeps_each_layer_and_reserves_builtin_names() {
     let project_head = component_path("head");
     let include = component_path("include");
     let host = Fake::new([
@@ -595,8 +595,12 @@ fn load_shadows_user_and_reserves_builtin_names() {
         .collect();
     assert_eq!(
         heads,
-        [&DeclOrigin::OverriddenHead(PathBuf::from(&project_head))],
-        "head declarations"
+        [
+            &DeclOrigin::Builtin(Builtin::Head),
+            &DeclOrigin::User(PathBuf::from("/user/components/head.md")),
+            &DeclOrigin::Project(PathBuf::from(&project_head)),
+        ],
+        "head declarations, a later one shadowing an earlier"
     );
     let includes: Vec<&DeclOrigin> = declarations
         .iter()
