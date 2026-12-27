@@ -347,8 +347,9 @@ every package under the project's harness tables: their skill modes,
 `variables`, `tools`, `references`, `strict`, profiles and files. A
 dependency's `[harness.*]`, `[slots]`, `[dependencies]`, `[shared]` and
 `henia.local.toml` stay its own, read only when the package is itself the
-project. Each package's documents expand with its own `.henia/components/`,
-whether or not it has a `henia.toml`.
+project. Each package's documents expand with its own `.henia/components/` over
+the user's [components](components.md#declaring), whether or not it has a
+`henia.toml`; the project's components apply to its own documents only.
 
 A skill, command or agent the project's harness table lists in `static`,
 `hybrid` or `dynamic` takes that mode, whichever package it comes from; the
