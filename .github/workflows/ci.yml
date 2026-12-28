@@ -20,10 +20,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, mini]
     steps:
       - uses: actions/checkout@v6
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
       - uses: jdx/mise-action@v4
+        with:
+          cache: ${{ runner.environment == 'github-hosted' }}
       - run: mise run loqui:check
