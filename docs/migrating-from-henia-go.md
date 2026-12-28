@@ -2,11 +2,9 @@
 
 The Rust Henia replaces the Go Henia (henia-go, last released as
 v0.1.0-alpha.37). The binary is still `henia`, with the same commands, flags,
-defaults and output, so installed preloads and scripts keep working. This
-guide lists what a package, a project or a script has to change, and every
-behaviour that differs.
+defaults and output, so installed preloads and scripts keep working.
 
-In short:
+To migrate:
 
 1. Rewrite Go templates and Expr expressions in minijinja.
 2. Run `henia fmt --references` over your skills.

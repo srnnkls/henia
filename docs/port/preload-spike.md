@@ -228,7 +228,7 @@ The helper keeps henia-go's shape (`<self> __henia-preload-sandbox -- <command>`
 
 The Kiri kernel has no Landlock (`landlock_create_ruleset` returns ENOSYS with `seccomp=unconfined`), so `linux/run.sh`'s landlock row cannot select landlock there; the landlock row runs on `nix`.
 
-### Cases
+### Sandbox cases
 
 | Case | Source | macOS | landlock 6.6.64 | bwrap 6.6.64 | none 6.6.64 | bwrap 6.18.58 | none 6.18.58 |
 |---|---|---|---|---|---|---|---|
