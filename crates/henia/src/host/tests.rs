@@ -748,20 +748,18 @@ fn phora_release(scratch: &Path, binary: &str) -> Vec<u8> {
     fs::create_dir_all(dir.join("phora-x")).expect("the release directory");
     fs::write(dir.join("phora-x/README.md"), "readme").expect("the readme");
     fs::write(dir.join("phora-x/phora"), binary).expect("the binary");
-    let tar = scratch.join("release.tar");
+    let archive = scratch.join("release.tar.xz");
     let status = Command::new("tar")
         .env("COPYFILE_DISABLE", "1")
-        .arg("-cf")
-        .arg(&tar)
+        .arg("-cJf")
+        .arg(&archive)
         .arg("-C")
         .arg(&dir)
         .arg("phora-x")
         .status()
         .expect("tar");
     assert!(status.success(), "tar");
-    let output = Command::new("xz").arg("-c").arg(&tar).output().expect("xz");
-    assert!(output.status.success(), "xz");
-    output.stdout
+    fs::read(&archive).expect("the archive")
 }
 
 fn serve_release(data: Vec<u8>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
