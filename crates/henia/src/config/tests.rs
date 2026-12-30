@@ -428,6 +428,7 @@ fn a_user_config_sets_no_isolation() {
         user("isolation = true\n"),
         user("isolation = false\n"),
         layer(local, "isolation = true\n"),
+        user("[harness.claude]\nisolation = false\n"),
     ] {
         let problem = rejected(&[Layer::defaults(), layer]);
         assert!(

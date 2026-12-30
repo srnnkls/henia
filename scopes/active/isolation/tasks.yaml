@@ -8,9 +8,10 @@ tasks:
     depends_on: []
     files: [crates/henia/src/config.rs, crates/henia/src/config/wire.rs, crates/henia-cli/src/load.rs, crates/henia-cli/src/lint.rs, crates/henia-cli/src/build.rs, crates/henia-cli/tests/isolation.rs, docs/runtime.md]
   - id: ISO-002
-    content: "Add `henia run` with Claude, the per-harness opt-out and the refusal of harnesses it cannot isolate (FR-2, FR-3, FR-4, AC-3, AC-4); needs Q-1"
-    status: pending
+    content: "Add `henia run` with Claude, the per-harness opt-out and the refusal of harnesses it cannot isolate (FR-2, FR-3, FR-4, AD-11, AC-3, AC-4, AC-6)"
+    status: done
     depends_on: [ISO-001]
+    files: [crates/henia-cli/src/run.rs, crates/henia-cli/src/run/claude.rs, crates/henia-cli/tests/run.rs, docs/runtime.md, tests/contract/additions.md]
   - id: ISO-003
     content: "Add the isolated homes and Codex, Gemini, Copilot and OpenCode, with linked credentials (FR-2, AD-6, AD-7)"
     status: pending

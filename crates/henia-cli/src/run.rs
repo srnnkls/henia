@@ -1,0 +1,107 @@
+//! `henia run`: launches a harness in the project, without the user's global
+//! setup of it when the project is isolated.
+
+mod claude;
+
+use std::ffi::OsString;
+use std::path::Path;
+use std::process::Command;
+
+use henia::config::Isolation;
+use henia::name::HarnessName;
+
+use crate::exit::Ended;
+use crate::failure::{Failure, io_message};
+use crate::load::Context;
+
+/// Silences the warning about global hooks when set and not empty.
+const NO_HOOKS_WARNING: &str = "HENIA_NO_HOOKS_WARNING";
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct Args {
+    /// Harness to launch: claude, codex, pi, omp, opencode, gemini, cursor or github
+    harness: HarnessName,
+    /// The harness's own arguments; put `--` before them
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    args: Vec<OsString>,
+}
+
+/// What an isolated launch adds and gives up.
+struct Launch {
+    args: Vec<OsString>,
+    /// The user's hooks that do not run, by where they are declared.
+    hooks: Vec<String>,
+}
+
+pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> {
+    let harness = args.harness.as_str();
+    let program = program(harness)
+        .ok_or_else(|| Failure::new(format!("unknown harness {harness:?}: nothing to launch")))?;
+    let context = Context::new(None)?;
+    let path = match config {
+        Some(path) => path.to_owned(),
+        None => context.config_path()?,
+    };
+    let context = context.configured_by(&path);
+    let loaded = context.config(&path, config.is_some(), &[])?;
+    let opted_out = loaded
+        .config
+        .harnesses()
+        .tables()
+        .get(&args.harness)
+        .is_some_and(|table| table.isolation == Some(false));
+    let launched = match context.isolation() {
+        Isolation::Isolated if !opted_out => {
+            let launch = isolated(&context, harness, &args.args)?;
+            warn(harness, &launch.hooks);
+            launch.args
+        }
+        Isolation::Isolated | Isolation::Shared => args.args.clone(),
+    };
+    Err(replaced_by(program, &launched))
+}
+
+/// The executable of `harness`.
+fn program(harness: &str) -> Option<&'static str> {
+    Some(match harness {
+        "claude" => "claude",
+        "codex" => "codex",
+        "pi" => "pi",
+        "omp" => "omp",
+        "opencode" => "opencode",
+        "gemini" => "gemini",
+        "cursor" => "cursor-agent",
+        "github" => "copilot",
+        _ => return None,
+    })
+}
+
+fn isolated(context: &Context, harness: &str, args: &[OsString]) -> Result<Launch, Failure> {
+    match harness {
+        "claude" => claude::isolated(context, args),
+        _ => Err(Failure::new(format!(
+            "henia cannot isolate {harness} yet; `isolation = false` under [harness.{harness}] launches it with its global setup"
+        ))),
+    }
+}
+
+/// Warns that the user's `hooks`, guards among them, do not run.
+fn warn(harness: &str, hooks: &[String]) {
+    let silenced = std::env::var_os(NO_HOOKS_WARNING).is_some_and(|value| !value.is_empty());
+    if hooks.is_empty() || silenced {
+        return;
+    }
+    eprintln!(
+        "Warning: this project is isolated, so your global {harness} hooks do not run: {}; set {NO_HOOKS_WARNING}=1 to hide this",
+        hooks.join(", ")
+    );
+}
+
+/// Replaces this process with `program`, which keeps the terminal, signals
+/// and exit status; returns only why it could not.
+fn replaced_by(program: &str, args: &[OsString]) -> Failure {
+    use std::os::unix::process::CommandExt as _;
+
+    let error = Command::new(program).args(args).exec();
+    Failure::new(format!("launch {program}: {}", io_message(&error)))
+}

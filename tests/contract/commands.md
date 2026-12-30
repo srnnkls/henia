@@ -18,6 +18,7 @@ flags and its positional arity are the contract.
 | `preload` | exactly 1: `-- <command>` | runtime flags; `--skill` (string, required); `--exit-code` (bool, added) |
 | `query`, alias `q` | at most 1: `'<pattern>...'` | runtime flags; `--grammar`, `--canonical`, `--text`, `--json`, `--count` (bool); `--model`, `--sort` (string); `--limit` (int, default 0: no limit); `--path` (string array) |
 | `rm` | exactly 1: `<name>` | `--global`, `--no-install` (bool) |
+| `run` (added) | at least 1: `<harness> [-- <args>...]` | none |
 | `show` | exactly 1: `<skill>[.<module>…][#section]` | runtime flags; `--head`, `--toc` (bool) |
 | `slots` | any: `[slot...]` | runtime flags; `--check`, `--explain`, `--markdown`, `--inline`, `--json` (bool); `--skill`, `--key` (string array) |
 | `sync`, `update` | none | `--global`, `--no-install` (bool) |
@@ -48,7 +49,7 @@ The root command names every command, including `completion` and `help`.
 
 ```scrut
 $ henia --help | sed -n 's/^  \([a-z][a-z]*\)  .*/\1/p' | LC_ALL=C sort | paste -sd' ' -
-add build completion context fmt help install lint ls preload query rm show slots sync update
+add build completion context fmt help install lint ls preload query rm run show slots sync update
 ```
 
 `lint` carries the `test` subcommand.

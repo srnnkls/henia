@@ -17,6 +17,19 @@ Without isolation all seven leaked. "Closes" means no marker was left and the pr
 
 Moving a harness's home is not enough for Codex, Pi, OMP and OpenCode: they find `~/.agents/skills` from `$HOME`. Claude and Pi also read the instruction files of every directory above the project.
 
+## Claude in detail
+
+Measured through `henia run claude` with everything below planted at once: 14 markers and two servers from outside the project arrived without isolation, none with it.
+
+- The last `--settings` and the last `--setting-sources` win; earlier ones are dropped, not merged.
+- `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` and `.claude/rules` load from every directory above the project; `AGENTS.md`, skills, agents, commands and hooks there do not.
+- An `.mcp.json` above the project starts its servers. `disabledMcpjsonServers` stops them by name; for a name the project also uses, the project's server wins.
+- `--setting-sources project,local` stops the user's plugins with their hooks and skills.
+- A backslash does not escape a special character in `claudeMdExcludes`; `?` in its place matches.
+- A symlinked `~/.claude`, `CLAUDE.md`, `rules` or checkout is excluded by its path as given.
+
+`disableClaudeAiConnectors` is set from the documentation; no account was signed in to measure it.
+
 ## Logins
 
 | Harness | Where | In an isolated home |

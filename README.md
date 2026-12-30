@@ -215,6 +215,7 @@ skills/changelog/SKILL.md:17:13: warning [broken-link] local reference does not 
 | [`preload`](docs/runtime.md#preloads) | run one of a skill's preloads under Henia's sandbox |
 | [`lint`](docs/lint-rules.md) | check metadata, references, structure and duplication |
 | [`build`](docs/build.md) | compile canonical skills for each harness |
+| [`run`](docs/runtime.md#launching-a-harness) | launch a harness, without its global setup in an isolated project |
 | [`fmt`](docs/components.md#formatting) | normalize directive fences; `--references` rewrites backticked references |
 | `completion` | print the shell completion script |
 

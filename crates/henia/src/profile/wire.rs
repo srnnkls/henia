@@ -14,6 +14,10 @@ pub struct HarnessTable {
     /// The harness profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Whether `henia run` isolates the harness in an isolated project;
+    /// project files only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<bool>,
     /// Whether frontmatter problems fail the build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strict: Option<bool>,

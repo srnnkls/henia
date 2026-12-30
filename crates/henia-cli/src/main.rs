@@ -12,6 +12,7 @@ mod lint;
 mod load;
 mod packages;
 mod query;
+mod run;
 mod runtime;
 mod slots;
 
@@ -70,6 +71,8 @@ enum Command {
     Update(packages::Scope),
     /// Write the project build, or the global packages, into harness directories
     Install(install::Args),
+    /// Launch a harness, apart from its global setup in an isolated project
+    Run(run::Args),
     /// Rewrite directive fence lengths to their canonical nesting
     Fmt(fmt::Args),
     /// Generate the autocompletion script for the specified shell
@@ -113,6 +116,7 @@ fn run(cli: &Cli) -> Result<Ended, Failure> {
         Command::Sync(scope) => packages::sync(scope),
         Command::Update(scope) => packages::update(scope),
         Command::Install(args) => install::run(args),
+        Command::Run(args) => run::run(args, config),
         Command::Fmt(args) => fmt::run(args),
         Command::Completion(shell) => Ok(completion::run(*shell, &mut Cli::command())),
     }

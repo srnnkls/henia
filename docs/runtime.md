@@ -146,8 +146,40 @@ Declare its package under `[dependencies]`.
 `--package DIR` still adds its package, and `--global` commands read the global
 packages as before.
 
-Isolation covers what Henia reads. A harness still loads its own global
-directory, such as `~/.claude`.
+### Launching a harness
+
+A harness loads its own global directory, such as `~/.claude`, whatever the
+project's files say. In an isolated project, start it through Henia:
+
+```console
+$ henia run claude -- --model opus
+```
+
+What follows `--` goes to the harness, which takes over the terminal and the
+exit status. Henia isolates Claude Code so far and refuses the other harnesses
+in an isolated project. A project that is not isolated launches any of them
+unchanged, and so does an isolated one for a harness it opts out:
+
+```toml
+isolation = true
+
+[harness.codex]
+isolation = false
+```
+
+An isolated Claude gives up the user's settings, permission rules, hooks,
+plugins, skills, agents, commands and MCP servers, the claude.ai connectors,
+and the instructions and `.mcp.json` servers in every directory above the
+project. It keeps the login and the session history. An `apiKeyHelper` or an
+`env` in the user's settings goes with them; set the variables in the shell
+instead. Settings an administrator manages still apply.
+
+- Henia passes Claude its own `--settings` and merges one after `--` into it.
+  `--setting-sources` after `--` is an error, since it would undo the
+  isolation.
+- Your global hooks, guards among them, do not run. Henia names those it finds
+  on stderr before the launch; `HENIA_NO_HOOKS_WARNING=1` hides the warning.
+- A plain `claude`, also one an agent starts, is not isolated.
 
 ## Dependencies
 
@@ -765,6 +797,7 @@ error or input it cannot read. Commands that report findings exit 1 for them:
 | `lint`, `lint test` | no findings, examples pass | findings, failing examples | as above |
 | `fmt --check`, `slots --check` | clean | files to rewrite, unresolved slots | as above |
 | `query` | rows or no rows | — | malformed query, unreadable path |
+| `run` | the harness's own status | the harness's own status | also a harness it cannot isolate or start |
 | `show`, `context` | every outcome, unknown skills included | — | usage errors only |
 | `preload` | every outcome: run, refused, failed or blocked | refused, failed or blocked, only with `--exit-code` | usage errors only |
 

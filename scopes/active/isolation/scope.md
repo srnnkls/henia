@@ -35,13 +35,14 @@ One root key, `isolation = true` in a project's `henia.toml`, keeps the user's g
 - AD-5: A launcher, `henia run <harness> [-- args]`, applies harness isolation. Rejected project files alone: Claude ignores `CLAUDE_CONFIG_DIR` in project settings. Rejected exported variables alone: Claude needs flags, and Codex a skill list recomputed per launch.
 - AD-6: Isolated homes live in `$XDG_STATE_HOME/henia/isolation/<project key>/<harness>`. Rejected the repository: they hold sessions and logins.
 - AD-7: An isolated home links the harness's credential file, and nothing else, from the user's home. Codex logins in the keychain are keyed by the home's path and need a new login.
-- AD-8: Claude keeps its own config directory and takes `--setting-sources project,local` with `claudeMdExcludes`, which keeps the login. Rejected `CLAUDE_CONFIG_DIR`: it moves the login and history too.
+- AD-8: Claude keeps its own config directory and takes `--setting-sources project,local`, which keeps the login, and one `--settings` that excludes the instructions and disables the `.mcp.json` servers of every directory above the project, and the claude.ai connectors. The caller's `--settings` is merged, since Claude reads the last one alone. Rejected `--strict-mcp-config` with the project's servers: they would start without Claude's approval prompt. Rejected `CLAUDE_CONFIG_DIR`: it moves the login and history too.
 - AD-9: `[harness.<name>] isolation = false` opts one harness out of the launcher's isolation.
 - AD-10: `henia run` fails for a harness it has no isolation for, and warns of each known leftover. Cursor has none until it is measured.
+- AD-11: A launch that drops global hooks warns on stderr, naming them, and starts; `HENIA_NO_HOOKS_WARNING` hides the warning. Rejected a refusal without a flag (user, 2026-12-30).
+- AD-12: A project that is not isolated launches any harness unchanged, so one alias serves every project.
 
 ## Open questions
 
-- Q-1: A user's global hooks and permission rules are part of what isolation removes, guards such as FAS among them. Decide whether `henia run` warns when the user's home holds any, or needs a flag, before ISO-002.
 - Q-2: OMP keeps logins in its `agent.db` beside its settings. Find out whether it can share one before ISO-004.
 
 ## Requirements
@@ -49,16 +50,18 @@ One root key, `isolation = true` in a project's `henia.toml`, keeps the user's g
 - FR-1: Under isolation, every command reading the project MUST leave out the global packages and sources, the user's components, profiles and lint modules, and the user's `[resources]`.
 - FR-2: `henia run <harness>` MUST launch the harness with the settings `research/harnesses.md` measured, computed at each launch.
 - FR-3: `henia run` MUST pass its remaining arguments, standard streams and exit status through.
-- FR-4: `henia run` MUST fail before launch when a configured harness cannot be isolated, naming it.
+- FR-4: In an isolated project `henia run` MUST fail before launch for a harness it cannot isolate and the project does not opt out, naming it.
 - FR-5: `henia env <harness>` MUST print the variables of a harness that variables alone isolate, and fail for the others.
 
 ## Acceptance Criteria
 
 - [x] AC-1 (FR-1): Given a user with a package in each global store, a component, a profile and a lint module, when an isolated project runs `ls`, `show`, `query`, `build` and `lint`, then none of them appears, and each does without the key.
 - [ ] AC-2 (FR-2): Given a home with a marker in every global location, when `henia run` starts each supported harness against a mock model API, then no marker reaches a request, no global hook or MCP server starts, and the project's own controls do reach it.
-- [ ] AC-3 (FR-3): Given a harness exiting 3, then `henia run` exits 3.
-- [ ] AC-4 (FR-4): Given `[harness.cursor]` and `isolation = true`, then `henia run cursor` fails and starts nothing.
+- [x] AC-3 (FR-3): Given a harness exiting 3, then `henia run` exits 3.
+- [x] AC-4 (FR-4): Given `isolation = true`, then `henia run cursor` fails and starts nothing.
 - [ ] AC-5 (AD-7): Given a real login of each supported harness, when its isolated launch runs, then it needs no new login, or the documentation names it as an exception.
+
+- [x] AC-6 (AD-11): Given a global hook in the settings or an enabled plugin, when an isolated Claude launches, then stderr names it and Claude starts; with `HENIA_NO_HOOKS_WARNING=1` stderr is empty.
 
 ## Verification
 

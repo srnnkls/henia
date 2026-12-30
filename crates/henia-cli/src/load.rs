@@ -70,6 +70,10 @@ impl Context {
         Self { isolation, ..self }
     }
 
+    pub(crate) fn isolation(&self) -> Isolation {
+        self.isolation
+    }
+
     /// The user config directory as the project reads it: none when the
     /// project is isolated.
     fn shared_config(&self) -> Option<&Path> {

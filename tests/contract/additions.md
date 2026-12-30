@@ -1,9 +1,9 @@
 # Command matrix: additions to henia-go
 
-The matrix is henia-go v0.1.0-alpha.37's with three decided additions,
-`fmt --references`, `preload --exit-code` and the `isolation` key, and one stated addition from
-henia-go's fix/document-references, `missing-reference` skipping plain
-documents (AD-17). henia-go fails each block that exercises one.
+The matrix is henia-go v0.1.0-alpha.37's with four decided additions,
+`fmt --references`, `preload --exit-code`, the `isolation` key and `run`, and
+one stated addition from henia-go's fix/document-references,
+`missing-reference` skipping plain documents (AD-17). henia-go fails each block that exercises one.
 
 ## Fixture
 
@@ -127,4 +127,24 @@ $ mk "$T/config/henia/config.toml" 'isolation = true\n'
 > henia install --global
 Error: */config.toml: isolation: only a project's henia.toml or henia.local.toml sets it (glob)
 [2]
+```
+
+## `run`
+
+Decided addition: `run` launches a harness with the arguments after `--` and
+ends with its status. It refuses one it cannot isolate in an isolated project,
+unless the project opts that harness out.
+
+```scrut
+$ mk "$T/bin/codex" '#!/bin/sh\necho "codex $*"\nexit 3\n' && chmod +x "$T/bin/codex" && cd "$T/iso"
+> PATH="$T/bin:$PATH" henia run codex -- --model x 2>&1
+Error: henia cannot isolate codex yet; `isolation = false` under [harness.codex] launches it with its global setup
+[2]
+```
+
+```scrut
+$ mk "$T/iso/henia.toml" 'isolation = true\n[harness.codex]\nisolation = false\n'
+> PATH="$T/bin:$PATH" henia run codex -- --model x
+codex --model x
+[3]
 ```

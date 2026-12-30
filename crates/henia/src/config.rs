@@ -60,8 +60,8 @@ pub enum ConfigError {
         source: SlotsError,
     },
     /// `isolation` in a user config, which isolates no project.
-    #[error("isolation: only a project's henia.toml or henia.local.toml sets it")]
-    IsolationOutsideProject,
+    #[error("{0}: only a project's henia.toml or henia.local.toml sets it")]
+    IsolationOutsideProject(String),
     /// `[lint]` settings henia refuses.
     #[error(transparent)]
     Lint(#[from] LintError),
@@ -821,8 +821,16 @@ fn parse_install(
 /// Reports a layer's `artifacts` that name no kind and an `isolation` no
 /// project sets.
 fn check_scalars(layer: &Layer, report: &mut impl FnMut(ConfigError)) {
-    if layer.table.isolation.is_some() && layer.origin.is_user() {
-        report(ConfigError::IsolationOutsideProject);
+    if layer.origin.is_user() {
+        if layer.table.isolation.is_some() {
+            report(ConfigError::IsolationOutsideProject("isolation".to_owned()));
+        }
+        for (name, table) in layer.table.harness.iter().flatten() {
+            if table.isolation.is_some() {
+                let key = format!("harness.{name}.isolation");
+                report(ConfigError::IsolationOutsideProject(key));
+            }
+        }
     }
     for kind in layer.table.artifacts.iter().flatten() {
         if let Err(problem) = kind.parse::<ArtifactKind>() {
