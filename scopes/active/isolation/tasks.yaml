@@ -1,0 +1,25 @@
+scope: isolation
+code: ISO
+next_id: 6
+tasks:
+  - id: ISO-001
+    content: "Read `isolation` and leave the user's packages, components, profiles, lint modules and [resources] out of every command that reads the project (FR-1, AC-1)"
+    status: done
+    depends_on: []
+    files: [crates/henia/src/config.rs, crates/henia/src/config/wire.rs, crates/henia-cli/src/load.rs, crates/henia-cli/src/lint.rs, crates/henia-cli/src/build.rs, crates/henia-cli/tests/isolation.rs, docs/runtime.md]
+  - id: ISO-002
+    content: "Add `henia run` with Claude, the per-harness opt-out and the refusal of harnesses it cannot isolate (FR-2, FR-3, FR-4, AC-3, AC-4); needs Q-1"
+    status: pending
+    depends_on: [ISO-001]
+  - id: ISO-003
+    content: "Add the isolated homes and Codex, Gemini, Copilot and OpenCode, with linked credentials (FR-2, AD-6, AD-7)"
+    status: pending
+    depends_on: [ISO-002]
+  - id: ISO-004
+    content: "Add Pi with its warning, and OMP (FR-2, AD-10); needs Q-2"
+    status: pending
+    depends_on: [ISO-003]
+  - id: ISO-005
+    content: "Add `henia env` and the marker test as an acceptance suite (FR-5, AC-2, AC-5)"
+    status: pending
+    depends_on: [ISO-004]
