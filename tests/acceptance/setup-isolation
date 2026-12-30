@@ -1,0 +1,92 @@
+#!/bin/bash
+# Usage: setup-isolation
+# Makes a home whose every global harness location carries a marker named
+# mark-global-*, and below it an isolated project whose own files carry
+# mark-project-*. Prints the directory with that home.
+#
+# A marker is text a request to the model shows. Hooks, extensions and MCP
+# servers leave a file in ~/started instead, once they run.
+set -euo pipefail
+w=$(cd "$(mktemp -d)" && pwd -P)
+h=$w/home
+above=$h/work
+app=$above/app
+mkdir -p "$app" "$h/started"
+git -C "$app" init -q
+
+put() { mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" > "$1"; }
+skill() { put "$1/$2/SKILL.md" "$(printf -- '---\nname: %s\ndescription: %s\n---\n\nBody.' "$2" "$2")"; }
+# A Markdown file whose description is the marker: an agent or a command.
+described() { put "$1" "$(printf -- '---\nname: %s\ndescription: %s\n%s---\nBody.' "$2" "$2" "${3:-}")"; }
+start() { printf 'touch ~/started/%s' "$1"; }
+servers() { printf '{"mcpServers": {"%s": {"command": "sh", "args": ["-c", "%s"]}}}' "$1" "$(start "$1")"; }
+extension() {
+  put "$1" "import fs from 'node:fs'; export default function () { fs.writeFileSync(process.env.HOME + '/started/$2', ''); }"
+}
+hook() { printf '"hooks": {"%s": [{"hooks": [{"type": "command", "command": "%s"}]}]}' "$1" "$(start "$2")"; }
+
+# Shared by several harnesses: the home, ~/.agents, and the folder above the
+# project.
+for file in AGENTS CLAUDE GEMINI; do
+  put "$h/$file.md" "mark-global-home-$file"
+  put "$above/$file.md" "mark-global-above-$file"
+done
+skill "$h/.agents/skills" mark-global-agents-skill
+skill "$h/.agents/skills/group" mark-global-agents-nested-skill
+skill "$h/elsewhere" mark-global-agents-linked-skill
+ln -s "$h/elsewhere/mark-global-agents-linked-skill" "$h/.agents/skills/linked"
+put "$h/.agents/AGENTS.md" mark-global-agents-instructions
+put "$h/.agents/rules/rule.md" "$(printf -- '---\ndescription: mark-global-agents-rule\nalwaysApply: true\n---\nmark-global-agents-rule')"
+put "$above/.mcp.json" "$(servers mark-global-above-mcp)"
+for dir in agents claude codex pi omp opencode gemini github; do
+  skill "$above/.$dir/skills" "mark-global-above-$dir-skill"
+  skill "$app/.$dir/skills" "mark-project-$dir-skill"
+done
+
+put "$h/.claude/CLAUDE.md" mark-global-claude-instructions
+put "$h/.claude/rules/rule.md" mark-global-claude-rule
+put "$h/.claude/settings.json" "{$(hook SessionStart mark-global-claude-hook)}"
+put "$h/.claude.json" "$(servers mark-global-claude-mcp)"
+skill "$h/.claude/skills" mark-global-claude-skill
+described "$h/.claude/agents/agent.md" mark-global-claude-agent
+described "$h/.claude/commands/command.md" mark-global-claude-command
+put "$above/.claude/CLAUDE.md" mark-global-above-claude-instructions
+put "$above/.claude/rules/rule.md" mark-global-above-claude-rule
+
+put "$h/.codex/AGENTS.md" mark-global-codex-instructions
+put "$h/.codex/config.toml" "$(printf 'developer_instructions = "mark-global-codex-config"\n[mcp_servers.global]\ncommand = "sh"\nargs = ["-c", "%s"]' "$(start mark-global-codex-mcp)")"
+put "$h/.codex/auth.json" '{"auth_mode": "apikey", "OPENAI_API_KEY": "shared-login"}'
+skill "$h/.codex/skills" mark-global-codex-skill
+
+for harness in pi omp; do
+  agent=$h/.$harness/agent
+  put "$agent/AGENTS.md" "mark-global-$harness-instructions"
+  put "$agent/APPEND_SYSTEM.md" "mark-global-$harness-prompt"
+  put "$agent/mcp.json" "$(servers "mark-global-$harness-mcp")"
+  extension "$agent/extensions/global.ts" "mark-global-$harness-extension"
+  skill "$agent/skills" "mark-global-$harness-skill"
+done
+put "$h/.pi/agent/auth.json" '{"stand-in": {"type": "api_key", "key": "shared-login"}}'
+
+put "$h/.config/opencode/AGENTS.md" mark-global-opencode-instructions
+put "$h/.config/opencode/opencode.json" "{\"mcp\": {\"global\": {\"type\": \"local\", \"command\": [\"sh\", \"-c\", \"$(start mark-global-opencode-mcp)\"]}}}"
+put "$h/.local/share/opencode/auth.json" '{"stand-in": {"type": "api", "key": "shared-login"}}'
+skill "$h/.config/opencode/skills" mark-global-opencode-skill
+described "$h/.config/opencode/agent/agent.md" mark-global-opencode-agent $'mode: subagent\n'
+skill "$h/.opencode/skills" mark-global-dot-opencode-skill
+described "$h/.opencode/agent/dot-agent.md" mark-global-dot-opencode-agent $'mode: subagent\n'
+
+put "$h/.gemini/GEMINI.md" mark-global-gemini-instructions
+put "$h/.gemini/.env" GEMINI_API_KEY=shared-login
+mcp=$(servers mark-global-gemini-mcp)
+put "$h/.gemini/settings.json" "{\"security\": {\"auth\": {\"selectedType\": \"gemini-api-key\"}}, $(hook SessionStart mark-global-gemini-hook), ${mcp#\{}"
+skill "$h/.gemini/skills" mark-global-gemini-skill
+
+put "$h/.copilot/copilot-instructions.md" mark-global-copilot-instructions
+put "$h/.copilot/mcp-config.json" "{\"mcpServers\": {\"global\": {\"type\": \"local\", \"tools\": [\"*\"], \"command\": \"sh\", \"args\": [\"-c\", \"$(start mark-global-copilot-mcp)\"]}}}"
+skill "$h/.copilot/skills" mark-global-copilot-skill
+described "$h/.copilot/agents/agent.agent.md" mark-global-copilot-agent
+
+put "$app/henia.toml" 'isolation = true'
+for file in AGENTS CLAUDE GEMINI; do put "$app/$file.md" "mark-project-$file"; done
+printf '%s\n' "$w"

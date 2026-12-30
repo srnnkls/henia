@@ -20,7 +20,7 @@ run = [
 ]
 
 [tasks."test:acceptance"]
-description = "Run live harness acceptance tests (claude -p, codex exec); TROPOS=<checkout> links a local Tropos"
+description = "Run acceptance tests in the installed harnesses; TROPOS=<checkout> links a local Tropos"
 run = [
   "cargo build -p henia-cli",
   "PATH=$PWD/target/debug:$PATH scrut test --timeout-seconds 900 tests/acceptance/*.md",

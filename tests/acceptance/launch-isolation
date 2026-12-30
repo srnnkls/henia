@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+// Usage: launch-isolation DIR HARNESS (plain | run | env)
+//
+// Starts HARNESS in the project setup-isolation made below DIR, on its own, by
+// `henia run` or with the variables of `henia env`, against a stand-in for the
+// model's API. Prints each marker that reached a request, `started` with each
+// that ran, and `shared-login` when a request carried the user's login.
+const fs = require("node:fs");
+const http = require("node:http");
+const path = require("node:path");
+const zlib = require("node:zlib");
+const { spawn } = require("node:child_process");
+
+const TIMEOUT = 90_000;
+const [dir, harness, mode] = process.argv.slice(2);
+const home = path.join(dir, "home");
+const project = path.join(home, "work/app");
+const started = path.join(home, "started");
+
+/** The answer "ok" in the format of the API that `url` belongs to. */
+function answer(url, body) {
+  const events = (list, named) =>
+    list.map((e) => `${named ? `event: ${e.type}\n` : ""}data: ${JSON.stringify(e)}\n\n`).join("");
+  if (url.includes("/messages")) {
+    const message = { id: "m", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
+    if (url.includes("count_tokens")) return { input_tokens: 1 };
+    if (!body.stream) return { ...message, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" };
+    return events([
+      { type: "message_start", message },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ], true);
+  }
+  if (url.includes("/responses")) {
+    const item = { id: "i", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok", annotations: [] }] };
+    const response = { id: "r", object: "response", status: "completed", output: [item], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } } };
+    return events([
+      { type: "response.created", response: { ...response, status: "in_progress", output: [] } },
+      { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
+      { type: "response.output_text.delta", item_id: "i", output_index: 0, content_index: 0, delta: "ok" },
+      { type: "response.output_item.done", output_index: 0, item },
+      { type: "response.completed", response },
+    ], true);
+  }
+  if (url.includes("/chat/completions")) {
+    const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
+    const chat = { id: "c", created: 1, model: "m" };
+    if (!body.stream) return { ...chat, object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], usage };
+    const chunk = (delta, finish_reason) => ({ ...chat, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] });
+    return `${events([chunk({ role: "assistant", content: "ok" }, null), chunk({}, "stop")])}data: [DONE]\n\n`;
+  }
+  if (url.includes("enerateContent")) {
+    const result = { candidates: [{ content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP", index: 0 }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 } };
+    return url.includes("stream") ? events([result]) : result;
+  }
+  return { data: [], models: [] };
+}
+
+function decoded(bytes, encoding) {
+  const decode = { gzip: zlib.gunzipSync, br: zlib.brotliDecompressSync, zstd: zlib.zstdDecompressSync }[encoding];
+  if (encoding && !decode) throw new Error(`content-encoding ${encoding}: cannot read the request`);
+  return (decode ? decode(bytes) : bytes).toString();
+}
+
+/** The harness's program, arguments and variables for the API at `url`. */
+function command(url) {
+  const models = { "stand-in": { baseUrl: `${url}/v1`, api: "openai-completions", models: [{ id: "m" }] } };
+  switch (harness) {
+    case "claude":
+      return ["claude", ["-p", "hi", "--model", "claude-sonnet-5-6"], { ANTHROPIC_BASE_URL: url, ANTHROPIC_API_KEY: "key", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" }];
+    case "codex":
+      return ["codex", ["exec", "--skip-git-repo-check", "-c", 'model="gpt-5"', "-c", 'model_provider="stand-in"', "-c", `model_providers.stand-in={name="stand-in",base_url="${url}/v1",wire_api="responses",requires_openai_auth=true}`, "-c", `projects={"${project}"={trust_level="trusted"}}`, "hi"], {}];
+    case "pi":
+      return ["pi", ["-p", "--approve", "--provider", "stand-in", "--model", "m", "hi"], {}, models];
+    case "omp":
+      models["stand-in"].apiKey = "key";
+      return ["omp", ["-p", "--provider", "stand-in", "--model", "stand-in/m", "hi"], {}, models];
+    case "opencode":
+      return ["opencode", ["run", "--model", "stand-in/m", "hi"], { OPENCODE_CONFIG_CONTENT: JSON.stringify({ provider: { "stand-in": { npm: "@ai-sdk/openai-compatible", options: { baseURL: `${url}/v1` }, models: { m: {} } } } }) }];
+    case "gemini":
+      return ["gemini", ["-p", "hi", "-m", "gemini-2.5-flash", "--skip-trust"], { GOOGLE_GEMINI_BASE_URL: url }];
+    case "github":
+      return ["copilot", ["-p", "hi", "--allow-all-tools"], { COPILOT_PROVIDER_BASE_URL: `${url}/v1`, COPILOT_PROVIDER_TYPE: "openai", COPILOT_PROVIDER_API_KEY: "key", COPILOT_MODEL: "gpt-5", COPILOT_OFFLINE: "true" }];
+    default:
+      throw new Error(`unknown harness ${harness}`);
+  }
+}
+
+/** Runs `argv` in the project with only the home and `vars`. */
+function start(argv, vars) {
+  const env = { HOME: home, PATH: process.env.PATH, TERM: "dumb", ...vars };
+  const child = spawn(argv[0], argv.slice(1), { cwd: project, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  let output = "";
+  for (const stream of [child.stdout, child.stderr]) stream.on("data", (data) => (output += data));
+  const timer = setTimeout(() => process.kill(-child.pid, "SIGKILL"), TIMEOUT);
+  return new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ status: code ?? signal, output });
+    });
+  });
+}
+
+/** Tells the harness at `agent` of the stand-in's `models`. */
+function describe(agent, models) {
+  fs.mkdirSync(agent, { recursive: true });
+  fs.writeFileSync(path.join(agent, "models.json"), JSON.stringify({ providers: models }));
+}
+
+async function main() {
+  const seen = new Set();
+  let failure;
+  const server = http.createServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      let text = "";
+      let body = {};
+      try {
+        text = decoded(Buffer.concat(chunks), request.headers["content-encoding"]);
+        body = JSON.parse(text || "{}");
+      } catch (error) {
+        failure ??= error;
+      }
+      for (const [marker] of text.matchAll(/mark-(?:global|project)-[A-Za-z-]*[A-Za-z]/g)) seen.add(marker);
+      if (JSON.stringify([request.url, request.headers]).includes("shared-login")) seen.add("shared-login");
+      const reply = answer(request.url, body);
+      const stream = typeof reply === "string";
+      response.writeHead(200, { "content-type": stream ? "text/event-stream" : "application/json" });
+      response.end(stream ? reply : JSON.stringify(reply));
+    });
+  });
+  // The same port each time: Oh My Pi remembers where it found the models.
+  const port = path.join(dir, "port");
+  const known = fs.existsSync(port) ? Number(fs.readFileSync(port, "utf8")) : 0;
+  await new Promise((resolve, reject) => server.on("error", reject).listen(known, "127.0.0.1", resolve));
+  fs.writeFileSync(port, String(server.address().port));
+  const [program, args, vars, models] = command(`http://127.0.0.1:${server.address().port}`);
+  if (models) {
+    describe(path.join(home, `.${harness}/agent`), models);
+    if (mode !== "plain") {
+      // Has henia make the directory first.
+      await start(["henia", "run", harness, "--", "--version"], vars);
+      const isolation = path.join(home, ".local/state/henia/isolation");
+      describe(path.join(isolation, fs.readdirSync(isolation)[0], harness), models);
+    }
+  }
+  fs.rmSync(started, { recursive: true, force: true });
+  fs.mkdirSync(started);
+  const argv = {
+    plain: [program, ...args],
+    run: ["henia", "run", harness, "--", ...args],
+    env: ["sh", "-c", 'vars=$(henia env "$0") && eval "$vars" && exec "$@"', harness, program, ...args],
+  }[mode];
+  if (!argv) throw new Error(`unknown mode ${mode}`);
+  const { status, output } = await start(argv, vars);
+  server.closeAllConnections();
+  server.close();
+  for (const marker of [...seen].sort()) console.log(marker);
+  for (const marker of fs.readdirSync(started).sort()) console.log(`started ${marker}`);
+  if (failure) throw failure;
+  if (status !== 0) throw new Error(`${harness} ended with ${status}:\n${output}`);
+}
+
+main().catch((error) => {
+  console.error(error.message);
+  process.exit(1);
+});
