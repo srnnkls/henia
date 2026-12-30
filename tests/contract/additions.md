@@ -148,3 +148,20 @@ $ mk "$T/iso/henia.toml" 'isolation = true\n[harness.cursor]\nisolation = false\
 cursor --model x
 [3]
 ```
+
+`env` prints the variables of a harness that needs no more, and nothing when
+the harness is not isolated.
+
+```scrut
+$ henia env cursor
+> mk "$T/iso/henia.toml" 'isolation = true\n'
+> henia env gemini | sed "s|$T||"
+export HENIA_USER_GEMINI_CLI_HOME=''
+export GEMINI_CLI_HOME='/state/henia/isolation/iso-*/gemini' (glob)
+```
+
+```scrut {output_stream: combined}
+$ henia env codex
+Error: variables alone do not isolate codex; start it with `henia run codex`
+[2]
+```

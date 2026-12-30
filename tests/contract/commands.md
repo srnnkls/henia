@@ -49,7 +49,7 @@ The root command names every command, including `completion` and `help`.
 
 ```scrut
 $ henia --help | sed -n 's/^  \([a-z][a-z]*\)  .*/\1/p' | LC_ALL=C sort | paste -sd' ' -
-add build completion context fmt help install lint ls preload query rm run show slots sync update
+add build completion context env fmt help install lint ls preload query rm run show slots sync update
 ```
 
 `lint` carries the `test` subcommand.

@@ -51,10 +51,18 @@ impl Scratch {
     }
 
     fn run_with(&self, args: &[&str], vars: &[(&str, &str)]) -> Output {
+        self.output(
+            Command::new(env!("CARGO_BIN_EXE_henia"))
+                .arg("run")
+                .args(args),
+            vars,
+        )
+    }
+
+    /// `command` in the project, with nothing but the scratch home and `vars`.
+    fn output(&self, command: &mut Command, vars: &[(&str, &str)]) -> Output {
         let path = std::env::var("PATH").unwrap_or_default();
-        Command::new(env!("CARGO_BIN_EXE_henia"))
-            .arg("run")
-            .args(args)
+        command
             .current_dir(self.0.join("home/work/app"))
             .env_clear()
             .env("PATH", format!("{}:{path}", self.0.join("bin").display()))
@@ -62,7 +70,7 @@ impl Scratch {
             .env("GIT_CEILING_DIRECTORIES", &self.0)
             .envs(vars.iter().copied())
             .output()
-            .unwrap_or_else(|err| panic!("henia run {args:?} did not start: {err}"))
+            .unwrap_or_else(|err| panic!("{command:?} did not start: {err}"))
     }
 
     fn run(&self, args: &[&str]) -> Output {
@@ -668,6 +676,90 @@ fn omp_imports_the_project_instructions_when_others_lie_above() {
     let refused = scratch.run(&["omp", "--", "--profile", "work"]);
     assert_eq!(refused.status.code(), Some(2));
     assert!(stderr(&refused).contains("--profile would undo"));
+}
+
+/// The environment the launched program got, without what a shell adds.
+fn environment(scratch: &Scratch) -> Vec<String> {
+    let mut vars: Vec<String> = Scratch::text(&scratch.0.join("env"))
+        .lines()
+        .filter(|line| {
+            !["_=", "SHLVL=", "PWD=", "OLDPWD="]
+                .iter()
+                .any(|name| line.starts_with(name))
+        })
+        .map(str::to_owned)
+        .collect();
+    vars.sort();
+    vars
+}
+
+#[test]
+fn env_gives_a_shell_the_environment_of_a_launch() {
+    let henia = env!("CARGO_BIN_EXE_henia");
+    for (harness, program) in [
+        ("omp", "omp"),
+        ("opencode", "opencode"),
+        ("gemini", "gemini"),
+        ("github", "copilot"),
+    ] {
+        let scratch = Scratch::new(&format!("env-{harness}"), "isolation = true\n");
+        // A value the script has to quote.
+        let state = scratch.0.join("it's state").display().to_string();
+        let vars = [
+            ("OPENCODE_CONFIG", "/elsewhere"),
+            ("OMP_PROFILE", "work"),
+            ("XDG_STATE_HOME", &*state),
+        ];
+        scratch.run_with(&[harness], &vars);
+        let launched = environment(&scratch);
+
+        // Twice, since a shell may evaluate it again.
+        let evaluated = format!("eval \"$('{henia}' env {harness})\"\n");
+        let script = format!("set -e\n{evaluated}{evaluated}{program}");
+        let output = scratch.output(Command::new("sh").args(["-c", &script]), &vars);
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "{harness}: {}",
+            stderr(&output)
+        );
+        assert_eq!(environment(&scratch), launched, "{harness}");
+    }
+}
+
+#[test]
+fn env_prints_nothing_it_cannot_keep() {
+    let env = |scratch: &Scratch, harness: &str| {
+        scratch.output(
+            Command::new(env!("CARGO_BIN_EXE_henia")).args(["env", harness]),
+            &[],
+        )
+    };
+    let isolated = Scratch::new("env-refused", "isolation = true\n");
+    for (harness, why) in [
+        ("claude", "variables alone do not isolate claude"),
+        ("codex", "variables alone do not isolate codex"),
+        ("pi", "variables alone do not isolate pi"),
+        ("cursor", "cannot isolate cursor"),
+        ("vim", "unknown harness"),
+    ] {
+        let output = env(&isolated, harness);
+        assert_eq!(output.status.code(), Some(2), "{harness}");
+        assert!(output.stdout.is_empty(), "{harness}");
+        assert!(stderr(&output).contains(why), "{}", stderr(&output));
+    }
+    for (name, config, harness) in [
+        ("env-shared", "[harness.claude]\n", "claude"),
+        (
+            "env-out",
+            "isolation = true\n[harness.gemini]\nisolation = false\n",
+            "gemini",
+        ),
+    ] {
+        let output = env(&Scratch::new(name, config), harness);
+        assert_eq!(output.status.code(), Some(0), "{name}: {}", stderr(&output));
+        assert!(output.stdout.is_empty(), "{name}");
+    }
 }
 
 #[test]

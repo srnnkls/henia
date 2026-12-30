@@ -73,6 +73,8 @@ enum Command {
     Install(install::Args),
     /// Launch a harness, apart from its global setup in an isolated project
     Run(run::Args),
+    /// Print the variables that isolate a harness, for a shell to evaluate
+    Env(run::EnvArgs),
     /// Rewrite directive fence lengths to their canonical nesting
     Fmt(fmt::Args),
     /// Generate the autocompletion script for the specified shell
@@ -117,6 +119,7 @@ fn run(cli: &Cli) -> Result<Ended, Failure> {
         Command::Update(scope) => packages::update(scope),
         Command::Install(args) => install::run(args),
         Command::Run(args) => run::run(args, config),
+        Command::Env(args) => run::env(args, config),
         Command::Fmt(args) => fmt::run(args),
         Command::Completion(shell) => Ok(completion::run(*shell, &mut Cli::command())),
     }

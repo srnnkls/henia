@@ -197,6 +197,19 @@ A login made inside an isolated project, where none was shared, stays there.
   `--`, since they would undo the isolation.
 - A harness started without `henia run`, also by an agent, is not isolated.
 
+An editor, a script or direnv may have to start the harness itself. Variables
+alone isolate `omp`, `opencode`, `gemini` and `github`, and `henia env` prints
+them:
+
+```console
+$ eval "$(henia env gemini)"
+```
+
+It fails for `claude`, `codex` and `pi`, which need arguments too, and prints
+nothing for a project that is not isolated. The variables belong to one project
+as it is at that moment, so evaluate them in a subshell or a project's
+`.envrc`. Those of `omp` also move `pi`, which reads the same one.
+
 ## Dependencies
 
 ```
@@ -813,6 +826,7 @@ error or input it cannot read. Commands that report findings exit 1 for them:
 | `lint`, `lint test` | no findings, examples pass | findings, failing examples | as above |
 | `fmt --check`, `slots --check` | clean | files to rewrite, unresolved slots | as above |
 | `query` | rows or no rows | — | malformed query, unreadable path |
+| `env` | the variables, none when not isolated | — | also a harness that variables do not isolate |
 | `run` | the harness's own status | the harness's own status | also a harness it cannot isolate or start |
 | `show`, `context` | every outcome, unknown skills included | — | usage errors only |
 | `preload` | every outcome: run, refused, failed or blocked | refused, failed or blocked, only with `--exit-code` | usage errors only |

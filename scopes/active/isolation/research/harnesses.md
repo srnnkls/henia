@@ -44,4 +44,4 @@ Measured through `henia run claude` with everything below planted at once: 14 ma
 | Gemini | `oauth_creds.json`, or the keychain | the files are links; a refresh replaces one with a file, by its source |
 | Copilot | a keychain entry, or its `config.json` | not linked |
 
-No subscription login was tried. Interactive sessions and macOS were not measured.
+API keys reached the model from the linked file of Codex, Pi and Gemini, and from OpenCode's data directory (`tests/acceptance/isolation-*.md`). No subscription login was tried. Interactive sessions and macOS were not measured.

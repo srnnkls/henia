@@ -35,6 +35,7 @@ Commands:
   update      Move the declared skill packages to their latest commits
   install     Write the project build, or the global packages, into harness directories
   run         Launch a harness, apart from its global setup in an isolated project
+  env         Print the variables that isolate a harness, for a shell to evaluate
   fmt         Rewrite directive fence lengths to their canonical nesting
   completion  Generate the autocompletion script for the specified shell
   help        Print this message or the help of the given subcommand(s)

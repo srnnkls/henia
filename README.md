@@ -216,6 +216,7 @@ skills/changelog/SKILL.md:17:13: warning [broken-link] local reference does not 
 | [`lint`](docs/lint-rules.md) | check metadata, references, structure and duplication |
 | [`build`](docs/build.md) | compile canonical skills for each harness |
 | [`run`](docs/runtime.md#launching-a-harness) | launch a harness, without its global setup in an isolated project |
+| [`env`](docs/runtime.md#launching-a-harness) | print the variables that isolate a harness, for a shell |
 | [`fmt`](docs/components.md#formatting) | normalize directive fences; `--references` rewrites backticked references |
 | `completion` | print the shell completion script |
 
@@ -262,12 +263,13 @@ on success, 1 for findings and 2 for errors; see
 ```sh
 mise run loqui:check        # format, Clippy, unit tests, cargo deny
 mise run test:integration   # Scrut suites in tests/ against a fresh build
-mise run test:acceptance    # live harness runs through claude -p and codex exec
+mise run test:acceptance    # runs of the installed harnesses, against live models or a stand-in
 cargo test --workspace      # unit and CLI tests
 ```
 
-The acceptance suites compose slots in real harnesses; see
-[slots](docs/slots.md#acceptance-tests). `tests/MIGRATIONS.md` lists every
+The acceptance suites compose slots in real harnesses, see
+[slots](docs/slots.md#acceptance-tests), and check with planted markers that an
+isolated harness reads nothing global. `tests/MIGRATIONS.md` lists every
 change the port made to henia-go's Scrut suites.
 
 ## License

@@ -42,7 +42,9 @@ One root key, `isolation = true` in a project's `henia.toml`, keeps the user's g
 - AD-12: A project that is not isolated launches any harness unchanged, so one alias serves every project.
 - AD-13: Pi and Oh My Pi have no switch for the instructions above the project alone. When there are any, both have that search turned off and get the project's own files from henia: Pi as an appended prompt, Oh My Pi as imports in the isolated home's `AGENTS.md`. Rejected a warning about the leftover: the leak would stay.
 - AD-14: OpenCode gets `OPENCODE_TEST_HOME`, the one switch that covers `~/.opencode` and keeps the project's `.agents` and `.claude` skills. It is a test hook, so ISO-005's suite has to watch it. Its moved `XDG_CONFIG_HOME` links every other program's entry.
-- AD-15: An isolated harness carries the user's own value of each changed variable in `HENIA_USER_<name>`, so a launch from inside it still finds the user's login.
+- AD-15: An isolated harness carries the user's own value of each changed variable in `HENIA_USER_<name>`, so a launch from inside it still finds the user's login. `henia env` prints them too, which lets a shell evaluate it twice.
+- AD-16: `henia env` fails for Codex and Pi always, not only when the user has shared skills or instructions above the project: a skill added after the shell evaluated it would leak unseen. It prints nothing for a project that is not isolated, so one `.envrc` line serves every project.
+- AD-17: The marker test runs the installed harnesses rather than pinned ones, since it is there to notice an update that changes what a harness reads. A control run without isolation lists the markers that arrive, so a marker the harness no longer looks for is noticed too.
 
 ## Requirements
 
@@ -55,10 +57,10 @@ One root key, `isolation = true` in a project's `henia.toml`, keeps the user's g
 ## Acceptance Criteria
 
 - [x] AC-1 (FR-1): Given a user with a package in each global store, a component, a profile and a lint module, when an isolated project runs `ls`, `show`, `query`, `build` and `lint`, then none of them appears, and each does without the key.
-- [ ] AC-2 (FR-2): Given a home with a marker in every global location, when `henia run` starts each supported harness against a mock model API, then no marker reaches a request, no global hook or MCP server starts, and the project's own controls do reach it.
+- [x] AC-2 (FR-2): Given a home with a marker in every global location, when `henia run` starts each supported harness against a mock model API, then no marker reaches a request, no global hook or MCP server starts, and the project's own controls do reach it.
 - [x] AC-3 (FR-3): Given a harness exiting 3, then `henia run` exits 3.
 - [x] AC-4 (FR-4): Given `isolation = true`, then `henia run cursor` fails and starts nothing.
-- [ ] AC-5 (AD-7): Given a real login of each supported harness, when its isolated launch runs, then it needs no new login, or the documentation names it as an exception.
+- [ ] AC-5 (AD-7): Given a real login of each supported harness, when its isolated launch runs, then it needs no new login, or the documentation names it as an exception. Shown with API keys for Codex, Pi, OpenCode and Gemini; open for subscription logins and Oh My Pi's.
 
 - [x] AC-6 (AD-11): Given a global hook in the settings or an enabled plugin, when an isolated Claude launches, then stderr names it and Claude starts; with `HENIA_NO_HOOKS_WARNING=1` stderr is empty.
 
@@ -66,4 +68,5 @@ One root key, `isolation = true` in a project's `henia.toml`, keeps the user's g
 
 - `cargo test --workspace`: AC-1 and the invariants
 - `mise run test:integration`: the `isolation` contract
-- A manual run of the marker test per harness: AC-2, AC-5
+- `mise run test:acceptance`: the `isolation-*` documents, AC-2 and the API keys of AC-5
+- A manual run with real logins: AC-5

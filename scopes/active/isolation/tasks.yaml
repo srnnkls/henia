@@ -21,6 +21,6 @@ tasks:
     status: done
     depends_on: [ISO-003]
   - id: ISO-005
-    content: "Add `henia env` and the marker test as an acceptance suite (FR-5, AC-2, AC-5)"
-    status: pending
+    content: "Add `henia env` and the marker test as an acceptance suite (FR-5, AC-2)"
+    status: done
     depends_on: [ISO-004]
