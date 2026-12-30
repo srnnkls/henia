@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use super::Launch;
+use super::home::read;
 use crate::failure::Failure;
 use crate::load::Context;
 
@@ -46,6 +47,7 @@ pub(super) fn isolated(context: &Context, args: &[OsString]) -> Result<Launch, F
     launched.extend(args);
     Ok(Launch {
         args: launched,
+        vars: Vec::new(),
         hooks: hooks(context, &home),
     })
 }
@@ -221,14 +223,4 @@ fn events(settings: &Value) -> impl Iterator<Item = &str> {
         .flatten()
         .filter(|(_, hooks)| hooks.as_array().is_some_and(|hooks| !hooks.is_empty()))
         .map(|(event, _)| event.as_str())
-}
-
-/// The JSON at `path`, null when it cannot be read as such.
-fn read(context: &Context, path: &Path) -> Value {
-    context
-        .text(path)
-        .ok()
-        .flatten()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
 }

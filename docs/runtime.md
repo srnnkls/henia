@@ -156,30 +156,46 @@ $ henia run claude -- --model opus
 ```
 
 What follows `--` goes to the harness, which takes over the terminal and the
-exit status. Henia isolates Claude Code so far and refuses the other harnesses
-in an isolated project. A project that is not isolated launches any of them
-unchanged, and so does an isolated one for a harness it opts out:
+exit status. Henia isolates `claude`, `codex`, `pi`, `omp`, `opencode`,
+`gemini` and `github` (Copilot CLI), and refuses `cursor` in an isolated
+project. A project that is not isolated launches any of them unchanged, and so
+does an isolated one for a harness it opts out:
 
 ```toml
 isolation = true
 
-[harness.codex]
+[harness.cursor]
 isolation = false
 ```
 
-An isolated Claude gives up the user's settings, permission rules, hooks,
-plugins, skills, agents, commands and MCP servers, the claude.ai connectors,
-and the instructions and `.mcp.json` servers in every directory above the
-project. It keeps the login and the session history. An `apiKeyHelper` or an
-`env` in the user's settings goes with them; set the variables in the shell
-instead. Settings an administrator manages still apply.
+An isolated harness gives up the user's settings, permission rules, hooks,
+plugins, extensions, skills, agents, commands and MCP servers, and the
+instructions in the directories above the project. Settings an administrator
+manages still apply.
 
-- Henia passes Claude its own `--settings` and merges one after `--` into it.
-  `--setting-sources` after `--` is an error, since it would undo the
-  isolation.
+Claude keeps its directory, and with it the login and the session history.
+Every other harness gets a directory of its own for the project, below
+`$XDG_STATE_HOME/henia/isolation/`. It lasts, so preferences and sessions made
+there stay, but the harness asks once more whether to trust the project.
+
+| Harness | Login | Note |
+|---|---|---|
+| `claude` | kept | an `apiKeyHelper` or `env` in the user's settings goes; set the variables in the shell. The claude.ai connectors and the `.mcp.json` servers above the project go too. |
+| `codex` | shared through `auth.json` | a login in the system keyring has to be repeated |
+| `pi` | shared through `auth.json` | with instructions above the project, Pi gets the project's from Henia, as they are at launch |
+| `omp` | shared through `agent.db` | of the project's `.agents/`, only the skills load |
+| `opencode` | kept | |
+| `gemini` | shared through its login files and `~/.gemini/.env` | a `.env` above the project still loads |
+| `github` | has to be repeated, unless the system keyring holds it | |
+
+A login made inside an isolated project, where none was shared, stays there.
+
 - Your global hooks, guards among them, do not run. Henia names those it finds
   on stderr before the launch; `HENIA_NO_HOOKS_WARNING=1` hides the warning.
-- A plain `claude`, also one an agent starts, is not isolated.
+- Henia passes Claude its own `--settings` and merges one after `--` into it.
+  `--setting-sources` for Claude and `--profile` for Oh My Pi are errors after
+  `--`, since they would undo the isolation.
+- A harness started without `henia run`, also by an agent, is not isolated.
 
 ## Dependencies
 

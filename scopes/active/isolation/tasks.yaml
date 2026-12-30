@@ -13,12 +13,12 @@ tasks:
     depends_on: [ISO-001]
     files: [crates/henia-cli/src/run.rs, crates/henia-cli/src/run/claude.rs, crates/henia-cli/tests/run.rs, docs/runtime.md, tests/contract/additions.md]
   - id: ISO-003
-    content: "Add the isolated homes and Codex, Gemini, Copilot and OpenCode, with linked credentials (FR-2, AD-6, AD-7)"
-    status: pending
+    content: "Add the isolated homes and Codex, Gemini, Copilot and OpenCode, with linked credentials (FR-2, AD-6, AD-7, AD-14, AD-15)"
+    status: done
     depends_on: [ISO-002]
   - id: ISO-004
-    content: "Add Pi with its warning, and OMP (FR-2, AD-10); needs Q-2"
-    status: pending
+    content: "Add Pi and OMP (FR-2, AD-7, AD-13)"
+    status: done
     depends_on: [ISO-003]
   - id: ISO-005
     content: "Add `henia env` and the marker test as an acceptance suite (FR-5, AC-2, AC-5)"

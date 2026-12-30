@@ -6,16 +6,18 @@ Without isolation all seven leaked. "Closes" means no marker was left and the pr
 
 | Harness | Version | Closes every marker | Cost |
 |---|---|---|---|
-| Claude | 2.1.358 | `--setting-sources project,local --settings '{"claudeMdExcludes": ["$HOME/CLAUDE.md", "$HOME/.claude/CLAUDE.md", "$HOME/.claude/rules/**"]}'` | the paths must be absolute; `~` does not match |
-| Codex | 0.180 | `CODEX_HOME`, and in that home's `config.toml` one `[[skills.config]]` with `path` and `enabled = false` per skill in `~/.agents/skills` | the list is recomputed per launch; the project's `.codex/config.toml` has no such effect |
-| OMP | 19.9.0 | `PI_CODING_AGENT_DIR`, and there `disabledProviders: [agents]` in `config.yml` | the project's `.agents/skills` go too; `.omp/skills` stay |
-| OpenCode | 1.19.6 | `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `OPENCODE_DISABLE_CLAUDE_CODE=1`, `OPENCODE_DISABLE_EXTERNAL_SKILLS=1` | child processes such as git see the moved `XDG_CONFIG_HOME`; only `.opencode/skills` stay |
-| Gemini | 0.74.1 | `GEMINI_CLI_HOME` | none found |
+| Claude | 2.1.358 | `--setting-sources project,local` and one `--settings`, see below | none found |
+| Codex | 0.180 | `CODEX_HOME`, and `-c skills.config=[{path=…,enabled=false},…]` with every `SKILL.md` below `~/.agents/skills` | the list is recomputed per launch; the project's `.codex/config.toml` has no such effect |
+| Pi | 1.12.0 | `PI_CODING_AGENT_DIR` with `{"skills": ["!**"]}` in its `settings.json`; `--no-context-files` and the project's instructions through `--append-system-prompt` | the instructions are those at launch |
+| OMP | 19.9.0 | `PI_CODING_AGENT_DIR`; an overlay in `PI_CONFIG_FILES` with `disabledProviders: [agents, agents-md, claude-md]` and the project's `.agents/skills` in `skills.customDirectories`; the project's instructions as `@` imports in the agent directory's `AGENTS.md` | the project's `.agents` rules, commands and instructions go |
+| OpenCode | 1.19.6 | `XDG_CONFIG_HOME` and `OPENCODE_TEST_HOME` | child processes such as git see the moved `XDG_CONFIG_HOME` |
+| Gemini | 0.74.1 | `GEMINI_CLI_HOME` | a `.env` above the project still loads, by its source |
 | Copilot | 1.0.129 | `COPILOT_HOME` | none found |
-| Pi | 1.12.0 | none: `PI_CODING_AGENT_DIR` with `{"skills": ["!**"]}` in its `settings.json` leaves `~/AGENTS.md` | `--no-context-files` closes that and drops the project's own `AGENTS.md` |
 | Cursor | not measured | unknown | its documentation was unreachable |
 
-Moving a harness's home is not enough for Codex, Pi, OMP and OpenCode: they find `~/.agents/skills` from `$HOME`. Claude and Pi also read the instruction files of every directory above the project.
+Moving a harness's home is not enough for Codex, Pi, OMP and OpenCode: they find `~/.agents/skills` from `$HOME`, and OpenCode `~/.opencode`. Claude, Pi and OMP also read the instruction files of the directories above the project; OMP stops below the home directory.
+
+The final run went through `henia run`, with markers in the home, in `~/.agents` as plain, nested and linked skills, in `~/.opencode`, and in every harness's directory and instruction file of the folder above the project. None of the seven let one through, and each kept the project's instructions and skills.
 
 ## Claude in detail
 
@@ -35,9 +37,11 @@ Measured through `henia run claude` with everything below planted at once: 14 ma
 | Harness | Where | In an isolated home |
 |---|---|---|
 | Claude | its config directory, or the macOS keychain | untouched: the flags keep the directory |
-| Codex | `auth.json`, or a keychain entry keyed by a hash of the home's path | the file can be a link: Codex resolves it before replacing it; the keychain needs a new login |
-| Pi | `auth.json` | the file can be a link: Pi locks and writes the resolved file |
-| OMP | `agent.db`, SQLite, beside its settings | open |
-| Gemini | `oauth_creds.json`, or the keychain | not tried |
+| Codex | `auth.json`, or a keychain entry keyed by a hash of the home's path | the file is a link; measured with an API key: status reads it, a new login writes through it, a logout removes the link alone |
+| Pi | `auth.json` | the file is a link: Pi locks and writes the resolved file, by its source |
+| OMP | `agent.db`, SQLite | the file is a link; measured: it stays one, and settings in it stay |
+| OpenCode | the data directory | untouched |
+| Gemini | `oauth_creds.json`, or the keychain | the files are links; a refresh replaces one with a file, by its source |
+| Copilot | a keychain entry, or its `config.json` | not linked |
 
-These come from the sources, not from a real login. Interactive sessions, macOS and installed plugins were not measured.
+No subscription login was tried. Interactive sessions and macOS were not measured.

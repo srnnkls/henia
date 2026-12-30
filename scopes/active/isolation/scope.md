@@ -34,16 +34,15 @@ One root key, `isolation = true` in a project's `henia.toml`, keeps the user's g
 - AD-4: `--package DIR` still adds its package, since the caller names it.
 - AD-5: A launcher, `henia run <harness> [-- args]`, applies harness isolation. Rejected project files alone: Claude ignores `CLAUDE_CONFIG_DIR` in project settings. Rejected exported variables alone: Claude needs flags, and Codex a skill list recomputed per launch.
 - AD-6: Isolated homes live in `$XDG_STATE_HOME/henia/isolation/<project key>/<harness>`. Rejected the repository: they hold sessions and logins.
-- AD-7: An isolated home links the harness's credential file, and nothing else, from the user's home. Codex logins in the keychain are keyed by the home's path and need a new login.
+- AD-7: An isolated home links the harness's credential files, and nothing else, from the user's home; a file the harness wrote there itself stays. Oh My Pi's `agent.db` counts as one: it keeps logins and usage, and its old settings are read only without a `config.yml`, which henia creates. Copilot keeps its login beside its settings, so none is linked. Codex logins in the keychain are keyed by the home's path and need a new login.
 - AD-8: Claude keeps its own config directory and takes `--setting-sources project,local`, which keeps the login, and one `--settings` that excludes the instructions and disables the `.mcp.json` servers of every directory above the project, and the claude.ai connectors. The caller's `--settings` is merged, since Claude reads the last one alone. Rejected `--strict-mcp-config` with the project's servers: they would start without Claude's approval prompt. Rejected `CLAUDE_CONFIG_DIR`: it moves the login and history too.
 - AD-9: `[harness.<name>] isolation = false` opts one harness out of the launcher's isolation.
-- AD-10: `henia run` fails for a harness it has no isolation for, and warns of each known leftover. Cursor has none until it is measured.
+- AD-10: `henia run` fails for a harness it has no isolation for. Cursor has none until it is measured.
 - AD-11: A launch that drops global hooks warns on stderr, naming them, and starts; `HENIA_NO_HOOKS_WARNING` hides the warning. Rejected a refusal without a flag (user, 2026-12-30).
 - AD-12: A project that is not isolated launches any harness unchanged, so one alias serves every project.
-
-## Open questions
-
-- Q-2: OMP keeps logins in its `agent.db` beside its settings. Find out whether it can share one before ISO-004.
+- AD-13: Pi and Oh My Pi have no switch for the instructions above the project alone. When there are any, both have that search turned off and get the project's own files from henia: Pi as an appended prompt, Oh My Pi as imports in the isolated home's `AGENTS.md`. Rejected a warning about the leftover: the leak would stay.
+- AD-14: OpenCode gets `OPENCODE_TEST_HOME`, the one switch that covers `~/.opencode` and keeps the project's `.agents` and `.claude` skills. It is a test hook, so ISO-005's suite has to watch it. Its moved `XDG_CONFIG_HOME` links every other program's entry.
+- AD-15: An isolated harness carries the user's own value of each changed variable in `HENIA_USER_<name>`, so a launch from inside it still finds the user's login.
 
 ## Requirements
 

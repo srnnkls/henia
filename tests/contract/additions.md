@@ -136,15 +136,15 @@ ends with its status. It refuses one it cannot isolate in an isolated project,
 unless the project opts that harness out.
 
 ```scrut
-$ mk "$T/bin/codex" '#!/bin/sh\necho "codex $*"\nexit 3\n' && chmod +x "$T/bin/codex" && cd "$T/iso"
-> PATH="$T/bin:$PATH" henia run codex -- --model x 2>&1
-Error: henia cannot isolate codex yet; `isolation = false` under [harness.codex] launches it with its global setup
+$ mk "$T/bin/cursor-agent" '#!/bin/sh\necho "cursor $*"\nexit 3\n' && chmod +x "$T/bin/cursor-agent" && cd "$T/iso"
+> PATH="$T/bin:$PATH" henia run cursor -- --model x 2>&1
+Error: henia cannot isolate cursor; `isolation = false` under [harness.cursor] launches it with its global setup
 [2]
 ```
 
 ```scrut
-$ mk "$T/iso/henia.toml" 'isolation = true\n[harness.codex]\nisolation = false\n'
-> PATH="$T/bin:$PATH" henia run codex -- --model x
-codex --model x
+$ mk "$T/iso/henia.toml" 'isolation = true\n[harness.cursor]\nisolation = false\n'
+> PATH="$T/bin:$PATH" henia run cursor -- --model x
+cursor --model x
 [3]
 ```

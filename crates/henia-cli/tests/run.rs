@@ -24,12 +24,15 @@ impl Scratch {
         let scratch =
             Self(fs::canonicalize(&dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display())));
         scratch.put("home/work/app/henia.toml", config);
-        for program in ["claude", "codex"] {
+        for program in [
+            "claude", "codex", "pi", "omp", "opencode", "gemini", "copilot",
+        ] {
             let path = scratch.put(
                 &format!("bin/{program}"),
                 &format!(
-                    "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\necho launched\nexit 3\n",
-                    scratch.0.join("argv").display()
+                    "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nenv > '{}'\necho launched\nexit 3\n",
+                    scratch.0.join("argv").display(),
+                    scratch.0.join("env").display()
                 ),
             );
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
@@ -73,6 +76,29 @@ impl Scratch {
             .lines()
             .map(str::to_owned)
             .collect()
+    }
+
+    /// The variable `name` the launched program got.
+    fn var(&self, name: &str) -> Option<String> {
+        fs::read_to_string(self.0.join("env"))
+            .unwrap_or_default()
+            .lines()
+            .find_map(|line| Some(line.strip_prefix(name)?.strip_prefix('=')?.to_owned()))
+    }
+
+    /// The directory `name` names, below henia's state.
+    fn isolated(&self, name: &str) -> PathBuf {
+        let dir = PathBuf::from(
+            self.var(name)
+                .unwrap_or_else(|| panic!("{name} is not set")),
+        );
+        let state = self.0.join("home/.local/state/henia/isolation");
+        assert!(dir.starts_with(&state), "{name}: {}", dir.display());
+        dir
+    }
+
+    fn text(path: &Path) -> String {
+        fs::read_to_string(path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
     }
 
     /// The `--settings` Claude got, its only one.
@@ -312,15 +338,14 @@ fn the_variable_hides_the_hooks_warning() {
 
 #[test]
 fn a_harness_henia_cannot_isolate_starts_only_when_opted_out() {
-    let refused = Scratch::new("codex", "isolation = true\n");
-    let output = refused.run(&["codex"]);
+    let refused = Scratch::new("cursor", "isolation = true\n");
+    let output = refused.run(&["cursor"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("cannot isolate codex yet"),
+        stderr(&output).contains("cannot isolate cursor"),
         "{}",
         stderr(&output)
     );
-    assert_eq!(refused.argv(), [""; 0]);
 
     let opted_out = Scratch::new(
         "codex-out",
@@ -328,6 +353,321 @@ fn a_harness_henia_cannot_isolate_starts_only_when_opted_out() {
     );
     assert_eq!(opted_out.run(&["codex", "--", "-x"]).status.code(), Some(3));
     assert_eq!(opted_out.argv(), ["-x"]);
+    assert_eq!(opted_out.var("CODEX_HOME"), None);
+}
+
+/// Each harness that gets a directory of its own, the variable naming it, and
+/// a hook file of the user's.
+const MOVED: [(&str, &str, &str, &str); 6] = [
+    (
+        "codex",
+        "CODEX_HOME",
+        ".codex/hooks.json",
+        r#"{"hooks": {"Stop": [{}]}}"#,
+    ),
+    (
+        "gemini",
+        "GEMINI_CLI_HOME",
+        ".gemini/settings.json",
+        r#"{"hooks": {"BeforeTool": [{}]}}"#,
+    ),
+    ("github", "COPILOT_HOME", ".copilot/hooks/guard.json", "{}"),
+    (
+        "opencode",
+        "OPENCODE_CONFIG_DIR",
+        ".config/opencode/plugins/guard.ts",
+        "",
+    ),
+    (
+        "pi",
+        "PI_CODING_AGENT_DIR",
+        ".pi/agent/extensions/guard.ts",
+        "",
+    ),
+    (
+        "omp",
+        "PI_CODING_AGENT_DIR",
+        ".omp/agent/extensions/guard.ts",
+        "",
+    ),
+];
+
+#[test]
+fn a_moved_harness_gets_a_private_directory_and_names_the_hooks_it_loses() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    for (harness, var, hook, text) in MOVED {
+        let scratch = Scratch::new(&format!("moved-{harness}"), "isolation = true\n");
+        let output = scratch.run(&[harness, "--", "-p", "hi"]);
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "{harness}: {}",
+            stderr(&output)
+        );
+        assert_eq!(stderr(&output), "", "{harness}");
+        assert_eq!(scratch.argv(), ["-p", "hi"], "{harness}");
+        let dir = scratch.isolated(var);
+        let mode = fs::metadata(&dir)
+            .unwrap_or_else(|err| panic!("{harness}: {err}"))
+            .mode();
+        assert_eq!(mode & 0o777, 0o700, "{harness}");
+
+        let hook = scratch.put(&format!("home/{hook}"), text);
+        let warned = stderr(&scratch.run(&[harness]));
+        assert!(
+            warned.contains(&format!(
+                "your global {harness} hooks do not run: {}",
+                hook.display()
+            )),
+            "{harness}: {warned}"
+        );
+    }
+}
+
+#[test]
+fn a_moved_harness_shares_the_login_and_nothing_else() {
+    for (harness, var, user, own) in [
+        ("codex", "CODEX_HOME", ".codex/auth.json", "auth.json"),
+        (
+            "gemini",
+            "GEMINI_CLI_HOME",
+            ".gemini/oauth_creds.json",
+            ".gemini/oauth_creds.json",
+        ),
+        (
+            "pi",
+            "PI_CODING_AGENT_DIR",
+            ".pi/agent/auth.json",
+            "auth.json",
+        ),
+        (
+            "omp",
+            "PI_CODING_AGENT_DIR",
+            ".omp/agent/agent.db",
+            "agent.db",
+        ),
+    ] {
+        let scratch = Scratch::new(&format!("login-{harness}"), "isolation = true\n");
+        scratch.run(&[harness]);
+        let login = scratch.isolated(var).join(own);
+        assert!(
+            fs::symlink_metadata(&login).is_err(),
+            "{harness}: no login yet"
+        );
+
+        let global = scratch.put(&format!("home/{user}"), "global");
+        let beside = global.with_file_name("AGENTS.md");
+        fs::write(&beside, "global").unwrap_or_else(|err| panic!("{harness}: {err}"));
+        scratch.run(&[harness]);
+        assert_eq!(Scratch::text(&login), "global", "{harness}");
+        assert!(!login.with_file_name("AGENTS.md").exists(), "{harness}");
+
+        // A launch from inside the isolated harness still finds the user's.
+        let dir = scratch.isolated(var).display().to_string();
+        let kept = format!("HENIA_USER_{var}");
+        let before = scratch.var(&kept).unwrap_or_default();
+        scratch.run_with(&[harness], &[(var, &dir), (&kept, &before)]);
+        assert_eq!(
+            scratch.isolated(var).display().to_string(),
+            dir,
+            "{harness}"
+        );
+        assert_eq!(Scratch::text(&login), "global", "{harness}: nested");
+
+        fs::remove_file(&global).unwrap_or_else(|err| panic!("{harness}: {err}"));
+        scratch.run(&[harness]);
+        assert!(
+            fs::symlink_metadata(&login).is_err(),
+            "{harness}: logged out"
+        );
+
+        fs::write(&login, "own").unwrap_or_else(|err| panic!("{harness}: {err}"));
+        scratch.put(&format!("home/{user}"), "global");
+        scratch.run(&[harness]);
+        assert_eq!(
+            Scratch::text(&login),
+            "own",
+            "{harness}: a login of its own stays"
+        );
+    }
+}
+
+#[test]
+fn codex_disables_each_shared_skill() {
+    let scratch = Scratch::new("codex-skills", "isolation = true\n");
+    let skill = "---\nname: a\ndescription: A.\n---\n";
+    let plain = scratch.put("home/.agents/skills/a \"b\"/SKILL.md", skill);
+    let nested = scratch.put("home/.agents/skills/group/c/SKILL.md", skill);
+    scratch.put("elsewhere/d/SKILL.md", skill);
+    let link = scratch.0.join("home/.agents/skills/d");
+    std::os::unix::fs::symlink(scratch.0.join("elsewhere/d"), &link)
+        .unwrap_or_else(|err| panic!("link: {err}"));
+    std::os::unix::fs::symlink(scratch.0.join("home/.agents"), link.with_file_name("loop"))
+        .unwrap_or_else(|err| panic!("loop: {err}"));
+    scratch.run(&["codex", "--", "exec", "hi"]);
+    let argv = scratch.argv();
+    assert_eq!(argv[0], "-c");
+    assert_eq!(argv[2..], ["exec", "hi"]);
+    let config: toml::Table = argv[1]
+        .parse()
+        .unwrap_or_else(|err| panic!("{argv:?}: {err}"));
+    let disabled: Vec<&str> = config["skills"]["config"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["enabled"].as_bool() == Some(false))
+        .filter_map(|entry| entry["path"].as_str())
+        .collect();
+    for path in [plain, link.join("SKILL.md"), nested] {
+        assert!(disabled.contains(&&*path.to_string_lossy()), "{disabled:?}");
+    }
+}
+
+#[test]
+fn gemini_keeps_the_way_the_user_logs_in() {
+    let scratch = Scratch::new("gemini-auth", "isolation = true\n");
+    scratch.put(
+        "home/.gemini/settings.json",
+        r#"{"security": {"auth": {"selectedType": "oauth-personal"}}, "mcpServers": {"m": {}}}"#,
+    );
+    scratch.run(&["gemini"]);
+    let settings = scratch
+        .isolated("GEMINI_CLI_HOME")
+        .join(".gemini/settings.json");
+    let seeded: Value = serde_json::from_str(&Scratch::text(&settings))
+        .unwrap_or_else(|err| panic!("settings: {err}"));
+    assert_eq!(
+        seeded,
+        json!({"security": {"auth": {"selectedType": "oauth-personal"}}})
+    );
+    fs::write(&settings, "{}").unwrap_or_else(|err| panic!("settings: {err}"));
+    scratch.run(&["gemini"]);
+    assert_eq!(
+        Scratch::text(&settings),
+        "{}",
+        "what Gemini wrote since stays"
+    );
+}
+
+#[test]
+fn opencode_leaves_the_config_of_other_programs_in_reach() {
+    let scratch = Scratch::new("opencode-config", "isolation = true\n");
+    scratch.put("home/.config/git/config", "[user]\n");
+    scratch.put("home/.config/opencode/opencode.json", "{}");
+    scratch.run_with(
+        &["opencode"],
+        &[("OPENCODE_CONFIG", "/elsewhere/opencode.json")],
+    );
+    let config = scratch.isolated("XDG_CONFIG_HOME");
+    assert_eq!(Scratch::text(&config.join("git/config")), "[user]\n");
+    assert!(!config.join("opencode/opencode.json").exists());
+    assert_eq!(scratch.var("OPENCODE_CONFIG"), None);
+    assert_eq!(
+        scratch.var("HOME"),
+        Some(scratch.0.join("home").display().to_string())
+    );
+
+    fs::remove_dir_all(scratch.0.join("home/.config/git")).unwrap_or_else(|err| panic!("{err}"));
+    let own = scratch
+        .0
+        .join("home/work/app/opencode.json")
+        .display()
+        .to_string();
+    scratch.run_with(&["opencode"], &[("OPENCODE_CONFIG", &own)]);
+    assert!(
+        fs::symlink_metadata(config.join("git")).is_err(),
+        "a stale link goes"
+    );
+    assert_eq!(
+        scratch.var("OPENCODE_CONFIG"),
+        Some(own),
+        "the project's own config stays"
+    );
+}
+
+#[test]
+fn pi_takes_the_project_instructions_when_others_lie_above() {
+    let scratch = Scratch::new("pi", "isolation = true\n");
+    scratch.put("home/work/app/AGENTS.md", "ours\n");
+    scratch.run(&["pi", "--", "hi"]);
+    assert_eq!(scratch.argv(), ["hi"], "nothing above the project");
+    let home = scratch.isolated("PI_CODING_AGENT_DIR");
+    let settings = home.join("settings.json");
+    fs::write(&settings, r#"{"theme": "dark", "skills": ["mine"]}"#)
+        .unwrap_or_else(|err| panic!("settings: {err}"));
+
+    scratch.put("home/work/CLAUDE.md", "theirs\n");
+    scratch.put("home/work/app/.pi/APPEND_SYSTEM.md", "appended\n");
+    scratch.run(&["pi", "--", "hi"]);
+    let argv = scratch.argv();
+    assert_eq!(argv[..2], ["--no-context-files", "--append-system-prompt"]);
+    assert!(argv[2].ends_with("app/.pi/APPEND_SYSTEM.md"), "{argv:?}");
+    assert_eq!(argv[3], "--append-system-prompt");
+    let context = Scratch::text(Path::new(&argv[4]));
+    assert!(
+        context.contains("ours") && !context.contains("theirs"),
+        "{context}"
+    );
+    assert_eq!(argv[5..], ["hi"]);
+    let settings: Value = serde_json::from_str(&Scratch::text(&settings))
+        .unwrap_or_else(|err| panic!("settings: {err}"));
+    assert_eq!(
+        settings,
+        json!({"theme": "dark", "skills": ["mine", "!**"]})
+    );
+
+    for args in [&["install", "npm:x"][..], &["-nc", "hi"]] {
+        scratch.run(&[&["pi", "--"], args].concat());
+        assert_eq!(scratch.argv(), args);
+    }
+}
+
+#[test]
+fn omp_imports_the_project_instructions_when_others_lie_above() {
+    let scratch = Scratch::new("omp", "isolation = true\n");
+    scratch.put("home/work/app/AGENTS.md", "ours\n");
+    scratch.put(
+        "home/work/app/.omp/config.yml",
+        "# ours\ndisabledProviders: [cursor]\n",
+    );
+    scratch.put("home/work/app/.agents/skills/a/SKILL.md", "");
+    let overlay = |scratch: &Scratch| -> Value {
+        let path = scratch.var("PI_CONFIG_FILES").unwrap_or_default();
+        serde_json::from_str(&Scratch::text(Path::new(&path)))
+            .unwrap_or_else(|err| panic!("overlay: {err}"))
+    };
+    scratch.run_with(&["omp"], &[("OMP_PROFILE", "work")]);
+    let home = scratch.isolated("PI_CODING_AGENT_DIR");
+    assert_eq!(scratch.var("OMP_PROFILE"), None);
+    assert!(
+        home.join("config.yml").is_file(),
+        "old settings stay in the database"
+    );
+    assert!(!home.join("AGENTS.md").exists());
+    let project = scratch.0.join("home/work/app").display().to_string();
+    assert_eq!(
+        overlay(&scratch),
+        json!({
+            "disabledProviders": ["cursor", "agents"],
+            "skills": {"customDirectories": [format!("{project}/.agents/skills")]},
+        })
+    );
+
+    scratch.put("home/work/CLAUDE.md", "theirs\n");
+    scratch.run(&["omp"]);
+    assert_eq!(
+        Scratch::text(&home.join("AGENTS.md")),
+        format!("@{project}/AGENTS.md\n\n")
+    );
+    assert_eq!(
+        overlay(&scratch)["disabledProviders"],
+        json!(["cursor", "agents", "agents-md", "claude-md"])
+    );
+
+    let refused = scratch.run(&["omp", "--", "--profile", "work"]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(stderr(&refused).contains("--profile would undo"));
 }
 
 #[test]

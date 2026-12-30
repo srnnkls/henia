@@ -2,9 +2,16 @@
 //! setup of it when the project is isolated.
 
 mod claude;
+mod codex;
+mod copilot;
+mod gemini;
+mod home;
+mod omp;
+mod opencode;
+mod pi;
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use henia::config::Isolation;
@@ -29,6 +36,8 @@ pub(crate) struct Args {
 /// What an isolated launch adds and gives up.
 struct Launch {
     args: Vec<OsString>,
+    /// The variables it sets, or removes.
+    vars: Vec<(&'static str, Option<PathBuf>)>,
     /// The user's hooks that do not run, by where they are declared.
     hooks: Vec<String>,
 }
@@ -54,9 +63,13 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
         Isolation::Isolated if !opted_out => {
             let launch = isolated(&context, harness, &args.args)?;
             warn(harness, &launch.hooks);
-            launch.args
+            launch
         }
-        Isolation::Isolated | Isolation::Shared => args.args.clone(),
+        Isolation::Isolated | Isolation::Shared => Launch {
+            args: args.args.clone(),
+            vars: Vec::new(),
+            hooks: Vec::new(),
+        },
     };
     Err(replaced_by(program, &launched))
 }
@@ -79,8 +92,14 @@ fn program(harness: &str) -> Option<&'static str> {
 fn isolated(context: &Context, harness: &str, args: &[OsString]) -> Result<Launch, Failure> {
     match harness {
         "claude" => claude::isolated(context, args),
+        "codex" => codex::isolated(context, args),
+        "pi" => pi::isolated(context, args),
+        "omp" => omp::isolated(context, args),
+        "opencode" => opencode::isolated(context, args),
+        "gemini" => gemini::isolated(context, args),
+        "github" => copilot::isolated(context, args),
         _ => Err(Failure::new(format!(
-            "henia cannot isolate {harness} yet; `isolation = false` under [harness.{harness}] launches it with its global setup"
+            "henia cannot isolate {harness}; `isolation = false` under [harness.{harness}] launches it with its global setup"
         ))),
     }
 }
@@ -99,9 +118,20 @@ fn warn(harness: &str, hooks: &[String]) {
 
 /// Replaces this process with `program`, which keeps the terminal, signals
 /// and exit status; returns only why it could not.
-fn replaced_by(program: &str, args: &[OsString]) -> Failure {
+fn replaced_by(program: &str, launch: &Launch) -> Failure {
     use std::os::unix::process::CommandExt as _;
 
-    let error = Command::new(program).args(args).exec();
+    let mut command = Command::new(program);
+    command.args(&launch.args);
+    for (name, value) in &launch.vars {
+        // An isolated harness may launch another, which still has to find
+        // the user's own directory.
+        command.env(home::user_var(name), home::original(name));
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    let error = command.exec();
     Failure::new(format!("launch {program}: {}", io_message(&error)))
 }
