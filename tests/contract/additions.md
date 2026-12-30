@@ -1,7 +1,7 @@
 # Command matrix: additions to henia-go
 
-The matrix is henia-go v0.1.0-alpha.37's with two decided additions,
-`fmt --references` and `preload --exit-code`, and one stated addition from
+The matrix is henia-go v0.1.0-alpha.37's with three decided additions,
+`fmt --references`, `preload --exit-code` and the `isolation` key, and one stated addition from
 henia-go's fix/document-references, `missing-reference` skipping plain
 documents (AD-17). henia-go fails each block that exercises one.
 
@@ -100,4 +100,31 @@ $ mk "$T/lib/skills/one/SKILL.md" '---\nname: one\ndescription: First skill.\n--
 > mk "$T/lib/docs/notes.md" 'Filters take a `$param`.\n'
 > cd "$T/lib" && henia lint skills docs/notes.md | grep -F '[missing-reference]'; cd "$P"
 skills/one/SKILL.md:6:17: warning [missing-reference] skill reference "param" is absent from scanned artifacts
+```
+
+## `isolation`
+
+Decided addition: a project's `isolation = true` leaves the global packages out
+of its library, and a user config that sets it is a config error.
+
+```scrut
+$ mk "$T/data/henia/packages/global/house/skills/shared/SKILL.md" '---\nname: shared\ndescription: Shared.\n---\n\n# Shared\n'
+> mk "$T/iso/.henia/skills/own/SKILL.md" '---\nname: own\ndescription: Own.\n---\n\n# Own\n'
+> mk "$T/iso/henia.toml" '[harness.claude]\n'
+> henia ls --project "$T/iso"
+own	project	Own.
+shared	global	Shared.
+```
+
+```scrut
+$ mk "$T/iso/henia.toml" 'isolation = true\n[harness.claude]\n'
+> henia ls --project "$T/iso"
+own	project	Own.
+```
+
+```scrut {output_stream: combined}
+$ mk "$T/config/henia/config.toml" 'isolation = true\n'
+> henia install --global
+Error: */config.toml: isolation: only a project's henia.toml or henia.local.toml sets it (glob)
+[2]
 ```

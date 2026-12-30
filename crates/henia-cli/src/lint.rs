@@ -58,17 +58,23 @@ enum Format {
 /// which lint renders itself.
 const VIEW_ARTIFACTS: &str = "artifacts = [\"skills\", \"commands\", \"agents\"]\n";
 
+/// The project and its henia.toml, `config` when given.
+fn project(config: Option<&Path>) -> Result<(Context, PathBuf), Failure> {
+    let context = Context::new(None)?;
+    let path = match config {
+        Some(path) => path.to_owned(),
+        None => context.config_path()?,
+    };
+    Ok((context.configured_by(&path), path))
+}
+
 pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> {
     let fail_on = if args.strict {
         FailOn::Findings
     } else {
         FailOn::Errors
     };
-    let context = Context::new(None)?;
-    let path = match config {
-        Some(path) => path.to_owned(),
-        None => context.config_path()?,
-    };
+    let (context, path) = project(config)?;
     let disabled = disable_layer(&args.disable)?;
     let loaded = context.config(&path, config.is_some(), &disabled)?;
     let external_slots = check_manifest(&context, &path)?;
@@ -280,8 +286,7 @@ fn modules(context: &Context) -> Result<Vec<Module>, Failure> {
             offered.then(|| (root.join(".henia").join("lint"), Some(dir)))
         })
         .collect();
-    dirs.push((context.dirs.config.join("lint"), None));
-    dirs.push((context.project.join(".henia").join("lint"), None));
+    dirs.extend(context.lint_dirs().map(|dir| (dir, None)));
     let mut modules = Vec::new();
     for (dir, prefix) in dirs {
         let mut files = context.host.walk(&dir).unwrap_or_default();

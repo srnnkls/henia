@@ -415,7 +415,8 @@ harness tables, files and `config` reach only the user's harness homes, and
 the project's only the project's directories. `HENIA_CONFIG_DIR` replaces
 `~/.config/henia/` as the directory of the user config.toml, its `.local`,
 components and profiles; user components and profiles serve project builds as
-well. A dependency's `henia.toml` contributes only its `[package]`. Tables merge recursively, scalars override (`false` included), and arrays
+well, unless the project sets
+[`isolation = true`](runtime.md#isolation). A dependency's `henia.toml` contributes only its `[package]`. Tables merge recursively, scalars override (`false` included), and arrays
 concatenate, except under `artifacts`, `[shared]` and
 `[harness.<name>.config]`, where a later array replaces an earlier one. The
 native arrays a profile's config file lists in `extend`, such as each event

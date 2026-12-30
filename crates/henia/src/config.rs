@@ -59,6 +59,9 @@ pub enum ConfigError {
         /// Why the entry does not parse.
         source: SlotsError,
     },
+    /// `isolation` in a user config, which isolates no project.
+    #[error("isolation: only a project's henia.toml or henia.local.toml sets it")]
+    IsolationOutsideProject,
     /// `[lint]` settings henia refuses.
     #[error(transparent)]
     Lint(#[from] LintError),
@@ -217,6 +220,10 @@ pub enum LocalOf {
 }
 
 impl LayerOrigin {
+    fn is_user(&self) -> bool {
+        matches!(self, Self::User(_) | Self::Local(LocalOf::User(_)))
+    }
+
     fn path(&self) -> Option<&Path> {
         match self {
             Self::Defaults => None,
@@ -487,6 +494,37 @@ pub enum CatalogSkill {
     Skip,
 }
 
+/// Whether a project reads the user's packages, components, profiles, lint
+/// modules and `[resources]` beside its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Isolation {
+    /// It reads them.
+    Shared,
+    /// It reads its own and its dependencies' alone.
+    Isolated,
+}
+
+impl Isolation {
+    /// The isolation the texts of a project's henia.toml and its `.local`
+    /// set, the `.local` winning.
+    ///
+    /// Readers that serve a project whose config is broken ask this too, so
+    /// it reads past TOML errors, and a value that is no boolean isolates.
+    #[must_use]
+    pub fn of(project: Option<&str>, local: Option<&str>) -> Self {
+        let set = |text: &str| {
+            let (table, _) = toml::de::DeTable::parse_recoverable(text);
+            let value = table.get_ref().get("isolation")?;
+            Some(value.get_ref().as_bool() != Some(false))
+        };
+        if local.and_then(set).or_else(|| project.and_then(set)) == Some(true) {
+            Self::Isolated
+        } else {
+            Self::Shared
+        }
+    }
+}
+
 /// Whether `show` lists a skill's resources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Disclosure {
@@ -598,11 +636,7 @@ pub fn merge(
         if !unknown.is_empty() {
             report(ConfigError::UnknownKeys(unknown));
         }
-        for kind in layer.table.artifacts.iter().flatten() {
-            if let Err(problem) = kind.parse::<ArtifactKind>() {
-                report(problem);
-            }
-        }
+        check_scalars(layer, &mut report);
         if layer.origin != LayerOrigin::Defaults {
             named.extend(layer.table.harness.iter().flat_map(BTreeMap::keys).cloned());
         }
@@ -784,6 +818,19 @@ fn parse_install(
     install
 }
 
+/// Reports a layer's `artifacts` that name no kind and an `isolation` no
+/// project sets.
+fn check_scalars(layer: &Layer, report: &mut impl FnMut(ConfigError)) {
+    if layer.table.isolation.is_some() && layer.origin.is_user() {
+        report(ConfigError::IsolationOutsideProject);
+    }
+    for kind in layer.table.artifacts.iter().flatten() {
+        if let Err(problem) = kind.parse::<ArtifactKind>() {
+            report(problem);
+        }
+    }
+}
+
 /// Parses a layer's harness names, reporting those that do not parse, and
 /// tracks the `[harness.X.files]` keys only user layers declare: a user layer
 /// adds its keys, a later layer redeclaring one removes it.
@@ -792,10 +839,7 @@ fn track_user_files(
     user_files: &mut BTreeMap<HarnessName, BTreeSet<String>>,
     report: &mut impl FnMut(ConfigError),
 ) {
-    let user = matches!(
-        layer.origin,
-        LayerOrigin::User(_) | LayerOrigin::Local(LocalOf::User(_))
-    );
+    let user = layer.origin.is_user();
     for (harness, table) in layer.table.harness.iter().flatten() {
         let name = match harness.parse::<HarnessName>() {
             Ok(name) => name,
@@ -1348,6 +1392,16 @@ impl RuntimeSources {
             project,
             project_local,
         }
+    }
+
+    /// The sources an isolated project reads: of the user's, `[preload]`
+    /// alone, whose limits on what runs no project lifts.
+    #[must_use]
+    pub fn isolated(mut self) -> Self {
+        if let Some(user) = &mut self.user {
+            user.resources = None;
+        }
+        self
     }
 }
 

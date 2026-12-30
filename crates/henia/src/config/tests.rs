@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::{
-    ArtifactKind, CatalogSkill, Config, Environment, Layer, LayerOrigin, LocalOf, ResourceLinks,
-    RuntimeSources, Selection, SlotSettings, merge, runtime, wire,
+    ArtifactKind, CatalogSkill, Config, Environment, Isolation, Layer, LayerOrigin, LocalOf,
+    ResourceLinks, RuntimeSources, Selection, SlotSettings, merge, runtime, wire,
 };
 use crate::lint::{HubRevision, ModelSource, SemanticLint};
 use crate::name::{HarnessName, SlotName};
@@ -378,6 +378,68 @@ fn install_henia_skill() {
         let config = merged(&[Layer::defaults(), project(text)]);
         assert_eq!(config.catalog_skill, want, "{text:?}");
     }
+}
+
+#[test]
+fn isolation_reads_the_project_and_its_local() {
+    for (project, local, want) in [
+        (None, None, Isolation::Shared),
+        (Some("[harness.claude]\n"), None, Isolation::Shared),
+        (Some("isolation = true\n"), None, Isolation::Isolated),
+        (Some("isolation = false\n"), None, Isolation::Shared),
+        (None, Some("isolation = true\n"), Isolation::Isolated),
+        (
+            Some("isolation = true\n"),
+            Some("isolation = false\n"),
+            Isolation::Shared,
+        ),
+        (
+            Some("isolation = true\n"),
+            Some("[build]\n"),
+            Isolation::Isolated,
+        ),
+        (
+            Some("[harness.claude]\nisolation = true\n"),
+            None,
+            Isolation::Shared,
+        ),
+    ] {
+        assert_eq!(Isolation::of(project, local), want, "{project:?} {local:?}");
+    }
+}
+
+#[test]
+fn isolation_holds_while_the_config_is_broken() {
+    for (text, want) in [
+        ("isolation = true\n[harness\n", Isolation::Isolated),
+        ("artifacts = [\nisolation = true\n", Isolation::Shared),
+        ("isolation = true\nartifacts = = 1\n", Isolation::Isolated),
+        ("isolation = \"yes\"\n", Isolation::Isolated),
+        ("broken = = 1\n", Isolation::Shared),
+    ] {
+        assert_eq!(Isolation::of(Some(text), None), want, "{text:?}");
+    }
+}
+
+#[test]
+fn a_user_config_sets_no_isolation() {
+    let local = LayerOrigin::Local(LocalOf::User(PathBuf::from("/home/u/config.local.toml")));
+    for layer in [
+        user("isolation = true\n"),
+        user("isolation = false\n"),
+        layer(local, "isolation = true\n"),
+    ] {
+        let problem = rejected(&[Layer::defaults(), layer]);
+        assert!(
+            problem.contains("isolation: only a project's henia.toml"),
+            "{problem}"
+        );
+    }
+    merged(&[
+        Layer::defaults(),
+        project("isolation = true\n"),
+        local_project("isolation = false\n"),
+    ]);
 }
 
 #[test]

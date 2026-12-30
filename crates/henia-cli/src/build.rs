@@ -62,6 +62,7 @@ pub(crate) fn run(args: &Args, config: Option<&Path>) -> Result<Ended, Failure> 
         ),
         None => source_config(&context, &cwd)?,
     };
+    let context = context.configured_by(&path);
     let mut extra = Vec::new();
     if args.output.is_some() || args.clean {
         let table = wire::HeniaToml {

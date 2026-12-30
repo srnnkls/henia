@@ -354,7 +354,8 @@ Lint loads modules from these layers, in order:
 1. satz's `std` and Henia's `henia` modules;
 2. `.henia/lint/` in each skill package, named `<package>/<module>`;
 3. `lint/` in the user config directory, `$HENIA_CONFIG_DIR` or else
-   `$XDG_CONFIG_HOME/henia`;
+   `$XDG_CONFIG_HOME/henia`, unless the project sets
+   [`isolation = true`](runtime.md#isolation);
 4. the project's `.henia/lint/`;
 5. inline rules.
 

@@ -120,6 +120,35 @@ dependencies, whose `.henia/lint/` modules join the rule set unless their
 Runtime commands take `--project DIR` to read another project's library, and
 `--package DIR` to add a package for one command.
 
+### Isolation
+
+A project that must read the same for everyone sets `isolation` above every
+table of its `henia.toml`:
+
+```toml
+isolation = true
+```
+
+Every command that reads the project then leaves out what the user installed
+or configured:
+
+| Left out | Kept |
+|---|---|
+| the global packages, their skills, slots and profiles | the project's own package and its dependencies |
+| `components/`, `harnesses/` and `lint/` in the user config directory | the project's `.henia/` |
+| `[resources]` in the user `config.toml` | `[preload]` there: no project lifts the user's limits on what runs |
+
+A skill the project took from a global package becomes a missing reference.
+Declare its package under `[dependencies]`.
+
+`henia.local.toml` overrides the setting on one machine, and a user
+`config.toml` that sets it is an error. A dependency's setting has no effect.
+`--package DIR` still adds its package, and `--global` commands read the global
+packages as before.
+
+Isolation covers what Henia reads. A harness still loads its own global
+directory, such as `~/.claude`.
+
 ## Dependencies
 
 ```

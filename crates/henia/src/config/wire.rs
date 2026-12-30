@@ -43,6 +43,10 @@ pub struct HeniaToml {
     /// Whether global installs add the henia skill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_henia_skill: Option<bool>,
+    /// Whether the project reads nothing of the user's but `[preload]`;
+    /// project files only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<bool>,
     /// `[package]`, what the package offers its consumers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<PackageToml>,

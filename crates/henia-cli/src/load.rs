@@ -8,8 +8,8 @@ use std::process::Command;
 use henia::artifact::Source;
 use henia::component::{self, DeclOrigin, Declaration};
 use henia::config::{
-    self, ArtifactKind, Config, Environment, Layer, LayerOrigin, LocalOf, RuntimeSettings,
-    RuntimeSources,
+    self, ArtifactKind, Config, Environment, Isolation, Layer, LayerOrigin, LocalOf,
+    RuntimeSettings, RuntimeSources,
 };
 use henia::deps::StoreKey;
 use henia::host::{Host, HostError, System, wire::Directories};
@@ -31,6 +31,9 @@ pub(crate) struct Context {
     pub(crate) dirs: Directories,
     pub(crate) env: Environment,
     pub(crate) project: PathBuf,
+    /// Whether the project's readers leave out what the user installed or
+    /// configured; what a `--global` command reads ignores it.
+    isolation: Isolation,
 }
 
 impl Context {
@@ -45,12 +48,50 @@ impl Context {
             .collect();
         let project = project.map_or_else(project_root, Path::to_owned);
         let project = std::path::absolute(&project).unwrap_or(project);
-        Ok(Self {
+        let context = Self {
             host,
             dirs,
             env: Environment::new(home, vars),
             project,
-        })
+            isolation: Isolation::Shared,
+        };
+        let path = context.package_config_path();
+        Ok(context.configured_by(&path))
+    }
+
+    /// The context with the henia.toml at `path` and its `.local` setting
+    /// the project's isolation.
+    pub(crate) fn configured_by(self, path: &Path) -> Self {
+        let text = |path: &Path| self.text(path).ok().flatten();
+        let isolation = Isolation::of(
+            text(path).as_deref(),
+            text(&henia::deps::local(path)).as_deref(),
+        );
+        Self { isolation, ..self }
+    }
+
+    /// The user config directory as the project reads it: none when the
+    /// project is isolated.
+    fn shared_config(&self) -> Option<&Path> {
+        match self.isolation {
+            Isolation::Shared => Some(&self.dirs.config),
+            Isolation::Isolated => None,
+        }
+    }
+
+    /// The directories of the user's lint modules and the project's.
+    pub(crate) fn lint_dirs(&self) -> impl Iterator<Item = PathBuf> {
+        let user = self.shared_config().map(|dir| dir.join("lint"));
+        user.into_iter()
+            .chain([self.project.join(".henia").join("lint")])
+    }
+
+    /// The package directories every project but an isolated one reads.
+    fn shared_roots(&self) -> Vec<PathBuf> {
+        match self.isolation {
+            Isolation::Shared => self.global_roots(),
+            Isolation::Isolated => Vec::new(),
+        }
     }
 
     /// The project's henia.toml, `henia.toml` or `.henia/henia.toml`, or
@@ -197,7 +238,7 @@ impl Context {
     }
 
     /// The library: the project's `.henia` package, its dependencies, the
-    /// `extra` package roots and the global packages.
+    /// `extra` package roots and, unless it is isolated, the global packages.
     pub(crate) fn library(&self, extra: &[PathBuf]) -> Library {
         let project_root = self.project.join(".henia");
         let path = self.package_config_path();
@@ -225,16 +266,19 @@ impl Context {
     }
 
     /// The packages besides the project's: its dependencies, the `extra`
-    /// package roots and the global packages.
+    /// package roots and, unless it is isolated, the global packages.
     pub(crate) fn packages(&self, extra: &[PathBuf]) -> Vec<(Package, Vec<Source>)> {
         let mut packages = Vec::new();
         for root in self.dependency_roots(&self.package_config_path()) {
             packages.extend(self.read_package(root, Tier::Dependency));
         }
-        for root in extra {
-            packages.extend(self.read_package(absolute(root), Tier::Global));
+        for root in extra
+            .iter()
+            .map(|root| absolute(root))
+            .chain(self.shared_roots())
+        {
+            packages.extend(self.read_package(root, Tier::Global));
         }
-        packages.extend(self.global_packages());
         packages
     }
 
@@ -434,25 +478,25 @@ impl Context {
 
     /// The diagnostics the project's components raise in its documents.
     pub(crate) fn component_diagnostics(&self) -> Vec<component::Diagnostic> {
-        let (_, problems) =
-            component::load(&self.host, Some(&self.project), Some(&self.dirs.config));
+        let (_, problems) = component::load(&self.host, Some(&self.project), self.shared_config());
         component::load_diagnostics(&problems)
     }
 
     /// The components in effect for the project.
     pub(crate) fn declarations(&self) -> Vec<Declaration> {
-        component::load(&self.host, Some(&self.project), Some(&self.dirs.config)).0
+        component::load(&self.host, Some(&self.project), self.shared_config()).0
     }
 
     /// The profile layers the project reads: the user's and the project's,
     /// with the profiles its dependencies, the `extra` package roots and
-    /// the global packages offer.
+    /// the global packages offer; nothing of the user's when it is isolated.
     pub(crate) fn profile_layers(&self, extra: &[PathBuf]) -> ProfileLayers {
         let mut roots = self.dependencies();
         roots.extend(extra.iter().map(|root| absolute(root)));
-        roots.extend(self.global_roots());
+        roots.extend(self.shared_roots());
         ProfileLayers::new(
-            self.profiles_in(&self.dirs.config.join("harnesses")),
+            self.shared_config()
+                .map_or_default(|dir| self.profiles_in(&dir.join("harnesses"))),
             self.profiles_in(&self.project.join(".henia").join("harnesses")),
         )
         .with_packages(self.offered_profiles(&roots))
@@ -506,7 +550,8 @@ impl Context {
     }
 
     /// The preload, disclosure and link settings of the user's and the
-    /// project's henia.toml.
+    /// project's henia.toml; of the user's, only the preload settings when
+    /// the project is isolated.
     pub(crate) fn runtime(&self) -> RuntimeSettings {
         let raw = |path: &Path| {
             self.text(path)
@@ -515,13 +560,17 @@ impl Context {
                 .and_then(|text| toml::from_str::<config::wire::RuntimeToml>(&text).ok())
         };
         let project = self.config_path().ok();
-        config::runtime(RuntimeSources::new(
+        let sources = RuntimeSources::new(
             raw(&self.user_config()),
             project.as_deref().and_then(raw),
             project
                 .as_deref()
                 .and_then(|path| raw(&henia::deps::local(path))),
-        ))
+        );
+        config::runtime(match self.isolation {
+            Isolation::Shared => sources,
+            Isolation::Isolated => sources.isolated(),
+        })
     }
 
     /// The caller: `flag`, else the environment and ancestor processes.
